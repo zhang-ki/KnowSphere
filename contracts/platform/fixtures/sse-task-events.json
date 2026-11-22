@@ -1,0 +1,198 @@
+{
+  "contractLabel": "KS-PLATFORM-API-v1.0-DRAFT",
+  "scenarioGroup": "SSE_TASK_EVENT_STREAMS",
+  "normalLifecycleSequence": {
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/tasks/99999999-9999-4999-8999-999999999902/events",
+      "headers": {
+        "Accept": "text/event-stream"
+      }
+    },
+    "frames": [
+      {
+        "id": "evt_0001",
+        "event": "task.snapshot",
+        "data": {
+          "taskId": "99999999-9999-4999-8999-999999999902",
+          "status": "QUEUED",
+          "executionMode": "FAKE_AGENT_MOCK",
+          "latestEventId": "evt_0001",
+          "result": null,
+          "error": null,
+          "occurredAt": "2026-11-22T10:12:00Z"
+        }
+      },
+      {
+        "id": "evt_0002",
+        "event": "task.status",
+        "data": {
+          "taskId": "99999999-9999-4999-8999-999999999902",
+          "status": "DISPATCHED",
+          "previousStatus": "QUEUED",
+          "executionMode": "FAKE_AGENT_MOCK",
+          "occurredAt": "2026-11-22T10:12:02Z"
+        }
+      },
+      {
+        "id": "evt_0003",
+        "event": "task.status",
+        "data": {
+          "taskId": "99999999-9999-4999-8999-999999999902",
+          "status": "RUNNING",
+          "previousStatus": "DISPATCHED",
+          "executionMode": "FAKE_AGENT_MOCK",
+          "occurredAt": "2026-11-22T10:12:04Z"
+        }
+      },
+      {
+        "id": "evt_0004",
+        "event": "task.progress",
+        "data": {
+          "taskId": "99999999-9999-4999-8999-999999999902",
+          "stage": null,
+          "percent": null,
+          "message": "处理中（未确认量化进度前 percent 保持 null）",
+          "executionMode": "FAKE_AGENT_MOCK",
+          "occurredAt": "2026-11-22T10:12:10Z"
+        }
+      },
+      {
+        "id": "evt_0005",
+        "event": "task.completed",
+        "data": {
+          "taskId": "99999999-9999-4999-8999-999999999902",
+          "status": "SUCCEEDED",
+          "executionMode": "FAKE_AGENT_MOCK",
+          "result": {
+            "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa01",
+            "resultType": "MOCK_PLACEHOLDER",
+            "title": "问答结果展示投影（模拟模式）",
+            "summary": "[FakeAgentPort 模拟输出] 基于所选知识库占位摘要：多份材料预计核心赛道保持两位数增长，具体证据解析需等待 KnowledgeWeaver 契约冻结并接入 B08 后生成。",
+            "statusDetail": "MOCK_RESULT",
+            "unansweredItems": [
+              "真实跨文档数值交叉验证待 KnowledgeWeaver 外部契约冻结后启用"
+            ],
+            "references": [
+              {
+                "id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbb01",
+                "referenceType": "EVIDENCE_SUMMARY",
+                "knowledgeBaseId": "55555555-5555-4555-8555-555555555501",
+                "resourceId": "66666666-6666-4666-8666-666666666601",
+                "resourceVersionId": "77777777-7777-4777-8777-777777777702",
+                "displayLabel": "2026 市场报告（第 2 版）",
+                "excerptSummary": "占位证据摘要：受平台空间权限保护，访问前须复核 spaceId 成员权限。",
+                "locatorHint": "第 4 页（占位位置提示）",
+                "opaqueRef": "ref:mock:ev:01",
+                "authorizationRequired": true
+              }
+            ],
+            "storageRef": "proj_mock_aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa01",
+            "createdAt": "2026-11-22T10:12:19Z"
+          },
+          "occurredAt": "2026-11-22T10:12:19Z"
+        }
+      }
+    ]
+  },
+  "reconnectWithLastEventId": {
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/tasks/99999999-9999-4999-8999-999999999902/events",
+      "headers": {
+        "Accept": "text/event-stream",
+        "Last-Event-ID": "evt_0003"
+      }
+    },
+    "frames": [
+      {
+        "id": "evt_0004",
+        "event": "task.progress",
+        "data": {
+          "taskId": "99999999-9999-4999-8999-999999999902",
+          "stage": null,
+          "percent": null,
+          "message": "处理中（未确认量化进度前 percent 保持 null）",
+          "executionMode": "FAKE_AGENT_MOCK",
+          "occurredAt": "2026-11-22T10:12:10Z"
+        }
+      },
+      {
+        "id": "evt_0005",
+        "event": "task.completed",
+        "data": {
+          "taskId": "99999999-9999-4999-8999-999999999902",
+          "status": "SUCCEEDED",
+          "executionMode": "FAKE_AGENT_MOCK",
+          "result": {
+            "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa01",
+            "resultType": "MOCK_PLACEHOLDER",
+            "title": "问答结果展示投影（模拟模式）",
+            "summary": "[FakeAgentPort 模拟输出] 基于所选知识库占位摘要：多份材料预计核心赛道保持两位数增长，具体证据解析需等待 KnowledgeWeaver 契约冻结并接入 B08 后生成。",
+            "statusDetail": "MOCK_RESULT",
+            "unansweredItems": [
+              "真实跨文档数值交叉验证待 KnowledgeWeaver 外部契约冻结后启用"
+            ],
+            "references": [
+              {
+                "id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbb01",
+                "referenceType": "EVIDENCE_SUMMARY",
+                "knowledgeBaseId": "55555555-5555-4555-8555-555555555501",
+                "resourceId": "66666666-6666-4666-8666-666666666601",
+                "resourceVersionId": "77777777-7777-4777-8777-777777777702",
+                "displayLabel": "2026 市场报告（第 2 版）",
+                "excerptSummary": "占位证据摘要：受平台空间权限保护，访问前须复核 spaceId 成员权限。",
+                "locatorHint": "第 4 页（占位位置提示）",
+                "opaqueRef": "ref:mock:ev:01",
+                "authorizationRequired": true
+              }
+            ],
+            "storageRef": "proj_mock_aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa01",
+            "createdAt": "2026-11-22T10:12:19Z"
+          },
+          "occurredAt": "2026-11-22T10:12:19Z"
+        }
+      }
+    ]
+  },
+  "failureLifecycleSequence": {
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/tasks/99999999-9999-4999-8999-999999999903/events",
+      "headers": {
+        "Accept": "text/event-stream"
+      }
+    },
+    "frames": [
+      {
+        "id": "evt_1001",
+        "event": "task.snapshot",
+        "data": {
+          "taskId": "99999999-9999-4999-8999-999999999903",
+          "status": "DISPATCHED",
+          "executionMode": "FAKE_AGENT_MOCK",
+          "latestEventId": "evt_1002",
+          "result": null,
+          "error": null,
+          "occurredAt": "2026-11-22T10:14:52Z"
+        }
+      },
+      {
+        "id": "evt_1003",
+        "event": "task.failed",
+        "data": {
+          "taskId": "99999999-9999-4999-8999-999999999903",
+          "status": "FAILED",
+          "executionMode": "FAKE_AGENT_MOCK",
+          "error": {
+            "code": "DEPENDENCY_UNAVAILABLE",
+            "message": "模拟执行失败：下游推理依赖暂不可用，请稍后重试或重新提交。",
+            "retryable": true,
+            "occurredAt": "2026-11-22T10:15:08Z"
+          },
+          "occurredAt": "2026-11-22T10:15:08Z"
+        }
+      }
+    ]
+  }
+}

@@ -1,0 +1,180 @@
+{
+  "contractLabel": "KS-PLATFORM-API-v1.0-DRAFT",
+  "scenarioGroup": "STANDARD_ERROR_RESPONSES",
+  "cases": {
+    "invalidArgument400": {
+      "status": 400,
+      "response": {
+        "error": {
+          "code": "INVALID_ARGUMENT",
+          "message": "请求参数不合法：pageSize 必须在 1 到 100 之间",
+          "requestId": "req_01j8a000400",
+          "details": [
+            {
+              "field": "pageSize",
+              "reason": "OUT_OF_RANGE",
+              "code": "MAX_VALUE_EXCEEDED",
+              "message": "pageSize 不能超过 100"
+            }
+          ]
+        }
+      }
+    },
+    "unauthenticated401": {
+      "status": 401,
+      "response": {
+        "error": {
+          "code": "UNAUTHENTICATED",
+          "message": "认证身份缺失或会话已过期，请重新登录",
+          "requestId": "req_01j8a000401",
+          "details": []
+        }
+      }
+    },
+    "forbidden403": {
+      "status": 403,
+      "response": {
+        "error": {
+          "code": "FORBIDDEN",
+          "message": "当前用户无权在目标空间执行此操作",
+          "requestId": "req_01j8a000403",
+          "details": [
+            {
+              "field": "spaceId",
+              "reason": "INSUFFICIENT_ROLE",
+              "code": "ROLE_VIEWER_READ_ONLY",
+              "message": "VIEWER 角色不能创建资源或发起任务"
+            }
+          ]
+        }
+      }
+    },
+    "notFound404": {
+      "status": 404,
+      "response": {
+        "error": {
+          "code": "NOT_FOUND",
+          "message": "请求的资源或空间不存在或当前不可见",
+          "requestId": "req_01j8a000404",
+          "details": []
+        }
+      }
+    },
+    "idempotencyConflict409": {
+      "status": 409,
+      "response": {
+        "error": {
+          "code": "CONFLICT",
+          "message": "Idempotency-Key 已被用于不同请求内容的任务提交",
+          "requestId": "req_01j8a000409a",
+          "details": [
+            {
+              "field": "Idempotency-Key",
+              "reason": "DIGEST_MISMATCH",
+              "code": "IDEMPOTENCY_PAYLOAD_CONFLICT",
+              "message": "请使用新的 Idempotency-Key 提交变更后的请求体"
+            }
+          ]
+        }
+      }
+    },
+    "stateConflict409": {
+      "status": 409,
+      "response": {
+        "error": {
+          "code": "CONFLICT",
+          "message": "该用户已是当前空间的活跃成员",
+          "requestId": "req_01j8a000409b",
+          "details": []
+        }
+      }
+    },
+    "payloadTooLarge413": {
+      "status": 413,
+      "response": {
+        "error": {
+          "code": "PAYLOAD_TOO_LARGE",
+          "message": "上传文件超出平台限制（最大 100 MiB）",
+          "requestId": "req_01j8a000413",
+          "details": [
+            {
+              "field": "file",
+              "reason": "SIZE_LIMIT_EXCEEDED",
+              "code": "MAX_100_MIB",
+              "message": "请拆分文件或压缩后重新上传"
+            }
+          ]
+        }
+      }
+    },
+    "unsupportedMediaType415": {
+      "status": 415,
+      "response": {
+        "error": {
+          "code": "UNSUPPORTED_MEDIA_TYPE",
+          "message": "不支持的文件类型或文件内容签名与扩展名不匹配",
+          "requestId": "req_01j8a000415",
+          "details": [
+            {
+              "field": "file",
+              "reason": "MEDIA_TYPE_OR_SIGNATURE_REJECTED",
+              "code": "ALLOWED_PDF_DOCX_MD",
+              "message": "仅允许受控白名单文档类型（PDF、DOCX、Markdown、纯文本/Python 源码）"
+            }
+          ]
+        }
+      }
+    },
+    "invalidState422": {
+      "status": 422,
+      "response": {
+        "error": {
+          "code": "INVALID_STATE",
+          "message": "当前资源或知识库处于已归档或已删除状态，禁止追加版本",
+          "requestId": "req_01j8a000422",
+          "details": [
+            {
+              "field": "status",
+              "reason": "RESOURCE_DELETED",
+              "code": "IMMUTABLE_DELETED_RESOURCE",
+              "message": "已逻辑删除的资源不可再修改或上传新版本"
+            }
+          ]
+        }
+      }
+    },
+    "rateLimited429": {
+      "status": 429,
+      "response": {
+        "error": {
+          "code": "RATE_LIMITED",
+          "message": "请求过于频繁，请稍后再试",
+          "requestId": "req_01j8a000429",
+          "details": []
+        }
+      }
+    },
+    "internalError500": {
+      "status": 500,
+      "response": {
+        "error": {
+          "code": "INTERNAL_ERROR",
+          "message": "平台处理请求时发生内部错误，请联系运维并提供 requestId",
+          "requestId": "req_01j8a000500",
+          "details": []
+        }
+      }
+    },
+    "dependencyUnavailable503": {
+      "status": 503,
+      "response": {
+        "error": {
+          "code": "DEPENDENCY_UNAVAILABLE",
+          "message": "平台对象存储或消息基础设施暂不可用，请稍后重试",
+          "requestId": "req_01j8a000503",
+          "details": []
+        }
+      }
+    }
+  }
+}

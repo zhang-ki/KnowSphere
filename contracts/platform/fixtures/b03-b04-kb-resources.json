@@ -1,0 +1,389 @@
+{
+  "contractLabel": "KS-PLATFORM-API-v1.0-DRAFT",
+  "scenarioGroup": "B03_B04_KNOWLEDGE_BASES_RESOURCES_VERSIONS",
+  "createKnowledgeBase": {
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/spaces/33333333-3333-4333-8333-333333333302/knowledge-bases",
+      "headers": {
+        "Idempotency-Key": "idem-kb-001"
+      },
+      "body": {
+        "name": "市场与行业研究库",
+        "description": "汇总 2026 年行业报告、外部公开参考网页与示例仓库"
+      }
+    },
+    "status": 201,
+    "response": {
+      "id": "55555555-5555-4555-8555-555555555501",
+      "spaceId": "33333333-3333-4333-8333-333333333302",
+      "name": "市场与行业研究库",
+      "description": "汇总 2026 年行业报告、外部公开参考网页与示例仓库",
+      "status": "ACTIVE",
+      "resourceCount": 0,
+      "createdBy": "11111111-1111-4111-8111-111111111101",
+      "createdAt": "2026-11-21T09:00:00Z",
+      "updatedAt": "2026-11-21T09:00:00Z"
+    }
+  },
+  "listKnowledgeBases": {
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/spaces/33333333-3333-4333-8333-333333333302/knowledge-bases?page=1&pageSize=20"
+    },
+    "status": 200,
+    "response": {
+      "items": [
+        {
+          "id": "55555555-5555-4555-8555-555555555501",
+          "spaceId": "33333333-3333-4333-8333-333333333302",
+          "name": "市场与行业研究库",
+          "description": "汇总 2026 年行业报告、外部公开参考网页与示例仓库",
+          "status": "ACTIVE",
+          "resourceCount": 3,
+          "createdBy": "11111111-1111-4111-8111-111111111101",
+          "createdAt": "2026-11-21T09:00:00Z",
+          "updatedAt": "2026-11-22T08:00:00Z"
+        },
+        {
+          "id": "55555555-5555-4555-8555-555555555503",
+          "spaceId": "33333333-3333-4333-8333-333333333302",
+          "name": "2025 归档历史库",
+          "description": "历史年度资料（已归档）",
+          "status": "ARCHIVED",
+          "resourceCount": 1,
+          "createdBy": "11111111-1111-4111-8111-111111111101",
+          "createdAt": "2026-11-10T08:00:00Z",
+          "updatedAt": "2026-11-20T12:00:00Z"
+        }
+      ],
+      "page": 1,
+      "pageSize": 20,
+      "total": 2
+    }
+  },
+  "archiveKnowledgeBase": {
+    "request": {
+      "method": "PATCH",
+      "path": "/api/v1/knowledge-bases/55555555-5555-4555-8555-555555555503",
+      "body": {
+        "status": "ARCHIVED"
+      }
+    },
+    "status": 200,
+    "response": {
+      "id": "55555555-5555-4555-8555-555555555503",
+      "spaceId": "33333333-3333-4333-8333-333333333302",
+      "name": "2025 归档历史库",
+      "description": "历史年度资料（已归档）",
+      "status": "ARCHIVED",
+      "resourceCount": 1,
+      "createdBy": "11111111-1111-4111-8111-111111111101",
+      "createdAt": "2026-11-10T08:00:00Z",
+      "updatedAt": "2026-11-20T12:00:00Z"
+    }
+  },
+  "registerWebPageResource": {
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/knowledge-bases/55555555-5555-4555-8555-555555555501/resources",
+      "body": {
+        "type": "WEB_PAGE",
+        "displayName": "行业报告（公开网页登记）",
+        "source": {
+          "url": "https://example.org/report-2026"
+        }
+      }
+    },
+    "status": 201,
+    "response": {
+      "id": "66666666-6666-4666-8666-666666666602",
+      "knowledgeBaseId": "55555555-5555-4555-8555-555555555501",
+      "spaceId": "33333333-3333-4333-8333-333333333302",
+      "type": "WEB_PAGE",
+      "displayName": "行业报告（公开网页登记）",
+      "sourceUri": "https://example.org/report-2026",
+      "sourceMetadata": {
+        "url": "https://example.org/report-2026",
+        "repositoryUrl": null,
+        "branch": null,
+        "revisionHint": null,
+        "registrationMode": "METADATA_ONLY"
+      },
+      "status": "REGISTERED",
+      "agentSyncStatus": "NOT_APPLICABLE",
+      "latestVersion": null,
+      "createdBy": "11111111-1111-4111-8111-111111111101",
+      "createdAt": "2026-11-21T10:00:00Z",
+      "updatedAt": "2026-11-21T10:00:00Z",
+      "archivedAt": null,
+      "deletedAt": null
+    }
+  },
+  "registerGitRepositoryResource": {
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/knowledge-bases/55555555-5555-4555-8555-555555555501/resources",
+      "body": {
+        "type": "GIT_REPOSITORY",
+        "displayName": "示例参考代码仓库（仅元数据登记）",
+        "source": {
+          "repositoryUrl": "https://example.org/org/reference-repo.git",
+          "branch": "main",
+          "revisionHint": "v1.2.0"
+        }
+      }
+    },
+    "status": 201,
+    "response": {
+      "id": "66666666-6666-4666-8666-666666666603",
+      "knowledgeBaseId": "55555555-5555-4555-8555-555555555501",
+      "spaceId": "33333333-3333-4333-8333-333333333302",
+      "type": "GIT_REPOSITORY",
+      "displayName": "示例参考代码仓库（仅元数据登记）",
+      "sourceUri": "https://example.org/org/reference-repo.git",
+      "sourceMetadata": {
+        "url": null,
+        "repositoryUrl": "https://example.org/org/reference-repo.git",
+        "branch": "main",
+        "revisionHint": "v1.2.0",
+        "registrationMode": "METADATA_ONLY"
+      },
+      "status": "REGISTERED",
+      "agentSyncStatus": "NOT_APPLICABLE",
+      "latestVersion": null,
+      "createdBy": "11111111-1111-4111-8111-111111111102",
+      "createdAt": "2026-11-21T11:00:00Z",
+      "updatedAt": "2026-11-21T11:00:00Z",
+      "archivedAt": null,
+      "deletedAt": null
+    }
+  },
+  "uploadFileResource": {
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/knowledge-bases/55555555-5555-4555-8555-555555555501/resources/upload",
+      "contentType": "multipart/form-data",
+      "headers": {
+        "Idempotency-Key": "idem-upload-002"
+      },
+      "formFields": {
+        "file": "<binary: 市场报告-v2.pdf>",
+        "resourceId": "66666666-6666-4666-8666-666666666601",
+        "displayName": "2026 市场报告",
+        "sourceRevision": "rev-2026-11"
+      }
+    },
+    "status": 201,
+    "response": {
+      "id": "66666666-6666-4666-8666-666666666601",
+      "knowledgeBaseId": "55555555-5555-4555-8555-555555555501",
+      "spaceId": "33333333-3333-4333-8333-333333333302",
+      "type": "FILE",
+      "displayName": "2026 市场报告",
+      "sourceUri": null,
+      "sourceMetadata": null,
+      "status": "STORED",
+      "agentSyncStatus": "SYNC_PENDING_CONTRACT",
+      "latestVersion": {
+        "id": "77777777-7777-4777-8777-777777777702",
+        "resourceId": "66666666-6666-4666-8666-666666666601",
+        "versionNo": 2,
+        "fileName": "市场报告-v2.pdf",
+        "mediaType": "application/pdf",
+        "sizeBytes": 512048,
+        "checksumSha256": "9c1f7b8e11223344556677889900aabbccddeeff00112233445566778899aabb",
+        "sourceRevision": "rev-2026-11",
+        "status": "STORED",
+        "createdBy": "11111111-1111-4111-8111-111111111101",
+        "createdAt": "2026-11-22T08:00:00Z"
+      },
+      "createdBy": "11111111-1111-4111-8111-111111111101",
+      "createdAt": "2026-11-21T09:30:00Z",
+      "updatedAt": "2026-11-22T08:00:00Z",
+      "archivedAt": null,
+      "deletedAt": null
+    }
+  },
+  "listResources": {
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/knowledge-bases/55555555-5555-4555-8555-555555555501/resources?page=1&pageSize=20"
+    },
+    "status": 200,
+    "response": {
+      "items": [
+        {
+          "id": "66666666-6666-4666-8666-666666666601",
+          "knowledgeBaseId": "55555555-5555-4555-8555-555555555501",
+          "spaceId": "33333333-3333-4333-8333-333333333302",
+          "type": "FILE",
+          "displayName": "2026 市场报告",
+          "sourceUri": null,
+          "sourceMetadata": null,
+          "status": "STORED",
+          "agentSyncStatus": "SYNC_PENDING_CONTRACT",
+          "latestVersion": {
+            "id": "77777777-7777-4777-8777-777777777702",
+            "resourceId": "66666666-6666-4666-8666-666666666601",
+            "versionNo": 2,
+            "fileName": "市场报告-v2.pdf",
+            "mediaType": "application/pdf",
+            "sizeBytes": 512048,
+            "checksumSha256": "9c1f7b8e11223344556677889900aabbccddeeff00112233445566778899aabb",
+            "sourceRevision": "rev-2026-11",
+            "status": "STORED",
+            "createdBy": "11111111-1111-4111-8111-111111111101",
+            "createdAt": "2026-11-22T08:00:00Z"
+          },
+          "createdBy": "11111111-1111-4111-8111-111111111101",
+          "createdAt": "2026-11-21T09:30:00Z",
+          "updatedAt": "2026-11-22T08:00:00Z",
+          "archivedAt": null,
+          "deletedAt": null
+        },
+        {
+          "id": "66666666-6666-4666-8666-666666666602",
+          "knowledgeBaseId": "55555555-5555-4555-8555-555555555501",
+          "spaceId": "33333333-3333-4333-8333-333333333302",
+          "type": "WEB_PAGE",
+          "displayName": "行业报告（公开网页登记）",
+          "sourceUri": "https://example.org/report-2026",
+          "sourceMetadata": {
+            "url": "https://example.org/report-2026",
+            "repositoryUrl": null,
+            "branch": null,
+            "revisionHint": null,
+            "registrationMode": "METADATA_ONLY"
+          },
+          "status": "REGISTERED",
+          "agentSyncStatus": "NOT_APPLICABLE",
+          "latestVersion": null,
+          "createdBy": "11111111-1111-4111-8111-111111111101",
+          "createdAt": "2026-11-21T10:00:00Z",
+          "updatedAt": "2026-11-21T10:00:00Z",
+          "archivedAt": null,
+          "deletedAt": null
+        }
+      ],
+      "page": 1,
+      "pageSize": 20,
+      "total": 2
+    }
+  },
+  "listResourceVersions": {
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/resources/66666666-6666-4666-8666-666666666601/versions?page=1&pageSize=20"
+    },
+    "status": 200,
+    "response": {
+      "items": [
+        {
+          "id": "77777777-7777-4777-8777-777777777702",
+          "resourceId": "66666666-6666-4666-8666-666666666601",
+          "versionNo": 2,
+          "fileName": "市场报告-v2.pdf",
+          "mediaType": "application/pdf",
+          "sizeBytes": 512048,
+          "checksumSha256": "9c1f7b8e11223344556677889900aabbccddeeff00112233445566778899aabb",
+          "sourceRevision": "rev-2026-11",
+          "status": "STORED",
+          "createdBy": "11111111-1111-4111-8111-111111111101",
+          "createdAt": "2026-11-22T08:00:00Z"
+        },
+        {
+          "id": "77777777-7777-4777-8777-777777777701",
+          "resourceId": "66666666-6666-4666-8666-666666666601",
+          "versionNo": 1,
+          "fileName": "市场报告-v1.pdf",
+          "mediaType": "application/pdf",
+          "sizeBytes": 482913,
+          "checksumSha256": "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f809",
+          "sourceRevision": "rev-2026-10",
+          "status": "STORED",
+          "createdBy": "11111111-1111-4111-8111-111111111101",
+          "createdAt": "2026-11-21T09:30:00Z"
+        }
+      ],
+      "page": 1,
+      "pageSize": 20,
+      "total": 2
+    }
+  },
+  "archiveResource": {
+    "request": {
+      "method": "PATCH",
+      "path": "/api/v1/resources/66666666-6666-4666-8666-666666666604",
+      "body": {
+        "status": "ARCHIVED"
+      }
+    },
+    "status": 200,
+    "response": {
+      "id": "66666666-6666-4666-8666-666666666604",
+      "knowledgeBaseId": "55555555-5555-4555-8555-555555555501",
+      "spaceId": "33333333-3333-4333-8333-333333333302",
+      "type": "FILE",
+      "displayName": "已归档旧稿.docx",
+      "sourceUri": null,
+      "sourceMetadata": null,
+      "status": "ARCHIVED",
+      "agentSyncStatus": "SYNC_PENDING_CONTRACT",
+      "latestVersion": {
+        "id": "77777777-7777-4777-8777-777777777703",
+        "resourceId": "66666666-6666-4666-8666-666666666604",
+        "versionNo": 1,
+        "fileName": "已归档旧稿.docx",
+        "mediaType": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "sizeBytes": 124560,
+        "checksumSha256": "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789",
+        "sourceRevision": null,
+        "status": "STORED",
+        "createdBy": "11111111-1111-4111-8111-111111111101",
+        "createdAt": "2026-11-18T11:00:00Z"
+      },
+      "createdBy": "11111111-1111-4111-8111-111111111101",
+      "createdAt": "2026-11-18T11:00:00Z",
+      "updatedAt": "2026-11-22T08:30:00Z",
+      "archivedAt": "2026-11-22T08:30:00Z",
+      "deletedAt": null
+    }
+  },
+  "softDeleteResource": {
+    "request": {
+      "method": "DELETE",
+      "path": "/api/v1/resources/66666666-6666-4666-8666-666666666605"
+    },
+    "status": 200,
+    "response": {
+      "id": "66666666-6666-4666-8666-666666666605",
+      "knowledgeBaseId": "55555555-5555-4555-8555-555555555501",
+      "spaceId": "33333333-3333-4333-8333-333333333302",
+      "type": "FILE",
+      "displayName": "草稿笔记.md",
+      "sourceUri": null,
+      "sourceMetadata": null,
+      "status": "DELETED",
+      "agentSyncStatus": "SYNC_PENDING_CONTRACT",
+      "latestVersion": {
+        "id": "77777777-7777-4777-8777-777777777704",
+        "resourceId": "66666666-6666-4666-8666-666666666605",
+        "versionNo": 1,
+        "fileName": "草稿笔记.md",
+        "mediaType": "text/markdown",
+        "sizeBytes": 4096,
+        "checksumSha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "sourceRevision": null,
+        "status": "DELETED",
+        "createdBy": "11111111-1111-4111-8111-111111111102",
+        "createdAt": "2026-11-19T14:00:00Z"
+      },
+      "createdBy": "11111111-1111-4111-8111-111111111102",
+      "createdAt": "2026-11-19T14:00:00Z",
+      "updatedAt": "2026-11-22T08:45:00Z",
+      "archivedAt": null,
+      "deletedAt": "2026-11-22T08:45:00Z"
+    }
+  }
+}

@@ -1,0 +1,2368 @@
+openapi: 3.0.3
+info:
+  title: KnowSphere Platform API
+  version: 1.0.0-draft
+  x-contract-label: KS-PLATFORM-API-v1.0-DRAFT
+  x-platform-boundary: >
+    KnowSphere internal platform REST/SSE API for Web frontend and Spring Boot
+    modular monolith integration only. This specification is NOT a KnowledgeWeaver
+    Agent protocol (KnowledgeWeaver external contract status is NONE/TBD).
+  description: |
+    KnowSphere 通用智能知识平台内部前后端 REST/SSE API 规范（候选基线 `KS-PLATFORM-API-v1.0-DRAFT`）。
+
+    ## 核心约定与边界
+    - **合同边界**：本 OpenAPI 仅约束 KnowSphere 前端（B02/B04/B06）与 Spring Boot 后端（B01/B03/B05）之间的协议，**不是** KnowledgeWeaver Agent 外部接口协议。
+    - **ID 与时间**：所有业务实体主键使用 UUID；所有时间戳使用 RFC 3339 UTC 格式（例如 `2026-11-22T10:00:00Z`）。
+    - **鉴权与授权**：所有受保护端点由服务端从认证上下文解析当前主体并对 Space/对象逐项授权；客户端传入的用户 ID 不作为授权依据。
+    - **分页**：列表端点统一使用 `page`（默认 `1`，最小 `1`）与 `pageSize`（默认 `20`，最大 `100`），返回 `{ items, page, pageSize, total }`。
+    - **幂等**：创建类操作支持 `Idempotency-Key` 请求头；相同键配相同请求摘要返回既有结果，相同键配不同请求摘要返回 `409 CONFLICT`。
+    - **Agent 隔离与 Mock 标识**：任务状态中的 `QUEUED` 仅代表平台入库，`DISPATCHED` 仅代表 broker 确认；在双方外部契约冻结前，后端以 `AgentPort` / `FakeAgentPort` 运行，并通过 `executionMode` 显式区分模拟模式与外部适配模式。
+servers:
+  - url: /
+    description: KnowSphere Platform API relative base URL (paths include /api/v1)
+  - url: http://localhost:8080
+    description: Local Spring Boot development server
+security:
+  - bearerAuth: []
+  - cookieAuth: []
+tags:
+  - name: Identity
+    description: 当前认证主体与可见上下文
+  - name: Organizations
+    description: 团队组织目录与空间查询
+  - name: Spaces
+    description: 个人/团队空间与成员角色管理
+  - name: KnowledgeBases
+    description: 空间下知识库目录管理
+  - name: Resources
+    description: 资源登记、受控文件上传、版本与软删除
+  - name: Sessions
+    description: 平台任务会话容器
+  - name: Tasks
+    description: 问答/调查任务提交、状态投影与 SSE 事件流
+
+paths:
+  /api/v1/me:
+    get:
+      tags: [Identity]
+      operationId: getCurrentActor
+      summary: 获取当前用户、个人空间与可见组织/空间概览
+      responses:
+        "200":
+          description: 当前认证主体信息
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CurrentActorResponse"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "429":
+          $ref: "#/components/responses/RateLimitedError"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailableError"
+
+  /api/v1/organizations:
+    get:
+      tags: [Organizations]
+      operationId: listOrganizations
+      summary: 分页查询当前用户可见的组织列表
+      parameters:
+        - $ref: "#/components/parameters/PageQuery"
+        - $ref: "#/components/parameters/PageSizeQuery"
+      responses:
+        "200":
+          description: 组织分页列表
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OrganizationListResponse"
+        "400":
+          $ref: "#/components/responses/InvalidArgumentError"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "429":
+          $ref: "#/components/responses/RateLimitedError"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailableError"
+    post:
+      tags: [Organizations]
+      operationId: createOrganization
+      summary: 创建组织
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKeyHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateOrganizationRequest"
+      responses:
+        "201":
+          description: 组织已创建
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Organization"
+        "400":
+          $ref: "#/components/responses/InvalidArgumentError"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "409":
+          $ref: "#/components/responses/ConflictError"
+        "422":
+          $ref: "#/components/responses/InvalidStateError"
+        "429":
+          $ref: "#/components/responses/RateLimitedError"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailableError"
+
+  /api/v1/organizations/{organizationId}:
+    get:
+      tags: [Organizations]
+      operationId: getOrganization
+      summary: 查询组织详情
+      parameters:
+        - $ref: "#/components/parameters/OrganizationIdPath"
+      responses:
+        "200":
+          description: 组织详情
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Organization"
+        "400":
+          $ref: "#/components/responses/InvalidArgumentError"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "429":
+          $ref: "#/components/responses/RateLimitedError"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailableError"
+
+  /api/v1/organizations/{organizationId}/spaces:
+    get:
+      tags: [Organizations, Spaces]
+      operationId: listOrganizationSpaces
+      summary: 分页查询组织下当前用户可见的空间
+      parameters:
+        - $ref: "#/components/parameters/OrganizationIdPath"
+        - name: status
+          in: query
+          required: false
+          schema:
+            $ref: "#/components/schemas/SpaceStatus"
+        - $ref: "#/components/parameters/PageQuery"
+        - $ref: "#/components/parameters/PageSizeQuery"
+      responses:
+        "200":
+          description: 组织空间分页列表
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SpaceListResponse"
+        "400":
+          $ref: "#/components/responses/InvalidArgumentError"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "429":
+          $ref: "#/components/responses/RateLimitedError"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailableError"
+
+  /api/v1/spaces:
+    get:
+      tags: [Spaces]
+      operationId: listSpaces
+      summary: 分页查询当前用户有权访问的空间
+      parameters:
+        - name: type
+          in: query
+          required: false
+          schema:
+            $ref: "#/components/schemas/SpaceType"
+        - name: organizationId
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+        - name: status
+          in: query
+          required: false
+          schema:
+            $ref: "#/components/schemas/SpaceStatus"
+        - $ref: "#/components/parameters/PageQuery"
+        - $ref: "#/components/parameters/PageSizeQuery"
+      responses:
+        "200":
+          description: 空间分页列表
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SpaceListResponse"
+        "400":
+          $ref: "#/components/responses/InvalidArgumentError"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "429":
+          $ref: "#/components/responses/RateLimitedError"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailableError"
+    post:
+      tags: [Spaces]
+      operationId: createSpace
+      summary: 创建个人或团队空间
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKeyHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateSpaceRequest"
+      responses:
+        "201":
+          description: 空间已创建
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Space"
+        "400":
+          $ref: "#/components/responses/InvalidArgumentError"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "409":
+          $ref: "#/components/responses/ConflictError"
+        "422":
+          $ref: "#/components/responses/InvalidStateError"
+        "429":
+          $ref: "#/components/responses/RateLimitedError"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailableError"
+
+  /api/v1/spaces/{spaceId}:
+    get:
+      tags: [Spaces]
+      operationId: getSpace
+      summary: 查询空间详情及当前用户在该空间的角色
+      parameters:
+        - $ref: "#/components/parameters/SpaceIdPath"
+      responses:
+        "200":
+          description: 空间详情
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Space"
+        "400":
+          $ref: "#/components/responses/InvalidArgumentError"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "429":
+          $ref: "#/components/responses/RateLimitedError"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailableError"
+
+  /api/v1/spaces/{spaceId}/members:
+    get:
+      tags: [Spaces]
+      operationId: listSpaceMembers
+      summary: 分页查询空间成员及角色
+      parameters:
+        - $ref: "#/components/parameters/SpaceIdPath"
+        - name: status
+          in: query
+          required: false
+          schema:
+            $ref: "#/components/schemas/MembershipStatus"
+        - $ref: "#/components/parameters/PageQuery"
+        - $ref: "#/components/parameters/PageSizeQuery"
+      responses:
+        "200":
+          description: 成员分页列表
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SpaceMemberListResponse"
+        "400":
+          $ref: "#/components/responses/InvalidArgumentError"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "429":
+          $ref: "#/components/responses/RateLimitedError"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailableError"
+    post:
+      tags: [Spaces]
+      operationId: addSpaceMember
+      summary: 向团队空间添加成员并分配角色（仅 OWNER / ADMIN）
+      parameters:
+        - $ref: "#/components/parameters/SpaceIdPath"
+        - $ref: "#/components/parameters/IdempotencyKeyHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AddSpaceMemberRequest"
+      responses:
+        "201":
+          description: 成员已添加
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SpaceMember"
+        "400":
+          $ref: "#/components/responses/InvalidArgumentError"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "409":
+          $ref: "#/components/responses/ConflictError"
+        "422":
+          $ref: "#/components/responses/InvalidStateError"
+        "429":
+          $ref: "#/components/responses/RateLimitedError"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailableError"
+
+  /api/v1/spaces/{spaceId}/members/{userId}:
+    patch:
+      tags: [Spaces]
+      operationId: updateSpaceMember
+      summary: 修改空间成员角色或状态（支持将 status 更新为 REMOVED）
+      parameters:
+        - $ref: "#/components/parameters/SpaceIdPath"
+        - $ref: "#/components/parameters/UserIdPath"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateSpaceMemberRequest"
+      responses:
+        "200":
+          description: 成员更新结果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SpaceMember"
+        "400":
+          $ref: "#/components/responses/InvalidArgumentError"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "409":
+          $ref: "#/components/responses/ConflictError"
+        "422":
+          $ref: "#/components/responses/InvalidStateError"
+        "429":
+          $ref: "#/components/responses/RateLimitedError"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailableError"
+
+  /api/v1/spaces/{spaceId}/knowledge-bases:
+    get:
+      tags: [KnowledgeBases]
+      operationId: listKnowledgeBases
+      summary: 分页查询空间下的知识库
+      parameters:
+        - $ref: "#/components/parameters/SpaceIdPath"
+        - name: status
+          in: query
+          required: false
+          schema:
+            $ref: "#/components/schemas/KnowledgeBaseStatus"
+        - $ref: "#/components/parameters/PageQuery"
+        - $ref: "#/components/parameters/PageSizeQuery"
+      responses:
+        "200":
+          description: 知识库分页列表
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/KnowledgeBaseListResponse"
+        "400":
+          $ref: "#/components/responses/InvalidArgumentError"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "429":
+          $ref: "#/components/responses/RateLimitedError"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailableError"
+    post:
+      tags: [KnowledgeBases]
+      operationId: createKnowledgeBase
+      summary: 在指定空间创建知识库
+      parameters:
+        - $ref: "#/components/parameters/SpaceIdPath"
+        - $ref: "#/components/parameters/IdempotencyKeyHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateKnowledgeBaseRequest"
+      responses:
+        "201":
+          description: 知识库已创建
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/KnowledgeBase"
+        "400":
+          $ref: "#/components/responses/InvalidArgumentError"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "409":
+          $ref: "#/components/responses/ConflictError"
+        "422":
+          $ref: "#/components/responses/InvalidStateError"
+        "429":
+          $ref: "#/components/responses/RateLimitedError"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailableError"
+
+  /api/v1/knowledge-bases/{knowledgeBaseId}:
+    get:
+      tags: [KnowledgeBases]
+      operationId: getKnowledgeBase
+      summary: 查询知识库详情
+      parameters:
+        - $ref: "#/components/parameters/KnowledgeBaseIdPath"
+      responses:
+        "200":
+          description: 知识库详情
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/KnowledgeBase"
+        "400":
+          $ref: "#/components/responses/InvalidArgumentError"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "429":
+          $ref: "#/components/responses/RateLimitedError"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailableError"
+    patch:
+      tags: [KnowledgeBases]
+      operationId: updateKnowledgeBase
+      summary: 更新或归档知识库元数据
+      parameters:
+        - $ref: "#/components/parameters/KnowledgeBaseIdPath"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateKnowledgeBaseRequest"
+      responses:
+        "200":
+          description: 更新后的知识库
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/KnowledgeBase"
+        "400":
+          $ref: "#/components/responses/InvalidArgumentError"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "409":
+          $ref: "#/components/responses/ConflictError"
+        "422":
+          $ref: "#/components/responses/InvalidStateError"
+        "429":
+          $ref: "#/components/responses/RateLimitedError"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailableError"
+
+  /api/v1/knowledge-bases/{knowledgeBaseId}/resources:
+    get:
+      tags: [Resources]
+      operationId: listResources
+      summary: 分页查询知识库下的资源目录
+      parameters:
+        - $ref: "#/components/parameters/KnowledgeBaseIdPath"
+        - name: type
+          in: query
+          required: false
+          schema:
+            $ref: "#/components/schemas/ResourceType"
+        - name: status
+          in: query
+          required: false
+          schema:
+            $ref: "#/components/schemas/ResourceStatus"
+        - name: includeArchived
+          in: query
+          required: false
+          schema:
+            type: boolean
+            default: false
+        - name: q
+          in: query
+          required: false
+          description: 按 displayName 关键字过滤
+          schema:
+            type: string
+            maxLength: 120
+        - $ref: "#/components/parameters/PageQuery"
+        - $ref: "#/components/parameters/PageSizeQuery"
+      responses:
+        "200":
+          description: 资源分页列表
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ResourceListResponse"
+        "400":
+          $ref: "#/components/responses/InvalidArgumentError"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "429":
+          $ref: "#/components/responses/RateLimitedError"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailableError"
+    post:
+      tags: [Resources]
+      operationId: registerResource
+      summary: 登记网页或 Git 仓库来源元数据（不抓网页、不 clone、不存凭据）
+      parameters:
+        - $ref: "#/components/parameters/KnowledgeBaseIdPath"
+        - $ref: "#/components/parameters/IdempotencyKeyHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegisterResourceRequest"
+      responses:
+        "201":
+          description: 资源元数据已登记
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Resource"
+        "400":
+          $ref: "#/components/responses/InvalidArgumentError"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "409":
+          $ref: "#/components/responses/ConflictError"
+        "422":
+          $ref: "#/components/responses/InvalidStateError"
+        "429":
+          $ref: "#/components/responses/RateLimitedError"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailableError"
+
+  /api/v1/knowledge-bases/{knowledgeBaseId}/resources/upload:
+    post:
+      tags: [Resources]
+      operationId: uploadFileResource
+      summary: 受控上传文件并生成 ResourceVersion（新建资源或为既有 FILE 资源追加版本）
+      description: |
+        通过 `multipart/form-data` 上传文件（默认上限 100 MiB，服务端校验扩展名、媒体类型、文件魔数签名与 SHA-256）。
+        支持可选 `resourceId` 为已有 `FILE` 资源追加新版本。返回对象**不暴露**私有对象存储路径或公开下载 URL。
+      parameters:
+        - $ref: "#/components/parameters/KnowledgeBaseIdPath"
+        - $ref: "#/components/parameters/IdempotencyKeyHeader"
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: "#/components/schemas/UploadFileResourceMultipart"
+      responses:
+        "201":
+          description: 文件已写入平台私有对象存储并记录新版本
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Resource"
+        "400":
+          $ref: "#/components/responses/InvalidArgumentError"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "409":
+          $ref: "#/components/responses/ConflictError"
+        "413":
+          $ref: "#/components/responses/PayloadTooLargeError"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaTypeError"
+        "422":
+          $ref: "#/components/responses/InvalidStateError"
+        "429":
+          $ref: "#/components/responses/RateLimitedError"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailableError"
+
+  /api/v1/resources/{resourceId}:
+    get:
+      tags: [Resources]
+      operationId: getResource
+      summary: 查询资源详情
+      parameters:
+        - $ref: "#/components/parameters/ResourceIdPath"
+      responses:
+        "200":
+          description: 资源详情
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Resource"
+        "400":
+          $ref: "#/components/responses/InvalidArgumentError"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "429":
+          $ref: "#/components/responses/RateLimitedError"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailableError"
+    patch:
+      tags: [Resources]
+      operationId: updateResource
+      summary: 更新资源展示名称或执行归档/恢复归档
+      parameters:
+        - $ref: "#/components/parameters/ResourceIdPath"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateResourceRequest"
+      responses:
+        "200":
+          description: 更新后的资源
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Resource"
+        "400":
+          $ref: "#/components/responses/InvalidArgumentError"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "409":
+          $ref: "#/components/responses/ConflictError"
+        "422":
+          $ref: "#/components/responses/InvalidStateError"
+        "429":
+          $ref: "#/components/responses/RateLimitedError"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailableError"
+    delete:
+      tags: [Resources]
+      operationId: deleteResource
+      summary: 平台侧逻辑删除（软删除）资源
+      description: 仅执行 KnowSphere 平台侧逻辑删除并记录待同步意图；KnowledgeWeaver 侧同步清理待外部契约冻结后在 B08 实施。
+      parameters:
+        - $ref: "#/components/parameters/ResourceIdPath"
+      responses:
+        "200":
+          description: 资源已逻辑删除
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Resource"
+        "400":
+          $ref: "#/components/responses/InvalidArgumentError"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "409":
+          $ref: "#/components/responses/ConflictError"
+        "422":
+          $ref: "#/components/responses/InvalidStateError"
+        "429":
+          $ref: "#/components/responses/RateLimitedError"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailableError"
+
+  /api/v1/resources/{resourceId}/versions:
+    get:
+      tags: [Resources]
+      operationId: listResourceVersions
+      summary: 分页查询资源历史版本列表
+      parameters:
+        - $ref: "#/components/parameters/ResourceIdPath"
+        - $ref: "#/components/parameters/PageQuery"
+        - $ref: "#/components/parameters/PageSizeQuery"
+      responses:
+        "200":
+          description: 资源版本分页列表
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ResourceVersionListResponse"
+        "400":
+          $ref: "#/components/responses/InvalidArgumentError"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "429":
+          $ref: "#/components/responses/RateLimitedError"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailableError"
+
+  /api/v1/sessions:
+    get:
+      tags: [Sessions]
+      operationId: listSessions
+      summary: 分页查询当前用户有权访问的会话列表
+      parameters:
+        - name: spaceId
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+        - name: status
+          in: query
+          required: false
+          schema:
+            $ref: "#/components/schemas/SessionStatus"
+        - $ref: "#/components/parameters/PageQuery"
+        - $ref: "#/components/parameters/PageSizeQuery"
+      responses:
+        "200":
+          description: 会话分页列表
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionListResponse"
+        "400":
+          $ref: "#/components/responses/InvalidArgumentError"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "429":
+          $ref: "#/components/responses/RateLimitedError"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailableError"
+    post:
+      tags: [Sessions]
+      operationId: createSession
+      summary: 在授权空间内创建平台会话容器
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKeyHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateSessionRequest"
+      responses:
+        "201":
+          description: 会话已创建
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Session"
+        "400":
+          $ref: "#/components/responses/InvalidArgumentError"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "409":
+          $ref: "#/components/responses/ConflictError"
+        "422":
+          $ref: "#/components/responses/InvalidStateError"
+        "429":
+          $ref: "#/components/responses/RateLimitedError"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailableError"
+
+  /api/v1/sessions/{sessionId}/tasks:
+    get:
+      tags: [Sessions, Tasks]
+      operationId: listSessionTasks
+      summary: 分页查询指定会话下的任务历史
+      parameters:
+        - $ref: "#/components/parameters/SessionIdPath"
+        - name: status
+          in: query
+          required: false
+          schema:
+            $ref: "#/components/schemas/TaskStatus"
+        - $ref: "#/components/parameters/PageQuery"
+        - $ref: "#/components/parameters/PageSizeQuery"
+      responses:
+        "200":
+          description: 会话任务分页列表
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TaskListResponse"
+        "400":
+          $ref: "#/components/responses/InvalidArgumentError"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "429":
+          $ref: "#/components/responses/RateLimitedError"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailableError"
+
+  /api/v1/tasks:
+    get:
+      tags: [Tasks]
+      operationId: listTasks
+      summary: 分页查询当前用户有权查看的任务列表
+      parameters:
+        - name: spaceId
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+        - name: sessionId
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+        - name: operation
+          in: query
+          required: false
+          schema:
+            $ref: "#/components/schemas/TaskOperation"
+        - name: status
+          in: query
+          required: false
+          schema:
+            $ref: "#/components/schemas/TaskStatus"
+        - $ref: "#/components/parameters/PageQuery"
+        - $ref: "#/components/parameters/PageSizeQuery"
+      responses:
+        "200":
+          description: 任务分页列表
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TaskListResponse"
+        "400":
+          $ref: "#/components/responses/InvalidArgumentError"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "429":
+          $ref: "#/components/responses/RateLimitedError"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailableError"
+    post:
+      tags: [Tasks]
+      operationId: createTask
+      summary: 提交平台问答或调查任务（异步受理返回 202）
+      description: |
+        服务端校验 `spaceId`、所有 `knowledgeBaseIds` 与可选 `sessionId` 的同空间授权后，在同一数据库事务内写入 `Task` 与 `OutboxMessage`，返回 `202 Accepted` 及初始状态 `QUEUED`。
+        `QUEUED` 仅代表平台已保存请求，不代表 KnowledgeWeaver 已受理或执行。
+        支持 `Idempotency-Key` 请求头：相同键配相同请求摘要返回既有任务；相同键配不同请求摘要返回 `409 CONFLICT`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKeyHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateTaskRequest"
+      responses:
+        "202":
+          description: 任务已被平台受理排队
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Task"
+        "400":
+          $ref: "#/components/responses/InvalidArgumentError"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "409":
+          $ref: "#/components/responses/ConflictError"
+        "422":
+          $ref: "#/components/responses/InvalidStateError"
+        "429":
+          $ref: "#/components/responses/RateLimitedError"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailableError"
+
+  /api/v1/tasks/{taskId}:
+    get:
+      tags: [Tasks]
+      operationId: getTask
+      summary: 查询任务当前状态、结果展示投影与受控引用摘要
+      parameters:
+        - $ref: "#/components/parameters/TaskIdPath"
+      responses:
+        "200":
+          description: 任务详情与状态快照
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Task"
+        "400":
+          $ref: "#/components/responses/InvalidArgumentError"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "429":
+          $ref: "#/components/responses/RateLimitedError"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailableError"
+
+  /api/v1/tasks/{taskId}/events:
+    get:
+      tags: [Tasks]
+      operationId: streamTaskEvents
+      summary: SSE 订阅任务状态与结果事件流（含初始快照与 Last-Event-ID 断线重连）
+      description: |
+        使用 Server-Sent Events (`text/event-stream`) 推送平台持久化的 `TaskEvent`。
+        - **初始快照**：未携带 `Last-Event-ID`（或指定 ID 已不可重放）时，服务端首先发送 `event: task.snapshot`（载荷为 `TaskSnapshotEventPayload`），随后推送增量事件。
+        - **断线重连**：携带 `Last-Event-ID` 时，服务端按单调事件序号重放该事件之后的增量事件；若客户端本地状态已达终态，旧事件不得令终态回退。
+        - **事件类型**：`task.snapshot`、`task.status`、`task.progress`、`task.completed`、`task.failed`。
+        - **进度约束**：在 Agent 外部契约未确认量化进度前，`task.progress` 中 `stage` 与 `percent` 必须保持 `null`，不得伪造进度百分比。
+      x-sse-events:
+        task.snapshot:
+          schema:
+            $ref: "#/components/schemas/TaskSnapshotEventPayload"
+        task.status:
+          schema:
+            $ref: "#/components/schemas/TaskStatusEventPayload"
+        task.progress:
+          schema:
+            $ref: "#/components/schemas/TaskProgressEventPayload"
+        task.completed:
+          schema:
+            $ref: "#/components/schemas/TaskCompletedEventPayload"
+        task.failed:
+          schema:
+            $ref: "#/components/schemas/TaskFailedEventPayload"
+      parameters:
+        - $ref: "#/components/parameters/TaskIdPath"
+        - name: Last-Event-ID
+          in: header
+          required: false
+          description: 上一次成功接收的 SSE 事件 `id`，用于断线续接重放
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
+      responses:
+        "200":
+          description: SSE 任务事件流（每帧包含 id、event 与 JSON data）
+          content:
+            text/event-stream:
+              schema:
+                $ref: "#/components/schemas/TaskSseEventFrame"
+        "400":
+          $ref: "#/components/responses/InvalidArgumentError"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "429":
+          $ref: "#/components/responses/RateLimitedError"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailableError"
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Programmatic or OIDC Bearer access token
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: ks_session
+      description: Browser HttpOnly SameSite session cookie
+
+  parameters:
+    PageQuery:
+      name: page
+      in: query
+      required: false
+      description: 页码（从 1 开始）
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+    PageSizeQuery:
+      name: pageSize
+      in: query
+      required: false
+      description: 每页条数（默认 20，最大 100）
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+    IdempotencyKeyHeader:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: 客户端生成的幂等键（建议 UUIDv4，最长 128 字符）。同键同摘要返回既有记录，同键异摘要返回 409 CONFLICT。
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
+    OrganizationIdPath:
+      name: organizationId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    SpaceIdPath:
+      name: spaceId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    UserIdPath:
+      name: userId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    KnowledgeBaseIdPath:
+      name: knowledgeBaseId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    ResourceIdPath:
+      name: resourceId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    SessionIdPath:
+      name: sessionId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    TaskIdPath:
+      name: taskId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+
+  responses:
+    InvalidArgumentError:
+      description: 400 请求参数或格式不合法
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    UnauthorizedError:
+      description: 401 身份缺失、过期或无效
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    ForbiddenError:
+      description: 403 当前主体无权访问或执行该操作
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    NotFoundError:
+      description: 404 对象不存在或对当前主体不可见
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    ConflictError:
+      description: 409 资源状态冲突或 Idempotency-Key 摘要冲突
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    PayloadTooLargeError:
+      description: 413 上传文件超出平台允许的最大体积（默认 100 MiB）
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    UnsupportedMediaTypeError:
+      description: 415 上传文件的媒体类型或文件签名不受支持
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    InvalidStateError:
+      description: 422 当前实体状态或业务约束不允许该操作
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    RateLimitedError:
+      description: 429 请求频率过高
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    InternalError:
+      description: 500 平台未分类内部错误（不泄漏内部堆栈或密钥）
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    DependencyUnavailableError:
+      description: 503 平台依赖基础设施暂不可用
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+
+  schemas:
+    UserStatus:
+      type: string
+      enum: [ACTIVE, DISABLED]
+    OrganizationStatus:
+      type: string
+      enum: [ACTIVE, ARCHIVED]
+    SpaceType:
+      type: string
+      enum: [PERSONAL, TEAM]
+    SpaceStatus:
+      type: string
+      enum: [ACTIVE, ARCHIVED]
+    SpaceRole:
+      type: string
+      enum: [OWNER, ADMIN, EDITOR, CONTRIBUTOR, VIEWER]
+    MembershipStatus:
+      type: string
+      enum: [ACTIVE, INVITED, REMOVED]
+    KnowledgeBaseStatus:
+      type: string
+      enum: [ACTIVE, ARCHIVED]
+    ResourceType:
+      type: string
+      enum: [FILE, WEB_PAGE, GIT_REPOSITORY]
+    RegisterableResourceType:
+      type: string
+      enum: [WEB_PAGE, GIT_REPOSITORY]
+    ResourceStatus:
+      type: string
+      enum: [REGISTERED, STORED, ARCHIVED, DELETED]
+    ResourcePatchStatus:
+      type: string
+      enum: [REGISTERED, STORED, ARCHIVED]
+    ResourceVersionStatus:
+      type: string
+      enum: [STORED, REGISTERED, FAILED, DELETED]
+    AgentSyncStatus:
+      type: string
+      enum: [NOT_APPLICABLE, SYNC_PENDING_CONTRACT]
+    SessionStatus:
+      type: string
+      enum: [ACTIVE, ARCHIVED]
+    TaskOperation:
+      type: string
+      enum: [QNA, INVESTIGATION]
+    TaskStatus:
+      type: string
+      enum: [QUEUED, DISPATCHED, RUNNING, SUCCEEDED, FAILED]
+    ExecutionMode:
+      type: string
+      enum: [FAKE_AGENT_MOCK, UNBOUND, KNOWLEDGEWEAVER]
+      description: 显式标明任务由 Mock FakeAgentPort 处理、尚未绑定外部 Agent 还是已接入双方确认的 KnowledgeWeaver 适配器。
+    ErrorCode:
+      type: string
+      enum:
+        - INVALID_ARGUMENT
+        - UNAUTHENTICATED
+        - FORBIDDEN
+        - NOT_FOUND
+        - CONFLICT
+        - PAYLOAD_TOO_LARGE
+        - UNSUPPORTED_MEDIA_TYPE
+        - INVALID_STATE
+        - RATE_LIMITED
+        - DEPENDENCY_UNAVAILABLE
+        - INTERNAL_ERROR
+
+    ErrorDetail:
+      type: object
+      additionalProperties: false
+      required: [reason, message]
+      properties:
+        field:
+          type: string
+          nullable: true
+        reason:
+          type: string
+        code:
+          type: string
+          nullable: true
+        message:
+          type: string
+
+    ErrorPayload:
+      type: object
+      additionalProperties: false
+      required: [code, message, requestId, details]
+      properties:
+        code:
+          $ref: "#/components/schemas/ErrorCode"
+        message:
+          type: string
+        requestId:
+          type: string
+        details:
+          type: array
+          items:
+            $ref: "#/components/schemas/ErrorDetail"
+
+    ErrorResponse:
+      type: object
+      additionalProperties: false
+      required: [error]
+      properties:
+        error:
+          $ref: "#/components/schemas/ErrorPayload"
+
+    UserSummary:
+      type: object
+      additionalProperties: false
+      required: [id, externalSubject, displayName, email, status]
+      properties:
+        id:
+          type: string
+          format: uuid
+        externalSubject:
+          type: string
+        displayName:
+          type: string
+        email:
+          type: string
+          format: email
+          nullable: true
+        status:
+          $ref: "#/components/schemas/UserStatus"
+
+    Organization:
+      type: object
+      additionalProperties: false
+      required: [id, name, slug, status, createdAt, updatedAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        slug:
+          type: string
+        status:
+          $ref: "#/components/schemas/OrganizationStatus"
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    CreateOrganizationRequest:
+      type: object
+      additionalProperties: false
+      required: [name, slug]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        slug:
+          type: string
+          minLength: 2
+          maxLength: 64
+          pattern: "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+
+    OrganizationListResponse:
+      type: object
+      additionalProperties: false
+      required: [items, page, pageSize, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Organization"
+        page:
+          type: integer
+          minimum: 1
+        pageSize:
+          type: integer
+          minimum: 1
+          maximum: 100
+        total:
+          type: integer
+          minimum: 0
+
+    Space:
+      type: object
+      additionalProperties: false
+      required: [id, name, type, ownerUserId, organizationId, role, status, createdAt, updatedAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        type:
+          $ref: "#/components/schemas/SpaceType"
+        ownerUserId:
+          type: string
+          format: uuid
+        organizationId:
+          type: string
+          format: uuid
+          nullable: true
+        role:
+          $ref: "#/components/schemas/SpaceRole"
+        status:
+          $ref: "#/components/schemas/SpaceStatus"
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    CreateSpaceRequest:
+      type: object
+      additionalProperties: false
+      required: [name, type]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        type:
+          $ref: "#/components/schemas/SpaceType"
+        organizationId:
+          type: string
+          format: uuid
+          nullable: true
+          description: TEAM 空间必填所属组织 UUID；PERSONAL 空间应为 null。
+
+    SpaceListResponse:
+      type: object
+      additionalProperties: false
+      required: [items, page, pageSize, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Space"
+        page:
+          type: integer
+          minimum: 1
+        pageSize:
+          type: integer
+          minimum: 1
+          maximum: 100
+        total:
+          type: integer
+          minimum: 0
+
+    CurrentActorResponse:
+      type: object
+      additionalProperties: false
+      required: [user, personalSpaceId, spaces, organizations]
+      properties:
+        user:
+          $ref: "#/components/schemas/UserSummary"
+        personalSpaceId:
+          type: string
+          format: uuid
+        spaces:
+          type: array
+          items:
+            $ref: "#/components/schemas/Space"
+        organizations:
+          type: array
+          items:
+            $ref: "#/components/schemas/Organization"
+
+    SpaceMember:
+      type: object
+      additionalProperties: false
+      required: [id, spaceId, userId, displayName, email, role, status, invitedBy, createdAt, updatedAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        spaceId:
+          type: string
+          format: uuid
+        userId:
+          type: string
+          format: uuid
+        displayName:
+          type: string
+        email:
+          type: string
+          format: email
+          nullable: true
+        role:
+          $ref: "#/components/schemas/SpaceRole"
+        status:
+          $ref: "#/components/schemas/MembershipStatus"
+        invitedBy:
+          type: string
+          format: uuid
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    AddSpaceMemberRequest:
+      type: object
+      additionalProperties: false
+      required: [userId, role]
+      properties:
+        userId:
+          type: string
+          format: uuid
+        role:
+          $ref: "#/components/schemas/SpaceRole"
+
+    UpdateSpaceMemberRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        role:
+          $ref: "#/components/schemas/SpaceRole"
+        status:
+          $ref: "#/components/schemas/MembershipStatus"
+
+    SpaceMemberListResponse:
+      type: object
+      additionalProperties: false
+      required: [items, page, pageSize, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/SpaceMember"
+        page:
+          type: integer
+          minimum: 1
+        pageSize:
+          type: integer
+          minimum: 1
+          maximum: 100
+        total:
+          type: integer
+          minimum: 0
+
+    KnowledgeBase:
+      type: object
+      additionalProperties: false
+      required: [id, spaceId, name, description, status, resourceCount, createdBy, createdAt, updatedAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        spaceId:
+          type: string
+          format: uuid
+        name:
+          type: string
+        description:
+          type: string
+          nullable: true
+        status:
+          $ref: "#/components/schemas/KnowledgeBaseStatus"
+        resourceCount:
+          type: integer
+          minimum: 0
+        createdBy:
+          type: string
+          format: uuid
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    CreateKnowledgeBaseRequest:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        description:
+          type: string
+          maxLength: 2000
+          nullable: true
+
+    UpdateKnowledgeBaseRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        description:
+          type: string
+          maxLength: 2000
+          nullable: true
+        status:
+          $ref: "#/components/schemas/KnowledgeBaseStatus"
+
+    KnowledgeBaseListResponse:
+      type: object
+      additionalProperties: false
+      required: [items, page, pageSize, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/KnowledgeBase"
+        page:
+          type: integer
+          minimum: 1
+        pageSize:
+          type: integer
+          minimum: 1
+          maximum: 100
+        total:
+          type: integer
+          minimum: 0
+
+    ResourceSourceSpecInput:
+      type: object
+      additionalProperties: false
+      description: 网页或 Git 仓库来源登记元数据；严禁包含用户名、密码、token 或私钥。
+      properties:
+        url:
+          type: string
+          format: uri
+          nullable: true
+        repositoryUrl:
+          type: string
+          format: uri
+          nullable: true
+        branch:
+          type: string
+          maxLength: 128
+          nullable: true
+        revisionHint:
+          type: string
+          maxLength: 128
+          nullable: true
+
+    ResourceSourceMetadata:
+      type: object
+      additionalProperties: false
+      required: [registrationMode]
+      properties:
+        url:
+          type: string
+          format: uri
+          nullable: true
+        repositoryUrl:
+          type: string
+          format: uri
+          nullable: true
+        branch:
+          type: string
+          nullable: true
+        revisionHint:
+          type: string
+          nullable: true
+        registrationMode:
+          type: string
+          enum: [METADATA_ONLY]
+
+    ResourceVersion:
+      type: object
+      additionalProperties: false
+      required: [id, resourceId, versionNo, fileName, mediaType, sizeBytes, checksumSha256, sourceRevision, status, createdBy, createdAt]
+      description: 平台受控资源版本元数据。注意：不返回私有对象键（objectKey）、主机绝对路径或永久下载 URL。
+      properties:
+        id:
+          type: string
+          format: uuid
+        resourceId:
+          type: string
+          format: uuid
+        versionNo:
+          type: integer
+          minimum: 1
+        fileName:
+          type: string
+          nullable: true
+        mediaType:
+          type: string
+          nullable: true
+        sizeBytes:
+          type: integer
+          format: int64
+          minimum: 0
+          nullable: true
+        checksumSha256:
+          type: string
+          pattern: "^[0-9a-f]{64}$"
+          nullable: true
+        sourceRevision:
+          type: string
+          nullable: true
+        status:
+          $ref: "#/components/schemas/ResourceVersionStatus"
+        createdBy:
+          type: string
+          format: uuid
+        createdAt:
+          type: string
+          format: date-time
+
+    ResourceVersionListResponse:
+      type: object
+      additionalProperties: false
+      required: [items, page, pageSize, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ResourceVersion"
+        page:
+          type: integer
+          minimum: 1
+        pageSize:
+          type: integer
+          minimum: 1
+          maximum: 100
+        total:
+          type: integer
+          minimum: 0
+
+    Resource:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - knowledgeBaseId
+        - spaceId
+        - type
+        - displayName
+        - sourceUri
+        - sourceMetadata
+        - status
+        - agentSyncStatus
+        - latestVersion
+        - createdBy
+        - createdAt
+        - updatedAt
+        - archivedAt
+        - deletedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        knowledgeBaseId:
+          type: string
+          format: uuid
+        spaceId:
+          type: string
+          format: uuid
+        type:
+          $ref: "#/components/schemas/ResourceType"
+        displayName:
+          type: string
+        sourceUri:
+          type: string
+          nullable: true
+        sourceMetadata:
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/ResourceSourceMetadata"
+        status:
+          $ref: "#/components/schemas/ResourceStatus"
+        agentSyncStatus:
+          $ref: "#/components/schemas/AgentSyncStatus"
+        latestVersion:
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/ResourceVersion"
+        createdBy:
+          type: string
+          format: uuid
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        archivedAt:
+          type: string
+          format: date-time
+          nullable: true
+        deletedAt:
+          type: string
+          format: date-time
+          nullable: true
+
+    RegisterResourceRequest:
+      type: object
+      additionalProperties: false
+      required: [type, displayName, source]
+      properties:
+        type:
+          $ref: "#/components/schemas/RegisterableResourceType"
+        displayName:
+          type: string
+          minLength: 1
+          maxLength: 200
+        source:
+          $ref: "#/components/schemas/ResourceSourceSpecInput"
+
+    UploadFileResourceMultipart:
+      type: object
+      additionalProperties: false
+      required: [file]
+      properties:
+        file:
+          type: string
+          format: binary
+          description: 上传的原始文件（支持 PDF、DOCX、Markdown 等经服务端白名单校验的文件，默认上限 100 MiB）
+        resourceId:
+          type: string
+          format: uuid
+          nullable: true
+          description: 可选；传入既有 FILE 资源 UUID 时追加新 ResourceVersion
+        displayName:
+          type: string
+          minLength: 1
+          maxLength: 200
+          nullable: true
+        sourceRevision:
+          type: string
+          maxLength: 128
+          nullable: true
+
+    UpdateResourceRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        displayName:
+          type: string
+          minLength: 1
+          maxLength: 200
+        status:
+          $ref: "#/components/schemas/ResourcePatchStatus"
+
+    ResourceListResponse:
+      type: object
+      additionalProperties: false
+      required: [items, page, pageSize, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Resource"
+        page:
+          type: integer
+          minimum: 1
+        pageSize:
+          type: integer
+          minimum: 1
+          maximum: 100
+        total:
+          type: integer
+          minimum: 0
+
+    Session:
+      type: object
+      additionalProperties: false
+      required: [id, spaceId, ownerUserId, title, status, taskCount, createdAt, updatedAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        spaceId:
+          type: string
+          format: uuid
+        ownerUserId:
+          type: string
+          format: uuid
+        title:
+          type: string
+        status:
+          $ref: "#/components/schemas/SessionStatus"
+        taskCount:
+          type: integer
+          minimum: 0
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    CreateSessionRequest:
+      type: object
+      additionalProperties: false
+      required: [spaceId, title]
+      properties:
+        spaceId:
+          type: string
+          format: uuid
+        title:
+          type: string
+          minLength: 1
+          maxLength: 200
+
+    SessionListResponse:
+      type: object
+      additionalProperties: false
+      required: [items, page, pageSize, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Session"
+        page:
+          type: integer
+          minimum: 1
+        pageSize:
+          type: integer
+          minimum: 1
+          maximum: 100
+        total:
+          type: integer
+          minimum: 0
+
+    TaskInput:
+      type: object
+      additionalProperties: false
+      required: [question]
+      properties:
+        question:
+          type: string
+          minLength: 1
+          maxLength: 4000
+        focusHints:
+          type: array
+          items:
+            type: string
+            minLength: 1
+            maxLength: 200
+          maxItems: 10
+
+    CreateTaskRequest:
+      type: object
+      additionalProperties: false
+      required: [operation, spaceId, knowledgeBaseIds, input]
+      properties:
+        operation:
+          $ref: "#/components/schemas/TaskOperation"
+        spaceId:
+          type: string
+          format: uuid
+        knowledgeBaseIds:
+          type: array
+          minItems: 1
+          maxItems: 20
+          items:
+            type: string
+            format: uuid
+        sessionId:
+          type: string
+          format: uuid
+          nullable: true
+        input:
+          $ref: "#/components/schemas/TaskInput"
+
+    TaskLinks:
+      type: object
+      additionalProperties: false
+      required: [self, events]
+      properties:
+        self:
+          type: string
+        events:
+          type: string
+
+    ResultReferenceItem:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - referenceType
+        - knowledgeBaseId
+        - resourceId
+        - resourceVersionId
+        - displayLabel
+        - excerptSummary
+        - locatorHint
+        - opaqueRef
+        - authorizationRequired
+      description: 受控证据/资源引用展示占位项。不含 KnowledgeWeaver 内部 Chunk/Entity/Relation/Evidence 图结构或私有对象键。
+      properties:
+        id:
+          type: string
+          format: uuid
+        referenceType:
+          type: string
+          enum: [EVIDENCE_SUMMARY, RESOURCE_LINK, OPAQUE_EXTERNAL_REF]
+        knowledgeBaseId:
+          type: string
+          format: uuid
+          nullable: true
+        resourceId:
+          type: string
+          format: uuid
+          nullable: true
+        resourceVersionId:
+          type: string
+          format: uuid
+          nullable: true
+        displayLabel:
+          type: string
+        excerptSummary:
+          type: string
+          nullable: true
+        locatorHint:
+          type: string
+          nullable: true
+        opaqueRef:
+          type: string
+          nullable: true
+        authorizationRequired:
+          type: boolean
+
+    TaskResultProjection:
+      type: object
+      additionalProperties: false
+      required: [id, resultType, title, summary, statusDetail, unansweredItems, references, storageRef, createdAt]
+      description: 平台保存的最小结果展示投影与受控引用；在 KW 外部协议冻结前可由 FakeAgentPort 填充占位投影。
+      properties:
+        id:
+          type: string
+          format: uuid
+        resultType:
+          type: string
+          enum: [ANSWER_SUMMARY, INVESTIGATION_REPORT, MOCK_PLACEHOLDER]
+        title:
+          type: string
+          nullable: true
+        summary:
+          type: string
+        statusDetail:
+          type: string
+          enum: [ANSWERED, INSUFFICIENT, CONFLICTED, MOCK_RESULT]
+        unansweredItems:
+          type: array
+          items:
+            type: string
+        references:
+          type: array
+          items:
+            $ref: "#/components/schemas/ResultReferenceItem"
+        storageRef:
+          type: string
+          nullable: true
+          description: 不透明平台受控引用 ID（非公开下载 URL 或物理路径）
+        createdAt:
+          type: string
+          format: date-time
+
+    TaskErrorSummary:
+      type: object
+      additionalProperties: false
+      required: [code, message, retryable, occurredAt]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        retryable:
+          type: boolean
+        occurredAt:
+          type: string
+          format: date-time
+
+    Task:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - spaceId
+        - sessionId
+        - submittedBy
+        - operation
+        - knowledgeBaseIds
+        - input
+        - status
+        - executionMode
+        - correlationId
+        - links
+        - result
+        - error
+        - createdAt
+        - updatedAt
+        - finishedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        spaceId:
+          type: string
+          format: uuid
+        sessionId:
+          type: string
+          format: uuid
+          nullable: true
+        submittedBy:
+          type: string
+          format: uuid
+        operation:
+          $ref: "#/components/schemas/TaskOperation"
+        knowledgeBaseIds:
+          type: array
+          items:
+            type: string
+            format: uuid
+        input:
+          $ref: "#/components/schemas/TaskInput"
+        status:
+          $ref: "#/components/schemas/TaskStatus"
+        executionMode:
+          $ref: "#/components/schemas/ExecutionMode"
+        correlationId:
+          type: string
+          format: uuid
+        links:
+          $ref: "#/components/schemas/TaskLinks"
+        result:
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/TaskResultProjection"
+        error:
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/TaskErrorSummary"
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        finishedAt:
+          type: string
+          format: date-time
+          nullable: true
+
+    TaskListResponse:
+      type: object
+      additionalProperties: false
+      required: [items, page, pageSize, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Task"
+        page:
+          type: integer
+          minimum: 1
+        pageSize:
+          type: integer
+          minimum: 1
+          maximum: 100
+        total:
+          type: integer
+          minimum: 0
+
+    TaskSnapshotEventPayload:
+      type: object
+      additionalProperties: false
+      required: [taskId, status, executionMode, latestEventId, result, error, occurredAt]
+      properties:
+        taskId:
+          type: string
+          format: uuid
+        status:
+          $ref: "#/components/schemas/TaskStatus"
+        executionMode:
+          $ref: "#/components/schemas/ExecutionMode"
+        latestEventId:
+          type: string
+          nullable: true
+        result:
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/TaskResultProjection"
+        error:
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/TaskErrorSummary"
+        occurredAt:
+          type: string
+          format: date-time
+
+    TaskStatusEventPayload:
+      type: object
+      additionalProperties: false
+      required: [taskId, status, executionMode, occurredAt]
+      properties:
+        taskId:
+          type: string
+          format: uuid
+        status:
+          $ref: "#/components/schemas/TaskStatus"
+        previousStatus:
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/TaskStatus"
+        executionMode:
+          $ref: "#/components/schemas/ExecutionMode"
+        occurredAt:
+          type: string
+          format: date-time
+
+    TaskProgressEventPayload:
+      type: object
+      additionalProperties: false
+      required: [taskId, stage, percent, message, executionMode, occurredAt]
+      properties:
+        taskId:
+          type: string
+          format: uuid
+        stage:
+          type: string
+          nullable: true
+        percent:
+          type: integer
+          minimum: 0
+          maximum: 100
+          nullable: true
+          description: 未经外部契约明确支持时恒为 null，禁止前端或后端臆造进度百分比。
+        message:
+          type: string
+        executionMode:
+          $ref: "#/components/schemas/ExecutionMode"
+        occurredAt:
+          type: string
+          format: date-time
+
+    TaskCompletedEventPayload:
+      type: object
+      additionalProperties: false
+      required: [taskId, status, executionMode, result, occurredAt]
+      properties:
+        taskId:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [SUCCEEDED]
+        executionMode:
+          $ref: "#/components/schemas/ExecutionMode"
+        result:
+          $ref: "#/components/schemas/TaskResultProjection"
+        occurredAt:
+          type: string
+          format: date-time
+
+    TaskFailedEventPayload:
+      type: object
+      additionalProperties: false
+      required: [taskId, status, executionMode, error, occurredAt]
+      properties:
+        taskId:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [FAILED]
+        executionMode:
+          $ref: "#/components/schemas/ExecutionMode"
+        error:
+          $ref: "#/components/schemas/TaskErrorSummary"
+        occurredAt:
+          type: string
+          format: date-time
+
+    TaskSseEventFrame:
+      type: object
+      additionalProperties: false
+      required: [id, event, data]
+      description: SSE 帧结构参考（text/event-stream 中按 id / event / data 行编码）
+      properties:
+        id:
+          type: string
+        event:
+          type: string
+          enum: [task.snapshot, task.status, task.progress, task.completed, task.failed]
+        data:
+          oneOf:
+            - $ref: "#/components/schemas/TaskSnapshotEventPayload"
+            - $ref: "#/components/schemas/TaskStatusEventPayload"
+            - $ref: "#/components/schemas/TaskProgressEventPayload"
+            - $ref: "#/components/schemas/TaskCompletedEventPayload"
+            - $ref: "#/components/schemas/TaskFailedEventPayload"
