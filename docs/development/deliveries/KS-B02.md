@@ -7,7 +7,8 @@
 - **Dispatch ID**：`e9a5232f-edb0-4ec4-b345-aca92a91a74a`
 - **任务分支（`TARGET_BRANCH`）**：`task/ks-b02-frontend-spaces`
 - **基线提交（`BASE_COMMIT`）**：`cafd9afaf7c0a73ee9455698a321e49d764ea568`
-- **最终 `HEAD` 说明**：最终提交 `HEAD` SHA 将在 `git commit` 后由 `git rev-parse HEAD` 与交付消息中向 Orchestrator 如实报告（不在同一提交内自引用自身 SHA）。
+- **前序交付提交**：`fa729595f889091b4d3c6719aa2f7ec3d30ce5da`（Repair Attempt #1 在此基础上增量提交，不改写历史）
+- **最终 `HEAD` 说明**：最终修复提交 `HEAD` SHA 将在 `git commit` 后由 `git rev-parse HEAD` 与交付消息中向 Orchestrator 如实报告（不在同一提交内自引用自身 SHA）。
 - **交付状态**：`READY_FOR_REVIEW`（仅代表本 Worker 提交完成等待 Orchestrator 审查与候选集成；**不**自报 `INTEGRATED` 或 `COMPLETED`）。
 
 ---
@@ -106,28 +107,34 @@
 
 ---
 
-## 5. 测试与验证命令、退出码及产物哈希
+## 5. 测试与验证命令、退出码及产物哈希（Repair Attempt #1 完整复验）
 
-全部验证均在最终代码定稿后执行（未作任何修改或跳过）：
+全部 8 项验证均在最终代码定稿后按顺序执行（无跳过、无测试放宽、每步均记录完整 stdout/stderr 与显式 `EXIT_CODE=0`）：
 
 | 验证项 | 执行目录与命令 | 退出码 | 结果摘要 |
 |---|---|---|---|
-| OpenAPI 独立生成器校验 | `frontend/`：`pnpm exec openapi-typescript ../contracts/platform/openapi-v1.yaml -o "$env:TEMP\ks-b02-schema-check.d.ts"` | `0` | `openapi-typescript 7.13.0`（内部集成 `@redocly/openapi-core`）零错误完成解析与生成（106.9ms）。注：未额外安装独立 `@redocly/cli` 二进制包。 |
-| 契约零漂移检查 | `frontend/`：`pnpm run openapi:check` | `0` | 校验 `openapi-v1.yaml` canonical LF SHA-256 (`040464b1...`) 与 `schema.d.ts` 完全一致。 |
-| TypeScript 严格检查 | `frontend/`：`pnpm run typecheck` (`tsc --noEmit`) | `0` | `strict: true` 与 `noUncheckedIndexedAccess: true` 全量零错误通过。 |
-| Fixtures 契约自检 | `frontend/`：`pnpm run fixtures:check` | `0` | `tsc --noEmit` + `fixtures.contract.test.ts` 1 个文件 4 项测试全部通过。 |
-| 全量单测与组件测试 | `frontend/`：`pnpm test` (`vitest run`) | `0` | **7 个测试文件、23 个测试用例全部通过（0 失败、0 跳过）**：覆盖 OpenAPI fixture 契约、Mock API 幂等/分页/错误码、AppShell 身份/空间切换、组织/空间/成员 CRUD、快速切空间零缓存泄漏竞态、loading/empty/401/403/409/500 状态与键盘无障碍。 |
-| 生产构建 | `frontend/`：`pnpm run build` (`vite build`) | `0` | `vite v6.4.6` 转换 64 个模块，输出 `dist/index.html`、`dist/assets/index-BD7Vs6N2.css`、`dist/assets/index--bvhjYrd.js`。 |
-| 离线锁定复现验证 | `frontend/`：`pnpm install --frozen-lockfile --offline` | `0` | `Lockfile is up to date`, `Done in 16ms using pnpm v12.4.1`。 |
-| 密钥/敏感内容扫描 | 仓库根：PowerShell `Select-String` 扫描 `frontend` 全部 43 个源码/配置文件 | `0` | `SECRET_SCAN_CLEAN=0_HITS`。 |
+| 1. 离线锁定复现验证 | `frontend/`：`pnpm install --frozen-lockfile --offline` | `0` | `Lockfile is up to date, resolution step is skipped`, `Done in 17ms using pnpm v12.4.1`。 |
+| 2. OpenAPI 独立生成器校验 | `frontend/`：`pnpm exec openapi-typescript ../contracts/platform/openapi-v1.yaml -o "%TEMP%\ks-b02-schema-check.d.ts"` | `0` | `openapi-typescript 7.13.0`（内部集成 `@redocly/openapi-core`）零错误完成解析与生成（`99.2ms`）。注：未额外安装独立 `@redocly/cli` 二进制包。 |
+| 3. 契约零漂移检查 | `frontend/`：`pnpm run openapi:check` | `0` | 校验 `openapi-v1.yaml` canonical LF SHA-256 (`040464b1...`) 与 `schema.d.ts` (`24e40424...`) 完全一致。 |
+| 4. TypeScript 严格检查 | `frontend/`：`pnpm run typecheck` (`tsc --noEmit`) | `0` | `strict: true` 与 `noUncheckedIndexedAccess: true` 全量零错误通过。 |
+| 5. Fixtures 契约自检 | `frontend/`：`pnpm run fixtures:check` | `0` | `tsc --noEmit` + `fixtures.contract.test.ts` 1 个文件 4 项测试全部通过（`15ms`）。 |
+| 6. 全量单测与组件测试 | `frontend/`：`pnpm test` (`vitest run`) | `0` | **7 个测试文件、25 个测试用例全部通过（0 失败、0 跳过）**：覆盖 OpenAPI fixture 契约、Mock API 幂等/分页/错误码与枚举运行时校验、AppShell 身份/空间切换、组织/空间/成员 CRUD、成员原地刷新与角色同步、URL `searchParams` 同步、快速切空间零缓存泄漏竞态、loading/empty/401/403/409/500 状态与键盘无障碍。 |
+| 7. 生产构建 | `frontend/`：`pnpm run build` (`vite build`) | `0` | `vite v6.4.6` 转换 64 个模块，输出 `dist/index.html`、`dist/assets/index-BD7Vs6N2.css`、`dist/assets/index-Nv3xPfRH.js`（`1.11s`）。 |
+| 8. 密钥/敏感内容扫描 | `frontend/` 源码与配置（排除 `node_modules` 与 `dist`，共 43 个文件） | `0` | `SCANNED_FILES=43`, `SECRET_SCAN_CLEAN=0_HITS`。 |
 
 ### 验证日志与构建产物 SHA-256
-- **完整验证日志**：`C:\Users\lenovo\.gemini\antigravity\brain\83b41d55-fee1-4a24-a4ee-1893d802ff0d\scratch\b02-validation.log`
-  - **SHA-256**：`ec835fe147c34757efa652233db569b19dbca3663f94c2d744455ba3b0a9bf69`
+- **完整验证日志**：`C:\Users\lenovo\.gemini\antigravity\brain\83b41d55-fee1-4a24-a4ee-1893d802ff0d\scratch\b02-validation.log`（含 Step 1–8 完整无噪声输出、各步 `EXIT_CODE=0` 与产物 SHA-256 摘要）
+  - **SHA-256**：`3f214067e7a6a771625178d513369934b664a891e1250abe92841f0ca33f541b`
 - **构建产物 SHA-256（`frontend/dist/`）**：
-  - `dist/index.html` (`0.43 kB`): `3a04ab574ffa9ef0fa871efcf93f39fe434ddb9de2255d1f38b4072b995be1a9`
-  - `dist/assets/index-BD7Vs6N2.css` (`14.33 kB`): `4e2a8085df3bfa7cc39d5bed6d56df5b49fe9abf184b155b869f809f4578e4db`
-  - `dist/assets/index--bvhjYrd.js` (`349.72 kB`): `8f4f88c79a8d0f6ac35b58cfb57b455ff3953db7b3986beefb5ec52e0f01382b`
+  - `dist/index.html` (`427 bytes` / `0.43 kB`): `13a2c4caac4b47a93f1e54cdffcc507ed9d55430b12e907c93446f87aa76b903`
+  - `dist/assets/index-BD7Vs6N2.css` (`14331 bytes` / `14.33 kB`): `4e2a8085df3bfa7cc39d5bed6d56df5b49fe9abf184b155b869f809f4578e4db`
+  - `dist/assets/index-Nv3xPfRH.js` (`350655 bytes` / `350.66 kB`): `50eac56243ff3d0e05952a964e9b518fe592da6a5bfa7a50c397a94725a01d5e`
+
+### Repair Attempt #1 变更摘要
+1. **验证证据完备性修复（MAJOR #1）**：将全部 8 项检查（含离线锁定复现、独立 `openapi-typescript`、密钥扫描与各步显式 `EXIT_CODE=0`）完整运行并落盘至纯净 UTF-8 验证日志 `b02-validation.log`，同步全部产物 SHA-256。
+2. **成员页原地刷新与顶栏角色同步（MINOR #1）**：`SpaceMembersPage.tsx` 增设 `refreshActor()` 调用并分离 `spaceReloadTick` / `spaceRefreshTick` / `membersReloadTick`，使成员变更时刷新顶栏与当前页面角色而不触发整页 `LoadingSkeleton` 闪烁（切换 `spaceId` 或 `persona` 时仍立即清空旧态）。
+3. **空间页 URL 查询参数同步（MINOR #2）**：`SpacesPage.tsx` 监听 `searchParams`（`organizationId`、`type`）变化并在已挂载状态下同步筛选条件与创建表单默认项。
+4. **Mock PATCH 枚举运行时校验（MINOR #3）**：`mockServer.ts` 在 `handleUpdateSpaceMember` 中显式校验 `role` 与 `status` 枚举，非法值返回 `400 INVALID_ARGUMENT`，并在 `mockServer.test.ts` 与 `SpacesAndMembers.test.tsx` 补齐单测。
 
 ---
 

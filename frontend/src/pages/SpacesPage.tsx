@@ -24,17 +24,44 @@ export function SpacesPage(): React.ReactElement {
   const { api, persona, actorState, activeSpaceId, selectSpace, refreshActor } = useAppContext();
   const [searchParams] = useSearchParams();
 
-  const initialOrgParam = searchParams.get('organizationId') ?? '';
-  const initialTypeParam = searchParams.get('type');
+  const orgParam = searchParams.get('organizationId') ?? '';
+  const typeParam = searchParams.get('type');
 
   const [typeFilter, setTypeFilter] = useState<'ALL' | SpaceType>(
-    initialTypeParam === 'PERSONAL' || initialTypeParam === 'TEAM' ? initialTypeParam : 'ALL'
+    typeParam === 'PERSONAL' || typeParam === 'TEAM' ? typeParam : 'ALL'
   );
-  const [orgFilter, setOrgFilter] = useState<string>(initialOrgParam);
+  const [orgFilter, setOrgFilter] = useState<string>(orgParam);
   const [statusFilter, setStatusFilter] = useState<'ALL' | SpaceStatus>('ALL');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
   const [reloadTick, setReloadTick] = useState(0);
+
+  // Create Space form state
+  const [spaceName, setSpaceName] = useState('');
+  const [spaceType, setSpaceType] = useState<SpaceType>(
+    typeParam === 'PERSONAL' ? 'PERSONAL' : 'TEAM'
+  );
+  const [selectedOrgId, setSelectedOrgId] = useState<string>(
+    orgParam || actorState.data?.organizations[0]?.id || ''
+  );
+  const [idempotencyKey, setIdempotencyKey] = useState(() => generateIdempotencyKey());
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<PlatformApiError | null>(null);
+  const [createdBanner, setCreatedBanner] = useState<string | null>(null);
+
+  useEffect(() => {
+    const nextTypeFilter: 'ALL' | SpaceType =
+      typeParam === 'PERSONAL' || typeParam === 'TEAM' ? typeParam : 'ALL';
+    setTypeFilter(nextTypeFilter);
+    setOrgFilter(orgParam);
+    setPage(1);
+    if (typeParam === 'PERSONAL' || typeParam === 'TEAM') {
+      setSpaceType(typeParam);
+    }
+    if (orgParam) {
+      setSelectedOrgId(orgParam);
+    }
+  }, [orgParam, typeParam]);
 
   const requestKey = `${persona}:${typeFilter}:${orgFilter}:${statusFilter}:${page}:${pageSize}:${reloadTick}`;
   const [listState, setListState] = useState<SpacesQueryState>({
@@ -105,19 +132,6 @@ export function SpacesPage(): React.ReactElement {
 
   const organizations = actorState.data?.organizations ?? [];
   const orgNameMap = new Map(organizations.map((o) => [o.id, o.name]));
-
-  // Create Space form state
-  const [spaceName, setSpaceName] = useState('');
-  const [spaceType, setSpaceType] = useState<SpaceType>(
-    initialTypeParam === 'PERSONAL' ? 'PERSONAL' : 'TEAM'
-  );
-  const [selectedOrgId, setSelectedOrgId] = useState<string>(
-    initialOrgParam || organizations[0]?.id || ''
-  );
-  const [idempotencyKey, setIdempotencyKey] = useState(() => generateIdempotencyKey());
-  const [submitting, setSubmitting] = useState(false);
-  const [submitError, setSubmitError] = useState<PlatformApiError | null>(null);
-  const [createdBanner, setCreatedBanner] = useState<string | null>(null);
 
   useEffect(() => {
     if (!selectedOrgId && organizations[0]?.id) {

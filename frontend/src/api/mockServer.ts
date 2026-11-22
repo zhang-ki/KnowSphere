@@ -77,6 +77,8 @@ interface IdempotencyRecord {
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SLUG_REGEX = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const VALID_SPACE_ROLES: readonly SpaceRole[] = ['OWNER', 'ADMIN', 'EDITOR', 'CONTRIBUTOR', 'VIEWER'];
+const VALID_MEMBERSHIP_STATUSES: readonly MembershipStatus[] = ['ACTIVE', 'INVITED', 'REMOVED'];
 
 const SPACE_3303_ID = '33333333-3333-4333-8333-333333333303';
 const SPACE_BOB_PERSONAL_ID = '33333333-3333-4333-8333-333333333312';
@@ -930,7 +932,7 @@ export class MockPlatformStore {
         { field: 'userId', reason: 'INVALID_UUID', code: 'USER_ID_INVALID', message: '请输入有效用户 UUID' },
       ]);
     }
-    if (!role || !['OWNER', 'ADMIN', 'EDITOR', 'CONTRIBUTOR', 'VIEWER'].includes(role)) {
+    if (!role || !VALID_SPACE_ROLES.includes(role)) {
       return makeError(400, 'INVALID_ARGUMENT', 'role 不合法', this.nextRequestId());
     }
     if (actorMembership.role === 'ADMIN' && role === 'OWNER') {
@@ -1015,6 +1017,28 @@ export class MockPlatformStore {
     const patch = (body ?? {}) as UpdateSpaceMemberRequest;
     if (patch.role === undefined && patch.status === undefined) {
       return makeError(400, 'INVALID_ARGUMENT', '至少需要提供 role 或 status 更新字段', this.nextRequestId());
+    }
+    if (
+      patch.role !== undefined &&
+      (typeof patch.role !== 'string' || !VALID_SPACE_ROLES.includes(patch.role as SpaceRole))
+    ) {
+      return makeError(400, 'INVALID_ARGUMENT', 'role 不合法', this.nextRequestId(), [
+        { field: 'role', reason: 'INVALID_ENUM', code: 'INVALID_SPACE_ROLE', message: '请提供合法的 SpaceRole' },
+      ]);
+    }
+    if (
+      patch.status !== undefined &&
+      (typeof patch.status !== 'string' ||
+        !VALID_MEMBERSHIP_STATUSES.includes(patch.status as MembershipStatus))
+    ) {
+      return makeError(400, 'INVALID_ARGUMENT', 'status 不合法', this.nextRequestId(), [
+        {
+          field: 'status',
+          reason: 'INVALID_ENUM',
+          code: 'INVALID_MEMBERSHIP_STATUS',
+          message: '请提供合法的 MembershipStatus',
+        },
+      ]);
     }
 
     if (actorMembership.role === 'ADMIN' && (target.role === 'OWNER' || patch.role === 'OWNER')) {

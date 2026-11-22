@@ -103,6 +103,23 @@ describe('MockPlatformStore + PlatformApi contract behaviors', () => {
       )
     ).rejects.toMatchObject({ status: 422, code: 'INVALID_STATE' });
 
+    // Invalid role or status enums on PATCH return 400 INVALID_ARGUMENT
+    await expect(
+      api.updateSpaceMember(
+        '33333333-3333-4333-8333-333333333302',
+        '11111111-1111-4111-8111-111111111103',
+        { role: 'SUPERUSER' as never }
+      )
+    ).rejects.toMatchObject({ status: 400, code: 'INVALID_ARGUMENT' });
+
+    await expect(
+      api.updateSpaceMember(
+        '33333333-3333-4333-8333-333333333302',
+        '11111111-1111-4111-8111-111111111103',
+        { status: 'SUSPENDED' as never }
+      )
+    ).rejects.toMatchObject({ status: 400, code: 'INVALID_ARGUMENT' });
+
     // Bob (EDITOR) gets 403 on member management
     setPersona('bob');
     await expect(

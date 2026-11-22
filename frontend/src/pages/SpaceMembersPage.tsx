@@ -37,15 +37,18 @@ interface MembersQueryState {
 
 export function SpaceMembersPage(): React.ReactElement {
   const { spaceId = '' } = useParams<{ spaceId: string }>();
-  const { api, mode, persona, mockDirectoryUsers, selectSpace } = useAppContext();
+  const { api, mode, persona, mockDirectoryUsers, selectSpace, refreshActor } = useAppContext();
 
   const [statusFilter, setStatusFilter] = useState<'ALL' | MembershipStatus>('ALL');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
-  const [reloadTick, setReloadTick] = useState(0);
+  const [spaceReloadTick, setSpaceReloadTick] = useState(0);
+  const [spaceRefreshTick, setSpaceRefreshTick] = useState(0);
+  const [membersReloadTick, setMembersReloadTick] = useState(0);
 
-  const spaceKey = `${persona}:${spaceId}`;
-  const membersKey = `${persona}:${spaceId}:${statusFilter}:${page}:${pageSize}:${reloadTick}`;
+  const spaceKey = `${persona}:${spaceId}:${spaceReloadTick}`;
+  const membersBaseKey = `${persona}:${spaceId}:${statusFilter}:${page}:${pageSize}`;
+  const membersKey = `${membersBaseKey}:${membersReloadTick}`;
 
   const [spaceState, setSpaceState] = useState<SpaceHeadState>({
     key: spaceKey,
@@ -95,12 +98,16 @@ export function SpaceMembersPage(): React.ReactElement {
     const mySeq = spaceSeqRef.current;
     const keySnapshot = spaceKey;
 
-    setSpaceState({
-      key: keySnapshot,
-      status: 'loading',
-      space: null,
-      error: null,
-    });
+    setSpaceState((prev) =>
+      prev.key === keySnapshot && prev.status === 'ready'
+        ? prev
+        : {
+            key: keySnapshot,
+            status: 'loading',
+            space: null,
+            error: null,
+          }
+    );
 
     api
       .getSpace(spaceId, controller.signal)
@@ -133,7 +140,7 @@ export function SpaceMembersPage(): React.ReactElement {
       });
 
     return () => controller.abort();
-  }, [api, spaceId, spaceKey, reloadTick]);
+  }, [api, spaceId, spaceKey, spaceRefreshTick]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -141,12 +148,16 @@ export function SpaceMembersPage(): React.ReactElement {
     const mySeq = membersSeqRef.current;
     const keySnapshot = membersKey;
 
-    setMembersState({
-      key: keySnapshot,
-      status: 'loading',
-      data: null,
-      error: null,
-    });
+    setMembersState((prev) =>
+      prev.key.startsWith(`${membersBaseKey}:`) && prev.status === 'ready'
+        ? prev
+        : {
+            key: keySnapshot,
+            status: 'loading',
+            data: null,
+            error: null,
+          }
+    );
 
     api
       .listSpaceMembers(
@@ -186,7 +197,7 @@ export function SpaceMembersPage(): React.ReactElement {
       });
 
     return () => controller.abort();
-  }, [api, spaceId, statusFilter, page, pageSize, membersKey]);
+  }, [api, spaceId, statusFilter, page, pageSize, membersBaseKey, membersKey]);
 
   const effectiveSpace: SpaceHeadState =
     spaceState.key === spaceKey
@@ -194,7 +205,7 @@ export function SpaceMembersPage(): React.ReactElement {
       : { key: spaceKey, status: 'loading', space: null, error: null };
 
   const effectiveMembers: MembersQueryState =
-    membersState.key === membersKey
+    membersState.key.startsWith(`${membersBaseKey}:`)
       ? membersState
       : { key: membersKey, status: 'loading', data: null, error: null };
 
@@ -229,7 +240,9 @@ export function SpaceMembersPage(): React.ReactElement {
         });
         setNewUserId('');
         setIdempotencyKey(generateIdempotencyKey());
-        setReloadTick((t) => t + 1);
+        setMembersReloadTick((t) => t + 1);
+        setSpaceRefreshTick((t) => t + 1);
+        void refreshActor();
       } catch (err) {
         if (!isAbortError(err) && currentSpaceKeyRef.current === keySnapshot) {
           setActionError({ key: keySnapshot, error: toPlatformApiError(err) });
@@ -240,7 +253,7 @@ export function SpaceMembersPage(): React.ReactElement {
         }
       }
     },
-    [api, spaceId, spaceKey, newUserId, newRole, idempotencyKey]
+    [api, spaceId, spaceKey, newUserId, newRole, idempotencyKey, refreshActor]
   );
 
   const handleUpdateRole = useCallback(
@@ -258,7 +271,9 @@ export function SpaceMembersPage(): React.ReactElement {
           key: keySnapshot,
           text: `已将「${updated.displayName}」的角色更新为 ${updated.role}`,
         });
-        setReloadTick((t) => t + 1);
+        setMembersReloadTick((t) => t + 1);
+        setSpaceRefreshTick((t) => t + 1);
+        void refreshActor();
       } catch (err) {
         if (!isAbortError(err) && currentSpaceKeyRef.current === keySnapshot) {
           setActionError({ key: keySnapshot, error: toPlatformApiError(err) });
@@ -269,7 +284,7 @@ export function SpaceMembersPage(): React.ReactElement {
         }
       }
     },
-    [api, spaceId, spaceKey]
+    [api, spaceId, spaceKey, refreshActor]
   );
 
   const handleRemoveMember = useCallback(
@@ -287,7 +302,9 @@ export function SpaceMembersPage(): React.ReactElement {
           key: keySnapshot,
           text: `已移除成员「${updated.displayName}」（status: ${updated.status}）`,
         });
-        setReloadTick((t) => t + 1);
+        setMembersReloadTick((t) => t + 1);
+        setSpaceRefreshTick((t) => t + 1);
+        void refreshActor();
       } catch (err) {
         if (!isAbortError(err) && currentSpaceKeyRef.current === keySnapshot) {
           setActionError({ key: keySnapshot, error: toPlatformApiError(err) });
@@ -298,7 +315,7 @@ export function SpaceMembersPage(): React.ReactElement {
         }
       }
     },
-    [api, spaceId, spaceKey]
+    [api, spaceId, spaceKey, refreshActor]
   );
 
   // If space itself is loading, show skeleton immediately so old space members never appear
@@ -309,7 +326,7 @@ export function SpaceMembersPage(): React.ReactElement {
   if (effectiveSpace.status === 'error' && effectiveSpace.error) {
     return (
       <div className={styles.page}>
-        <ErrorAlert error={effectiveSpace.error} onRetry={() => setReloadTick((t) => t + 1)} />
+        <ErrorAlert error={effectiveSpace.error} onRetry={() => setSpaceReloadTick((t) => t + 1)} />
         <div>
           <Link to="/spaces" className={styles.btnSecondary}>
             返回空间列表
@@ -422,7 +439,7 @@ export function SpaceMembersPage(): React.ReactElement {
           ) : effectiveMembers.status === 'error' && effectiveMembers.error ? (
             <ErrorAlert
               error={effectiveMembers.error}
-              onRetry={() => setReloadTick((t) => t + 1)}
+              onRetry={() => setMembersReloadTick((t) => t + 1)}
             />
           ) : effectiveMembers.data && effectiveMembers.data.items.length === 0 ? (
             <EmptyState

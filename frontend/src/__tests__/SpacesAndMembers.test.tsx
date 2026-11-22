@@ -1,6 +1,6 @@
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter } from 'react-router';
+import { Link, MemoryRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { AppRoutes } from '../App';
 import { type MockPersonaId, MockPlatformStore } from '../api/mockServer';
@@ -129,5 +129,74 @@ describe('Spaces creation, member CRUD, role controls, and 403 rejection handlin
 
     const forbidden2 = await screen.findByTestId('error-forbidden');
     expect(forbidden2).toHaveTextContent('ADMIN 无权修改 OWNER 成员或授予 OWNER 角色');
+  });
+
+  it('refreshes top-bar actor role in-place without full-page skeleton wipe when updating self role', async () => {
+    const user = userEvent.setup();
+    renderSpaces('/spaces/33333333-3333-4333-8333-333333333302/members', 'alice');
+
+    // Add Carol as second OWNER so Alice is allowed to demote herself
+    await screen.findByTestId('member-row-11111111-1111-4111-8111-111111111101');
+    await user.type(
+      screen.getByLabelText('目标用户 UUID'),
+      '11111111-1111-4111-8111-111111111103'
+    );
+    await user.selectOptions(screen.getByLabelText('分配角色'), 'OWNER');
+    await user.click(screen.getByRole('button', { name: '添加成员' }));
+
+    // Confirm page header stays mounted in-place without full-page loading skeleton wipe
+    expect(screen.queryByTestId('loading-skeleton')).not.toBeInTheDocument();
+    await screen.findByTestId('member-row-11111111-1111-4111-8111-111111111103');
+
+    // Alice demotes herself from OWNER -> EDITOR
+    const aliceRow = screen.getByTestId('member-row-11111111-1111-4111-8111-111111111101');
+    await user.selectOptions(within(aliceRow).getByLabelText('修改 张敏 (Alice) 的角色'), 'EDITOR');
+    await user.click(within(aliceRow).getByRole('button', { name: '更新角色' }));
+
+    expect(screen.queryByTestId('loading-skeleton')).not.toBeInTheDocument();
+    expect(await screen.findByTestId('permission-readonly-notice')).toHaveTextContent('EDITOR');
+    await waitFor(() => {
+      expect(screen.getByTestId('current-actor-summary')).toHaveTextContent('产品研究组 (EDITOR)');
+    });
+  });
+
+  it('syncs SpacesPage filters and create form defaults when searchParams change while mounted', async () => {
+    const user = userEvent.setup();
+    const store = new MockPlatformStore();
+
+    render(
+      <MemoryRouter initialEntries={['/spaces']}>
+        <AppProvider initialMode="mock" initialPersona="alice" mockStore={store}>
+          <Link to="/spaces?type=TEAM&organizationId=22222222-2222-4222-8222-222222222202">
+            跳转空组织团队空间筛选
+          </Link>
+          <AppRoutes />
+        </AppProvider>
+      </MemoryRouter>
+    );
+
+    expect(
+      await screen.findByTestId('space-card-33333333-3333-4333-8333-333333333301')
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole('link', { name: '跳转空组织团队空间筛选' }));
+
+    const filterBar = screen.getByRole('search', { name: '空间列表筛选' });
+    const createHeading = screen.getByRole('heading', { name: '创建空间' });
+    const createSection = createHeading.closest('section') as HTMLElement;
+
+    await waitFor(() => {
+      expect(within(filterBar).getByLabelText('空间类型') as HTMLSelectElement).toHaveValue('TEAM');
+      expect(within(filterBar).getByLabelText('所属组织') as HTMLSelectElement).toHaveValue(
+        '22222222-2222-4222-8222-222222222202'
+      );
+      expect(within(createSection).getByLabelText('空间类型') as HTMLSelectElement).toHaveValue(
+        'TEAM'
+      );
+      expect(
+        within(createSection).getByLabelText('所属组织（TEAM 必填）') as HTMLSelectElement
+      ).toHaveValue('22222222-2222-4222-8222-222222222202');
+    });
+    expect(await screen.findByTestId('empty-state')).toHaveTextContent('没有符合条件的空间');
   });
 });
