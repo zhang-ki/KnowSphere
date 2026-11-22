@@ -105,6 +105,16 @@ public class OutboxService {
         return Optional.of(outboxMessageRepository.saveAndFlush(message));
     }
 
+    @Transactional
+    public Optional<OutboxMessageEntity> requeueDeadLettered(UUID outboxMessageId, Instant now) {
+        return outboxMessageRepository.findByIdForUpdate(outboxMessageId)
+                .filter(m -> m.getStatus() == OutboxStatus.DEAD_LETTERED)
+                .map(m -> {
+                    m.requeueForReplay(now);
+                    return outboxMessageRepository.saveAndFlush(m);
+                });
+    }
+
     @Transactional(readOnly = true)
     public List<OutboxMessageEntity> findByAggregate(String aggregateType, UUID aggregateId) {
         return outboxMessageRepository.findByAggregateTypeAndAggregateIdOrderByCreatedAtAsc(aggregateType, aggregateId);

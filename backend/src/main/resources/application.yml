@@ -37,6 +37,14 @@ knowsphere:
   agent:
     mode: ${KNOWSPHERE_AGENT_MODE:fake}
     auto-simulate-on-create: ${KNOWSPHERE_AGENT_AUTO_SIMULATE:false}
+  messaging:
+    enabled: ${KNOWSPHERE_MESSAGING_ENABLED:false}
+    transport: ${KNOWSPHERE_MESSAGING_TRANSPORT:none}
+    exchange: ${KNOWSPHERE_MESSAGING_EXCHANGE:}
+    routing-key: ${KNOWSPHERE_MESSAGING_ROUTING_KEY:}
+    inbound-queue: ${KNOWSPHERE_MESSAGING_INBOUND_QUEUE:}
+    dead-letter-queue: ${KNOWSPHERE_MESSAGING_DLQ:}
+    consumer-max-deliveries: 3
 
 server:
   error:

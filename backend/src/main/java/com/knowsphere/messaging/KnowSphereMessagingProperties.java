@@ -1,0 +1,64 @@
+package com.knowsphere.messaging;
+
+import java.time.Duration;
+import org.springframework.boot.context.properties.ConfigurationProperties;
+
+/**
+ * Platform-side messaging seam configuration. Disabled by default; when disabled or
+ * unconfigured nothing leaves the process. No KnowledgeWeaver routes are hardcoded:
+ * exchange/queue/routing values come only from configuration and are KnowSphere-internal
+ * placeholders (contractStatus NONE/TBD).
+ */
+@ConfigurationProperties(prefix = "knowsphere.messaging")
+public class KnowSphereMessagingProperties {
+
+    private boolean enabled = false;
+    /** none | in-memory | amqp (amqp adapter is reserved; no AMQP client dependency is shipped in B07). */
+    private String transport = "none";
+    private String exchange = "";
+    private String routingKey = "";
+    private String inboundQueue = "";
+    private String deadLetterQueue = "";
+    private Duration confirmTimeout = Duration.ofSeconds(5);
+    private Duration baseBackoff = Duration.ofSeconds(2);
+    private Duration maxBackoff = Duration.ofMinutes(5);
+    private int batchSize = 50;
+    private int consumerMaxDeliveries = 3;
+    private Duration relayInterval = Duration.ofSeconds(5);
+
+    public boolean isEnabled() { return enabled; }
+    public void setEnabled(boolean enabled) { this.enabled = enabled; }
+    public String getTransport() { return transport; }
+    public void setTransport(String transport) { this.transport = transport; }
+    public String getExchange() { return exchange; }
+    public void setExchange(String exchange) { this.exchange = exchange; }
+    public String getRoutingKey() { return routingKey; }
+    public void setRoutingKey(String routingKey) { this.routingKey = routingKey; }
+    public String getInboundQueue() { return inboundQueue; }
+    public void setInboundQueue(String inboundQueue) { this.inboundQueue = inboundQueue; }
+    public String getDeadLetterQueue() { return deadLetterQueue; }
+    public void setDeadLetterQueue(String deadLetterQueue) { this.deadLetterQueue = deadLetterQueue; }
+    public Duration getConfirmTimeout() { return confirmTimeout; }
+    public void setConfirmTimeout(Duration confirmTimeout) { this.confirmTimeout = confirmTimeout; }
+    public Duration getBaseBackoff() { return baseBackoff; }
+    public void setBaseBackoff(Duration baseBackoff) { this.baseBackoff = baseBackoff; }
+    public Duration getMaxBackoff() { return maxBackoff; }
+    public void setMaxBackoff(Duration maxBackoff) { this.maxBackoff = maxBackoff; }
+    public int getBatchSize() { return batchSize; }
+    public void setBatchSize(int batchSize) { this.batchSize = batchSize; }
+    public int getConsumerMaxDeliveries() { return consumerMaxDeliveries; }
+    public void setConsumerMaxDeliveries(int consumerMaxDeliveries) { this.consumerMaxDeliveries = consumerMaxDeliveries; }
+    public Duration getRelayInterval() { return relayInterval; }
+    public void setRelayInterval(Duration relayInterval) { this.relayInterval = relayInterval; }
+
+    public boolean isOutboundTargetConfigured() {
+        return exchange != null && !exchange.isBlank() && routingKey != null && !routingKey.isBlank();
+    }
+
+    /** Bounded exponential backoff: base * 2^(attempt-1), capped at maxBackoff. */
+    public Duration backoffForAttempt(int attemptNumber) {
+        int exp = Math.max(0, Math.min(attemptNumber - 1, 20));
+        long millis = baseBackoff.toMillis() * (1L << exp);
+        return Duration.ofMillis(Math.min(millis, maxBackoff.toMillis()));
+    }
+}

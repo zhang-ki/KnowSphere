@@ -21,6 +21,8 @@ public interface OutboxMessageRepository extends JpaRepository<OutboxMessageEnti
             UUID aggregateId
     );
 
+    long countByStatus(OutboxStatus status);
+
     @Query("""
             SELECT m FROM OutboxMessageEntity m
             WHERE m.status IN :statuses

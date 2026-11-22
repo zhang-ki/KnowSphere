@@ -129,6 +129,14 @@ public class OutboxMessageEntity {
         }
     }
 
+    public void requeueForReplay(Instant now) {
+        this.status = OutboxStatus.PENDING;
+        this.attemptCount = 0;
+        this.nextAttemptAt = now;
+        this.updatedAt = now;
+        this.lastError = null;
+    }
+
     public UUID getId() {
         return id;
     }
