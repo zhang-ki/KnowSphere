@@ -2,8 +2,21 @@ logging:
   level:
     com.knowsphere: DEBUG
     org.springframework.security: INFO
+    org.springframework.web.servlet.DispatcherServlet: DEBUG
+  pattern:
+    console: "%d{yyyy-MM-dd'T'HH:mm:ss.SSSXXX} %-5level [%thread] %logger{36} [req=%X{requestId:-none} trc=%X{traceId:-none}] - %msg%n"
 
 knowsphere:
   storage:
-    provider: local
+    provider: ${KNOWSPHERE_STORAGE_PROVIDER:local}
     local-root: ${KNOWSPHERE_STORAGE_LOCAL_ROOT:./var/knowsphere-storage-local}
+  agent:
+    mode: ${KNOWSPHERE_AGENT_MODE:fake}
+    auto-simulate-on-create: ${KNOWSPHERE_AGENT_AUTO_SIMULATE:false}
+
+management:
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: always

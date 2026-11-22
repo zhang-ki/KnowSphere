@@ -22,7 +22,9 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
-import org.springframework.data.domain.PageRequest;
+import java.util.concurrent.CompletableFuture;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.Sort;
 
 /**
@@ -36,6 +38,7 @@ import org.springframework.data.domain.Sort;
  */
 public class FakeAgentPort implements AgentPort {
 
+    private static final Logger log = LoggerFactory.getLogger(FakeAgentPort.class);
     public static final String CONTRACT_VERSION_TBD = "NONE/TBD";
 
     private final AgentProperties properties;
@@ -79,7 +82,13 @@ public class FakeAgentPort implements AgentPort {
     @Override
     public void onTaskQueued(UUID taskId, UUID outboxMessageId) {
         if (properties.isAutoSimulateOnCreate()) {
-            simulateFullSuccessLifecycle(taskId, outboxMessageId);
+            CompletableFuture.runAsync(() -> {
+                try {
+                    simulateFullSuccessLifecycle(taskId, outboxMessageId);
+                } catch (RuntimeException ex) {
+                    log.error("FakeAgentPort auto-simulation failed for taskId={}", taskId, ex);
+                }
+            });
         }
     }
 

@@ -1,0 +1,105 @@
+name: knowsphere-local
+
+services:
+  postgres:
+    image: postgres:16.16-bookworm
+    container_name: knowsphere-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${KNOWSPHERE_DB_NAME:-knowsphere}
+      POSTGRES_USER: ${KNOWSPHERE_DB_USERNAME:-knowsphere}
+      POSTGRES_PASSWORD: ${KNOWSPHERE_DB_PASSWORD:-knowsphere_local_dev}
+    ports:
+      - "127.0.0.1:${KNOWSPHERE_POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - knowsphere-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${KNOWSPHERE_DB_USERNAME:-knowsphere} -d ${KNOWSPHERE_DB_NAME:-knowsphere}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    container_name: knowsphere-rabbitmq
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: ${KNOWSPHERE_RABBITMQ_USER:-knowsphere}
+      RABBITMQ_DEFAULT_PASS: ${KNOWSPHERE_RABBITMQ_PASSWORD:-knowsphere_local_dev}
+    ports:
+      - "127.0.0.1:${KNOWSPHERE_RABBITMQ_PORT:-5672}:5672"
+      - "127.0.0.1:${KNOWSPHERE_RABBITMQ_MGMT_PORT:-15672}:15672"
+    volumes:
+      - knowsphere-rabbitmq-data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: ../deploy/backend.Dockerfile
+    container_name: knowsphere-backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    environment:
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-local}
+      KNOWSPHERE_DB_URL: jdbc:postgresql://postgres:5432/${KNOWSPHERE_DB_NAME:-knowsphere}
+      KNOWSPHERE_DB_USERNAME: ${KNOWSPHERE_DB_USERNAME:-knowsphere}
+      KNOWSPHERE_DB_PASSWORD: ${KNOWSPHERE_DB_PASSWORD:-knowsphere_local_dev}
+      KNOWSPHERE_STORAGE_PROVIDER: ${KNOWSPHERE_STORAGE_PROVIDER:-local}
+      KNOWSPHERE_STORAGE_LOCAL_ROOT: ${KNOWSPHERE_STORAGE_LOCAL_ROOT:-/var/lib/knowsphere/storage}
+      KNOWSPHERE_UPLOAD_MAX_FILE_SIZE: ${KNOWSPHERE_UPLOAD_MAX_FILE_SIZE:-100MB}
+      KNOWSPHERE_UPLOAD_MAX_REQUEST_SIZE: ${KNOWSPHERE_UPLOAD_MAX_REQUEST_SIZE:-105MB}
+      KNOWSPHERE_STORAGE_MAX_UPLOAD_BYTES: ${KNOWSPHERE_STORAGE_MAX_UPLOAD_BYTES:-104857600}
+      KNOWSPHERE_AGENT_MODE: ${KNOWSPHERE_AGENT_MODE:-fake}
+      KNOWSPHERE_AGENT_AUTO_SIMULATE: ${KNOWSPHERE_AGENT_AUTO_SIMULATE:-true}
+      KNOWSPHERE_MESSAGING_ENABLED: ${KNOWSPHERE_MESSAGING_ENABLED:-false}
+      KNOWSPHERE_MESSAGING_TRANSPORT: ${KNOWSPHERE_MESSAGING_TRANSPORT:-none}
+      KNOWSPHERE_MESSAGING_EXCHANGE: ${KNOWSPHERE_MESSAGING_EXCHANGE:-}
+      KNOWSPHERE_MESSAGING_ROUTING_KEY: ${KNOWSPHERE_MESSAGING_ROUTING_KEY:-}
+      KNOWSPHERE_MESSAGING_INBOUND_QUEUE: ${KNOWSPHERE_MESSAGING_INBOUND_QUEUE:-}
+      KNOWSPHERE_MESSAGING_DLQ: ${KNOWSPHERE_MESSAGING_DLQ:-}
+    ports:
+      - "127.0.0.1:${KNOWSPHERE_BACKEND_PORT:-8080}:8080"
+    volumes:
+      - knowsphere-storage:/var/lib/knowsphere/storage
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/actuator/health | grep -q '\"UP\"'"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+  frontend:
+    build:
+      context: .
+      dockerfile: deploy/frontend.Dockerfile
+      args:
+        VITE_API_MODE: ${VITE_API_MODE:-live}
+    container_name: knowsphere-frontend
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${KNOWSPHERE_FRONTEND_PORT:-3000}:80"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:80/ > /dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+
+volumes:
+  knowsphere-pgdata:
+  knowsphere-rabbitmq-data:
+  knowsphere-storage:
