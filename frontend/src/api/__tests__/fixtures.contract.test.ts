@@ -1,17 +1,22 @@
 import { describe, expect, it } from 'vitest';
 import identityFixtures from '../../../../contracts/platform/fixtures/b01-b02-identity-spaces.json';
 import kbResourceFixtures from '../../../../contracts/platform/fixtures/b03-b04-kb-resources.json';
+import sessionTaskFixtures from '../../../../contracts/platform/fixtures/b05-b06-sessions-tasks.json';
 import errorFixtures from '../../../../contracts/platform/fixtures/error-responses.json';
 import paginationFixtures from '../../../../contracts/platform/fixtures/pagination-and-empty-states.json';
+import sseTaskFixtures from '../../../../contracts/platform/fixtures/sse-task-events.json';
 import type {
   AddSpaceMemberRequest,
   AgentSyncStatus,
   CreateKnowledgeBaseRequest,
   CreateOrganizationRequest,
+  CreateSessionRequest,
   CreateSpaceRequest,
+  CreateTaskRequest,
   CurrentActorResponse,
   ErrorCode,
   ErrorResponse,
+  ExecutionMode,
   KnowledgeBase,
   KnowledgeBaseListResponse,
   KnowledgeBaseStatus,
@@ -28,7 +33,10 @@ import type {
   ResourceType,
   ResourceVersionListResponse,
   ResourceVersionStatus,
+  ResultReferenceType,
+  Session,
   SessionListResponse,
+  SessionStatus,
   Space,
   SpaceListResponse,
   SpaceMember,
@@ -36,7 +44,18 @@ import type {
   SpaceRole,
   SpaceStatus,
   SpaceType,
+  Task,
+  TaskCompletedEventPayload,
+  TaskFailedEventPayload,
   TaskListResponse,
+  TaskOperation,
+  TaskProgressEventPayload,
+  TaskResultStatusDetail,
+  TaskResultType,
+  TaskSnapshotEventPayload,
+  TaskSseEventFrame,
+  TaskStatus,
+  TaskStatusEventPayload,
   UpdateKnowledgeBaseRequest,
   UpdateResourceRequest,
   UpdateSpaceMemberRequest,
@@ -57,6 +76,14 @@ type SchemaEnumStrings =
   | ResourcePatchStatus
   | ResourceVersionStatus
   | AgentSyncStatus
+  | SessionStatus
+  | TaskOperation
+  | TaskStatus
+  | ExecutionMode
+  | ResultReferenceType
+  | TaskResultType
+  | TaskResultStatusDetail
+  | TaskSseEventFrame['event']
   | 'METADATA_ONLY'
   | ErrorCode;
 
@@ -113,6 +140,43 @@ const VALID_AGENT_SYNC_STATUSES = new Set<string>([
   'NOT_APPLICABLE',
   'SYNC_PENDING_CONTRACT',
 ] satisfies AgentSyncStatus[]);
+const VALID_SESSION_STATUSES = new Set<string>(['ACTIVE', 'ARCHIVED'] satisfies SessionStatus[]);
+const VALID_TASK_OPERATIONS = new Set<string>(['QNA', 'INVESTIGATION'] satisfies TaskOperation[]);
+const VALID_TASK_STATUSES = new Set<string>([
+  'QUEUED',
+  'DISPATCHED',
+  'RUNNING',
+  'SUCCEEDED',
+  'FAILED',
+] satisfies TaskStatus[]);
+const VALID_EXECUTION_MODES = new Set<string>([
+  'FAKE_AGENT_MOCK',
+  'UNBOUND',
+  'KNOWLEDGEWEAVER',
+] satisfies ExecutionMode[]);
+const VALID_REFERENCE_TYPES = new Set<string>([
+  'EVIDENCE_SUMMARY',
+  'RESOURCE_LINK',
+  'OPAQUE_EXTERNAL_REF',
+] satisfies ResultReferenceType[]);
+const VALID_RESULT_TYPES = new Set<string>([
+  'ANSWER_SUMMARY',
+  'INVESTIGATION_REPORT',
+  'MOCK_PLACEHOLDER',
+] satisfies TaskResultType[]);
+const VALID_RESULT_STATUS_DETAILS = new Set<string>([
+  'ANSWERED',
+  'INSUFFICIENT',
+  'CONFLICTED',
+  'MOCK_RESULT',
+] satisfies TaskResultStatusDetail[]);
+const VALID_SSE_EVENT_TYPES = new Set<string>([
+  'task.snapshot',
+  'task.status',
+  'task.progress',
+  'task.completed',
+  'task.failed',
+] satisfies TaskSseEventFrame['event'][]);
 const VALID_ERROR_CODES = new Set<string>([
   'INVALID_ARGUMENT',
   'UNAUTHENTICATED',
@@ -190,6 +254,34 @@ const typedArchiveResourceRes = kbResourceFixtures.archiveResource
 const typedSoftDeleteResourceRes = kbResourceFixtures.softDeleteResource
   .response satisfies JsonWidened<Resource>;
 
+// B05/B06 Sessions, Tasks & SSE compile-time assertions
+const typedCreateSessionReq = sessionTaskFixtures.createSession.request
+  .body satisfies JsonWidened<CreateSessionRequest>;
+const typedCreateSessionRes = sessionTaskFixtures.createSession
+  .response satisfies JsonWidened<Session>;
+const typedListSessionsRes = sessionTaskFixtures.listSessions
+  .response satisfies JsonWidened<SessionListResponse>;
+const typedCreateTaskReq = sessionTaskFixtures.createTaskQueued.request
+  .body satisfies JsonWidened<CreateTaskRequest>;
+const typedCreateTaskRes = sessionTaskFixtures.createTaskQueued
+  .response satisfies JsonWidened<Task>;
+const typedTaskSucceededRes = sessionTaskFixtures.getTaskSucceededFakeAgent
+  .response satisfies JsonWidened<Task>;
+const typedTaskFailedRes = sessionTaskFixtures.getTaskFailed
+  .response satisfies JsonWidened<Task>;
+const typedListSessionTasksRes = sessionTaskFixtures.listSessionTasks
+  .response satisfies JsonWidened<TaskListResponse>;
+
+const typedSseNormalFrames =
+  sseTaskFixtures.normalLifecycleSequence.frames satisfies JsonWidened<TaskSseEventFrame[]>;
+const typedSseReconnectFrames =
+  sseTaskFixtures.reconnectWithLastEventId.frames satisfies JsonWidened<TaskSseEventFrame[]>;
+const typedSseFailureFrames =
+  sseTaskFixtures.failureLifecycleSequence.frames satisfies JsonWidened<TaskSseEventFrame[]>;
+const [snapshotFrameRaw, statusFrameRaw, , progressFrameRaw, completedFrameRaw] =
+  sseTaskFixtures.normalLifecycleSequence.frames;
+const [, failedFrameRaw] = sseTaskFixtures.failureLifecycleSequence.frames;
+
 const typedErrorCases = {
   invalidArgument400: errorFixtures.cases.invalidArgument400
     .response satisfies JsonWidened<ErrorResponse>,
@@ -266,6 +358,45 @@ function assertResourceValid(resource: JsonWidened<Resource>): void {
     expect(VALID_VERSION_STATUSES.has(resource.latestVersion.status)).toBe(true);
     if (resource.latestVersion.checksumSha256) {
       expect(resource.latestVersion.checksumSha256).toMatch(SHA256_REGEX);
+    }
+  }
+}
+
+function assertSessionValid(session: JsonWidened<Session>): void {
+  expect(session.id).toMatch(UUID_REGEX);
+  expect(session.spaceId).toMatch(UUID_REGEX);
+  expect(session.ownerUserId).toMatch(UUID_REGEX);
+  expect(VALID_SESSION_STATUSES.has(session.status)).toBe(true);
+  expect(session.taskCount).toBeGreaterThanOrEqual(0);
+  expect(session.createdAt).toMatch(UTC_ISO_REGEX);
+  expect(session.updatedAt).toMatch(UTC_ISO_REGEX);
+}
+
+function assertTaskValid(task: JsonWidened<Task>): void {
+  expect(task.id).toMatch(UUID_REGEX);
+  expect(task.spaceId).toMatch(UUID_REGEX);
+  if (task.sessionId !== null) {
+    expect(task.sessionId).toMatch(UUID_REGEX);
+  }
+  expect(task.submittedBy).toMatch(UUID_REGEX);
+  expect(VALID_TASK_OPERATIONS.has(task.operation)).toBe(true);
+  expect(task.knowledgeBaseIds.length).toBeGreaterThanOrEqual(1);
+  task.knowledgeBaseIds.forEach((id) => expect(id).toMatch(UUID_REGEX));
+  expect(task.input.question.length).toBeGreaterThan(0);
+  expect(VALID_TASK_STATUSES.has(task.status)).toBe(true);
+  expect(VALID_EXECUTION_MODES.has(task.executionMode)).toBe(true);
+  expect(task.correlationId).toMatch(UUID_REGEX);
+  expect(task.createdAt).toMatch(UTC_ISO_REGEX);
+  expect(task.updatedAt).toMatch(UTC_ISO_REGEX);
+  if (task.result) {
+    expect(task.result.id).toMatch(UUID_REGEX);
+    expect(VALID_RESULT_TYPES.has(task.result.resultType)).toBe(true);
+    expect(VALID_RESULT_STATUS_DETAILS.has(task.result.statusDetail)).toBe(true);
+    expect(task.result.createdAt).toMatch(UTC_ISO_REGEX);
+    for (const ref of task.result.references) {
+      expect(ref.id).toMatch(UUID_REGEX);
+      expect(VALID_REFERENCE_TYPES.has(ref.referenceType)).toBe(true);
+      expect(typeof ref.authorizationRequired).toBe('boolean');
     }
   }
 }
@@ -380,10 +511,62 @@ describe('OpenAPI fixture type & contract conformance', () => {
     expect(typedPagination.paginatedSpacesBeyondEnd.items).toEqual([]);
   });
 
+  it('validates b05-b06-sessions-tasks.json and sse-task-events.json against OpenAPI Session/Task/SSE schemas', () => {
+    expect(sessionTaskFixtures.contractLabel).toBe('KS-PLATFORM-API-v1.0-DRAFT');
+    expect(typedCreateSessionReq.spaceId).toMatch(UUID_REGEX);
+    assertSessionValid(typedCreateSessionRes);
+    expect(typedListSessionsRes.total).toBe(1);
+    typedListSessionsRes.items.forEach(assertSessionValid);
+
+    expect(VALID_TASK_OPERATIONS.has(typedCreateTaskReq.operation)).toBe(true);
+    assertTaskValid(typedCreateTaskRes);
+    expect(typedCreateTaskRes.status).toBe('QUEUED');
+    expect(typedCreateTaskRes.executionMode).toBe('FAKE_AGENT_MOCK');
+    expect(typedCreateTaskRes.result).toBeNull();
+
+    assertTaskValid(typedTaskSucceededRes);
+    expect(typedTaskSucceededRes.status).toBe('SUCCEEDED');
+    expect(typedTaskSucceededRes.result?.resultType).toBe('MOCK_PLACEHOLDER');
+    expect(typedTaskSucceededRes.result?.statusDetail).toBe('MOCK_RESULT');
+    expect(typedTaskSucceededRes.result?.references.every((r) => r.authorizationRequired)).toBe(true);
+
+    assertTaskValid(typedTaskFailedRes);
+    expect(typedTaskFailedRes.status).toBe('FAILED');
+    expect(typedTaskFailedRes.error?.code).toBe('DEPENDENCY_UNAVAILABLE');
+    expect(typedTaskFailedRes.error?.occurredAt).toMatch(UTC_ISO_REGEX);
+
+    expect(typedListSessionTasksRes.total).toBe(1);
+    typedListSessionTasksRes.items.forEach(assertTaskValid);
+
+    expect(sseTaskFixtures.contractLabel).toBe('KS-PLATFORM-API-v1.0-DRAFT');
+    for (const frame of [
+      ...typedSseNormalFrames,
+      ...typedSseReconnectFrames,
+      ...typedSseFailureFrames,
+    ]) {
+      expect(frame.id).toMatch(/^evt_\d+$/);
+      expect(VALID_SSE_EVENT_TYPES.has(frame.event)).toBe(true);
+    }
+    const snapshotPayload = snapshotFrameRaw?.data as JsonWidened<TaskSnapshotEventPayload>;
+    const statusPayload = statusFrameRaw?.data as JsonWidened<TaskStatusEventPayload>;
+    const progressPayload = progressFrameRaw?.data as JsonWidened<TaskProgressEventPayload>;
+    const completedPayload = completedFrameRaw?.data as JsonWidened<TaskCompletedEventPayload>;
+    const failedPayload = failedFrameRaw?.data as JsonWidened<TaskFailedEventPayload>;
+
+    expect(snapshotPayload.status).toBe('QUEUED');
+    expect(statusPayload.status).toBe('DISPATCHED');
+    expect(progressPayload.stage).toBeNull();
+    expect(progressPayload.percent).toBeNull();
+    expect(completedPayload.status).toBe('SUCCEEDED');
+    expect(failedPayload.status).toBe('FAILED');
+  });
+
   it('contains zero KnowledgeWeaver internal model leakage in loaded fixtures', () => {
     const serialized = JSON.stringify({
       identityFixtures,
       kbResourceFixtures,
+      sessionTaskFixtures,
+      sseTaskFixtures,
       errorFixtures,
       paginationFixtures,
     });

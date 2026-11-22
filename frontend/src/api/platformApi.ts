@@ -4,8 +4,17 @@ import type {
   AddSpaceMemberRequest,
   CreateKnowledgeBaseRequest,
   CreateOrganizationRequest,
+  CreateSessionRequest,
   CreateSpaceRequest,
+  CreateTaskRequest,
   CurrentActorResponse,
+  Session,
+  SessionListResponse,
+  SessionStatus,
+  Task,
+  TaskListResponse,
+  TaskOperation,
+  TaskStatus,
   KnowledgeBase,
   KnowledgeBaseListResponse,
   KnowledgeBaseStatus,
@@ -64,6 +73,30 @@ export interface ListResourcesParams extends PageParams {
   status?: ResourceStatus;
   includeArchived?: boolean;
   q?: string;
+}
+
+export interface ListSessionsParams extends PageParams {
+  spaceId?: string;
+  status?: SessionStatus;
+}
+
+export interface ListSessionTasksParams extends PageParams {
+  status?: TaskStatus;
+}
+
+export interface ListTasksParams extends PageParams {
+  spaceId?: string;
+  sessionId?: string;
+  operation?: TaskOperation;
+  status?: TaskStatus;
+}
+
+export interface OpenTaskEventStreamOptions {
+  /** Last successfully received SSE frame id; sent as Last-Event-ID header. */
+  lastEventId?: string | null;
+  /** Numeric resume sequence (afterSeq); sent as query for backends that support it. */
+  afterSeq?: number | null;
+  signal?: AbortSignal;
 }
 
 export interface UploadTransferProgress {
@@ -519,5 +552,139 @@ export class PlatformApi {
       signal,
     });
     return unwrap(res);
+  }
+
+  async listSessions(params: ListSessionsParams = {}, signal?: AbortSignal): Promise<SessionListResponse> {
+    const res = await this.client.GET('/api/v1/sessions', {
+      params: {
+        query: {
+          spaceId: params.spaceId,
+          status: params.status,
+          page: params.page ?? 1,
+          pageSize: params.pageSize ?? 20,
+        },
+      },
+      signal,
+    });
+    return unwrap(res);
+  }
+
+  async createSession(
+    body: CreateSessionRequest,
+    idempotencyKey?: string,
+    signal?: AbortSignal
+  ): Promise<Session> {
+    const res = await this.client.POST('/api/v1/sessions', {
+      params: {
+        header: idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined,
+      },
+      body,
+      signal,
+    });
+    return unwrap(res);
+  }
+
+  async listSessionTasks(
+    sessionId: string,
+    params: ListSessionTasksParams = {},
+    signal?: AbortSignal
+  ): Promise<TaskListResponse> {
+    const res = await this.client.GET('/api/v1/sessions/{sessionId}/tasks', {
+      params: {
+        path: { sessionId },
+        query: {
+          status: params.status,
+          page: params.page ?? 1,
+          pageSize: params.pageSize ?? 20,
+        },
+      },
+      signal,
+    });
+    return unwrap(res);
+  }
+
+  async listTasks(params: ListTasksParams = {}, signal?: AbortSignal): Promise<TaskListResponse> {
+    const res = await this.client.GET('/api/v1/tasks', {
+      params: {
+        query: {
+          spaceId: params.spaceId,
+          sessionId: params.sessionId,
+          operation: params.operation,
+          status: params.status,
+          page: params.page ?? 1,
+          pageSize: params.pageSize ?? 20,
+        },
+      },
+      signal,
+    });
+    return unwrap(res);
+  }
+
+  /** POST /api/v1/tasks answers 202 Accepted with a QUEUED task; never a completed result. */
+  async createTask(
+    body: CreateTaskRequest,
+    idempotencyKey?: string,
+    signal?: AbortSignal
+  ): Promise<Task> {
+    const res = await this.client.POST('/api/v1/tasks', {
+      params: {
+        header: idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined,
+      },
+      body,
+      signal,
+    });
+    return unwrap(res);
+  }
+
+  async getTask(taskId: string, signal?: AbortSignal): Promise<Task> {
+    const res = await this.client.GET('/api/v1/tasks/{taskId}', {
+      params: {
+        path: { taskId },
+      },
+      signal,
+    });
+    return unwrap(res);
+  }
+
+  /**
+   * Opens the SSE stream of a task (GET /api/v1/tasks/{taskId}/events) and returns the raw
+   * streaming Response. Resume uses Last-Event-ID (and afterSeq when numeric).
+   */
+  async openTaskEventStream(
+    taskId: string,
+    options: OpenTaskEventStreamOptions = {}
+  ): Promise<Response> {
+    const target = new URL(`/api/v1/tasks/${encodeURIComponent(taskId)}/events`, this.baseUrl);
+    if (typeof options.afterSeq === 'number' && Number.isInteger(options.afterSeq) && options.afterSeq >= 0) {
+      target.searchParams.set('afterSeq', String(options.afterSeq));
+    }
+    const headers = new Headers({ Accept: 'text/event-stream' });
+    if (options.lastEventId && options.lastEventId.trim().length > 0) {
+      headers.set('Last-Event-ID', options.lastEventId.trim());
+    }
+    let response: Response;
+    try {
+      response = await this.rawFetch(
+        new Request(target.toString(), { method: 'GET', headers, signal: options.signal })
+      );
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') {
+        throw err;
+      }
+      if (typeof DOMException !== 'undefined' && err instanceof DOMException && err.name === 'AbortError') {
+        throw err;
+      }
+      throw toPlatformApiError(err, 503);
+    }
+    if (!response.ok) {
+      let payload: unknown = null;
+      try {
+        payload = await response.json();
+      } catch {
+        payload = null;
+      }
+      throw toPlatformApiError(payload, response.status || 500);
+    }
+    return response;
   }
 }

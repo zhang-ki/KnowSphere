@@ -47,8 +47,31 @@ export type UploadFileResourceMultipart = components['schemas']['UploadFileResou
 export type UpdateResourceRequest = components['schemas']['UpdateResourceRequest'];
 export type ResourceListResponse = components['schemas']['ResourceListResponse'];
 
+export type SessionStatus = components['schemas']['SessionStatus'];
+export type Session = components['schemas']['Session'];
+export type CreateSessionRequest = components['schemas']['CreateSessionRequest'];
 export type SessionListResponse = components['schemas']['SessionListResponse'];
+
+export type TaskOperation = components['schemas']['TaskOperation'];
+export type TaskStatus = components['schemas']['TaskStatus'];
+export type ExecutionMode = components['schemas']['ExecutionMode'];
+export type TaskInput = components['schemas']['TaskInput'];
+export type CreateTaskRequest = components['schemas']['CreateTaskRequest'];
+export type TaskLinks = components['schemas']['TaskLinks'];
+export type ResultReferenceItem = components['schemas']['ResultReferenceItem'];
+export type ResultReferenceType = ResultReferenceItem['referenceType'];
+export type TaskResultProjection = components['schemas']['TaskResultProjection'];
+export type TaskResultType = TaskResultProjection['resultType'];
+export type TaskResultStatusDetail = TaskResultProjection['statusDetail'];
+export type TaskErrorSummary = components['schemas']['TaskErrorSummary'];
+export type Task = components['schemas']['Task'];
 export type TaskListResponse = components['schemas']['TaskListResponse'];
+export type TaskSnapshotEventPayload = components['schemas']['TaskSnapshotEventPayload'];
+export type TaskStatusEventPayload = components['schemas']['TaskStatusEventPayload'];
+export type TaskProgressEventPayload = components['schemas']['TaskProgressEventPayload'];
+export type TaskCompletedEventPayload = components['schemas']['TaskCompletedEventPayload'];
+export type TaskFailedEventPayload = components['schemas']['TaskFailedEventPayload'];
+export type TaskSseEventFrame = components['schemas']['TaskSseEventFrame'];
 
 export type ErrorCode = components['schemas']['ErrorCode'];
 export type ErrorDetail = components['schemas']['ErrorDetail'];

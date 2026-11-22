@@ -697,12 +697,22 @@ export function SpaceDetailPage(): React.ReactElement {
         )}
       </section>
 
-      <section className={styles.card}>
-        <h2 className={styles.cardTitle}>问答/调查会话与任务（B06 接入范围）</h2>
+      <section className={styles.card} aria-labelledby="space-b06-links-heading">
+        <h2 id="space-b06-links-heading" className={styles.cardTitle}>
+          问答与调查会话 / 任务工作台
+        </h2>
         <p className={styles.pageSubtitle}>
-          该空间下的 Session 与 Task SSE 实时状态流将在 B06 批次接入；KnowledgeWeaver 外部协议当前为{' '}
-          <code>NONE/TBD</code>。
+          进入当前空间的会话工作台或任务中心发起问答（QNA）与调查（INVESTIGATION）任务，订阅持久 SSE
+          状态流并查看受控结果投影与引用。KnowledgeWeaver 外部协议当前为 <code>NONE/TBD</code>。
         </p>
+        <div className={styles.itemActions}>
+          <Link to={`/spaces/${space.id}/sessions`} className={styles.btnPrimary}>
+            进入会话工作台
+          </Link>
+          <Link to={`/spaces/${space.id}/tasks`} className={styles.btnSecondary}>
+            查看空间任务与发起任务
+          </Link>
+        </div>
       </section>
     </div>
   );

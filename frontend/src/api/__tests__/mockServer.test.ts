@@ -3,6 +3,15 @@ import { createPlatformClient } from '../client';
 import { isAbortError, PlatformApiError } from '../errors';
 import { MAX_UPLOAD_SIZE_BYTES, type MockPersonaId, MockPlatformStore } from '../mockServer';
 import { PlatformApi } from '../platformApi';
+import {
+  applyTaskFrame,
+  applyTaskSnapshot,
+  createTaskViewState,
+  parseEventSeq,
+  runTaskEventStream,
+  SseParser,
+  toTaskSseFrame,
+} from '../taskEvents';
 
 function setupMockApi(initialPersona: MockPersonaId = 'alice') {
   let persona = initialPersona;
@@ -344,5 +353,216 @@ describe('MockPlatformStore + PlatformApi contract behaviors', () => {
     } catch (err) {
       expect(isAbortError(err)).toBe(true);
     }
+  });
+
+  it('supports Sessions & Tasks CRUD, Idempotency-Key (409), ARCHIVED KB (422), and VIEWER RBAC (403)', async () => {
+    const { api, setPersona } = setupMockApi('alice');
+
+    // Empty sessions & empty tasks in Alice personal space 3301
+    expect(await api.listSessions({ spaceId: '33333333-3333-4333-8333-333333333301' })).toEqual({
+      items: [],
+      page: 1,
+      pageSize: 20,
+      total: 0,
+    });
+    expect(await api.listTasks({ spaceId: '33333333-3333-4333-8333-333333333301' })).toEqual({
+      items: [],
+      page: 1,
+      pageSize: 20,
+      total: 0,
+    });
+
+    // Create session with Idempotency-Key replay & 409 conflict
+    const session = await api.createSession(
+      { spaceId: '33333333-3333-4333-8333-333333333302', title: 'B06 研判测试会话' },
+      'idem-session-b06-1'
+    );
+    const replaySession = await api.createSession(
+      { spaceId: '33333333-3333-4333-8333-333333333302', title: 'B06 研判测试会话' },
+      'idem-session-b06-1'
+    );
+    expect(replaySession.id).toBe(session.id);
+
+    await expect(
+      api.createSession(
+        { spaceId: '33333333-3333-4333-8333-333333333302', title: '不同标题冲突' },
+        'idem-session-b06-1'
+      )
+    ).rejects.toMatchObject({ status: 409, code: 'CONFLICT' });
+
+    // Create task returns 202 QUEUED with FAKE_AGENT_MOCK and null result
+    const queued = await api.createTask(
+      {
+        operation: 'QNA',
+        spaceId: '33333333-3333-4333-8333-333333333302',
+        knowledgeBaseIds: ['55555555-5555-4555-8555-555555555501'],
+        sessionId: session.id,
+        input: { question: '2026 年市场规模预计增速是多少？', focusHints: ['市场规模'] },
+      },
+      'idem-task-b06-1'
+    );
+    expect(queued.status).toBe('QUEUED');
+    expect(queued.executionMode).toBe('FAKE_AGENT_MOCK');
+    expect(queued.result).toBeNull();
+
+    // Idempotent replay vs 409 conflict
+    const replayedTask = await api.createTask(
+      {
+        operation: 'QNA',
+        spaceId: '33333333-3333-4333-8333-333333333302',
+        knowledgeBaseIds: ['55555555-5555-4555-8555-555555555501'],
+        sessionId: session.id,
+        input: { question: '2026 年市场规模预计增速是多少？', focusHints: ['市场规模'] },
+      },
+      'idem-task-b06-1'
+    );
+    expect(replayedTask.id).toBe(queued.id);
+
+    await expect(
+      api.createTask(
+        {
+          operation: 'INVESTIGATION',
+          spaceId: '33333333-3333-4333-8333-333333333302',
+          knowledgeBaseIds: ['55555555-5555-4555-8555-555555555501'],
+          sessionId: session.id,
+          input: { question: '2026 年市场规模预计增速是多少？' },
+        },
+        'idem-task-b06-1'
+      )
+    ).rejects.toMatchObject({ status: 409, code: 'CONFLICT' });
+
+    // Archived KB 5503 -> 422 INVALID_STATE
+    await expect(
+      api.createTask({
+        operation: 'QNA',
+        spaceId: '33333333-3333-4333-8333-333333333302',
+        knowledgeBaseIds: ['55555555-5555-4555-8555-555555555503'],
+        input: { question: '尝试查询已归档知识库' },
+      })
+    ).rejects.toMatchObject({ status: 422, code: 'INVALID_STATE' });
+
+    // Carol (VIEWER in Space 3303) can list sessions/tasks but receives 403 FORBIDDEN on create
+    setPersona('carol');
+    const readonlySessions = await api.listSessions({
+      spaceId: '33333333-3333-4333-8333-333333333303',
+    });
+    expect(readonlySessions.total).toBe(1);
+
+    await expect(
+      api.createSession({
+        spaceId: '33333333-3333-4333-8333-333333333303',
+        title: 'VIEWER 越权建会话',
+      })
+    ).rejects.toMatchObject({ status: 403, code: 'FORBIDDEN' });
+
+    await expect(
+      api.createTask({
+        operation: 'QNA',
+        spaceId: '33333333-3333-4333-8333-333333333303',
+        knowledgeBaseIds: ['55555555-5555-4555-8555-555555555504'],
+        input: { question: 'VIEWER 越权发起任务' },
+      })
+    ).rejects.toMatchObject({ status: 403, code: 'FORBIDDEN' });
+  });
+
+  it('streams SSE events with Last-Event-ID resume, snapshot fallback recovery, and terminal-state immutability', async () => {
+    const { api, store } = setupMockApi('alice');
+
+    // 1. Parse split CRLF SSE chunks cleanly
+    const parser = new SseParser();
+    const framesA = parser.push('id: evt_0001\r\nevent: task.snapshot\r');
+    expect(framesA).toEqual([]);
+    const framesB = parser.push('\ndata: {"taskId":"t1"}\r\n\r\n');
+    expect(framesB).toEqual([
+      { id: 'evt_0001', event: 'task.snapshot', data: '{"taskId":"t1"}' },
+    ]);
+    expect(parseEventSeq('evt_0004')).toBe(4);
+
+    // 2. Last-Event-ID replay on seeded task 9902
+    const replayResp = await api.openTaskEventStream('99999999-9999-4999-8999-999999999902', {
+      lastEventId: 'evt_0003',
+    });
+    const replayText = await replayResp.text();
+    const replayedFrames = new SseParser()
+      .push(replayText)
+      .map(toTaskSseFrame)
+      .filter((f): f is NonNullable<typeof f> => f !== null);
+    expect(replayedFrames.map((f) => `${f.id}:${f.event}`)).toEqual([
+      'evt_0004:task.progress',
+      'evt_0005:task.completed',
+    ]);
+
+    // 3. Disconnected stream recovers via GET /tasks/{id} snapshot & resumes with Last-Event-ID
+    store.sseMaxFramesPerConnection = 2;
+    const runningTask = await api.getTask('99999999-9999-4999-8999-999999999904');
+    const initialRunningView = createTaskViewState({ ...runningTask, status: 'QUEUED' });
+    const connections: string[] = [];
+    const states: string[] = [];
+
+    const controller = new AbortController();
+    const streamPromise = runTaskEventStream({
+      api,
+      initial: initialRunningView,
+      signal: controller.signal,
+      backoffMs: () => 5,
+      onConnection: (c) => connections.push(c),
+      onState: (s) => {
+        states.push(`${s.status}@${s.lastEventSeq}`);
+        if (s.status === 'RUNNING' && s.lastEventSeq >= 2) {
+          // Advance task to terminal while client reconnects with Last-Event-ID
+          store.advanceTaskToTerminal('99999999-9999-4999-8999-999999999904');
+        }
+      },
+    });
+
+    const finalState = await streamPromise;
+    expect(finalState.status).toBe('SUCCEEDED');
+    expect(finalState.result?.resultType).toBe('MOCK_PLACEHOLDER');
+    expect(connections).toContain('reconnecting');
+    expect(connections[connections.length - 1]).toBe('closed');
+    expect(states.some((s) => s.startsWith('RUNNING'))).toBe(true);
+
+    // 4. Monotonic & terminal immutability guard: stale/late events NEVER regress SUCCEEDED or FAILED
+    const staleStatusFrame = toTaskSseFrame({
+      id: 'evt_0003',
+      event: 'task.status',
+      data: JSON.stringify({
+        taskId: finalState.taskId,
+        status: 'RUNNING',
+        previousStatus: 'DISPATCHED',
+        executionMode: 'FAKE_AGENT_MOCK',
+        occurredAt: '2026-11-22T12:00:00Z',
+      }),
+    });
+    const lateFailFrame = toTaskSseFrame({
+      id: 'evt_0099',
+      event: 'task.failed',
+      data: JSON.stringify({
+        taskId: finalState.taskId,
+        status: 'FAILED',
+        executionMode: 'FAKE_AGENT_MOCK',
+        error: {
+          code: 'INTERNAL_ERROR',
+          message: 'late failure',
+          retryable: false,
+          occurredAt: '2026-11-22T12:05:00Z',
+        },
+        occurredAt: '2026-11-22T12:05:00Z',
+      }),
+    });
+    expect(staleStatusFrame).not.toBeNull();
+    expect(lateFailFrame).not.toBeNull();
+
+    const afterStale = applyTaskFrame(finalState, staleStatusFrame!);
+    expect(afterStale).toBe(finalState);
+    const afterLateFail = applyTaskFrame(finalState, lateFailFrame!);
+    expect(afterLateFail).toBe(finalState);
+
+    const regressedSnapshot = applyTaskSnapshot(finalState, {
+      ...runningTask,
+      status: 'QUEUED',
+      result: null,
+    });
+    expect(regressedSnapshot).toBe(finalState);
   });
 });
