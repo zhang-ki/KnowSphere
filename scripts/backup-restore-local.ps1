@@ -3,10 +3,11 @@
   KnowSphere local backup and restore helper for PostgreSQL + local object storage (B09).
 .DESCRIPTION
   Supports two modes:
-  1. Compose mode (-Mode compose): runs pg_dump/pg_restore against the running knowsphere-postgres container
-     and exports/imports the knowsphere-storage Docker volume.
+  1. Compose mode (-Mode compose): runs binary pg_dump (-Fc -f) / pg_restore inside the running
+     compose postgres service and copies via `docker compose cp` (avoiding PowerShell stdout encoding
+     corruption), and archives/restores the storage volume using the compose postgres image.
   2. Directory mode (-Mode directory): creates or restores an offline snapshot of a local storage directory
-     and optional database file directory, generating and verifying a SHA-256 manifest.
+     and optional database file directory (including empty directories), generating and verifying a SHA-256 manifest.
 #>
 [CmdletBinding()]
 param(
@@ -20,27 +21,32 @@ param(
     [Parameter(Mandatory = $true)]
     [string]$BackupDir,
 
-    [string]$ComposeFile = (Join-Path (Resolve-Path (Join-Path $PSScriptRoot "..")).Path "compose.yaml"),
+    [string]$ComposeFile = "",
     [string]$PostgresService = "postgres",
     [string]$DbName = "knowsphere",
     [string]$DbUser = "knowsphere",
     [string]$StorageVolume = "knowsphere-local_knowsphere-storage",
+    [string]$VolumeHelperImage = "postgres:16.16-bookworm",
     [string]$LocalStorageDir = "",
     [string]$LocalDbDir = ""
 )
 
 $ErrorActionPreference = "Stop"
 
+if ([string]::IsNullOrWhiteSpace($ComposeFile)) {
+    $ComposeFile = Join-Path (Resolve-Path (Join-Path $PSScriptRoot "..")).Path "compose.yaml"
+}
+
 function Write-Manifest {
     param([string]$TargetDir)
     $manifestPath = Join-Path $TargetDir "MANIFEST.sha256"
-    $entries = Get-ChildItem -Path $TargetDir -Recurse -File | Where-Object { $_.Name -ne "MANIFEST.sha256" } | Sort-Object FullName
-    $lines = foreach ($file in $entries) {
+    $entries = @(Get-ChildItem -Path $TargetDir -Recurse -File | Where-Object { $_.Name -ne "MANIFEST.sha256" } | Sort-Object FullName)
+    $lines = @(foreach ($file in $entries) {
         $rel = $file.FullName.Substring($TargetDir.Length).TrimStart("\", "/").Replace("\", "/")
         $hash = (Get-FileHash -Algorithm SHA256 -Path $file.FullName).Hash.ToLowerInvariant()
         "$hash  $rel"
-    }
-    Set-Content -Path $manifestPath -Value $lines -Encoding UTF8
+    })
+    [System.IO.File]::WriteAllLines($manifestPath, $lines, (New-Object System.Text.UTF8Encoding($false)))
     Write-Host "[MANIFEST] Wrote $manifestPath ($($lines.Count) files)"
 }
 
@@ -50,7 +56,7 @@ function Verify-Manifest {
     if (-not (Test-Path $manifestPath)) {
         throw "Missing MANIFEST.sha256 in $TargetDir"
     }
-    $lines = Get-Content -Path $manifestPath -Encoding UTF8 | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
+    $lines = @(Get-Content -Path $manifestPath -Encoding UTF8 | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
     foreach ($line in $lines) {
         if ($line -match "^([0-9a-fA-F]{64})\s+(.+)$") {
             $expected = $Matches[1].ToLowerInvariant()
@@ -79,10 +85,10 @@ if ($Mode -eq "directory") {
         $storageBackup = Join-Path $BackupDir "storage"
         if (Test-Path $storageBackup) { Remove-Item -Recurse -Force $storageBackup }
         New-Item -ItemType Directory -Force -Path $storageBackup | Out-Null
-        if (Test-Path $LocalStorageDir) {
+        if ((Test-Path $LocalStorageDir) -and (Get-ChildItem -Force -Path $LocalStorageDir | Select-Object -First 1)) {
             Copy-Item -Path (Join-Path $LocalStorageDir "*") -Destination $storageBackup -Recurse -Force
         }
-        if (-not [string]::IsNullOrWhiteSpace($LocalDbDir) -and (Test-Path $LocalDbDir)) {
+        if (-not [string]::IsNullOrWhiteSpace($LocalDbDir) -and (Test-Path $LocalDbDir) -and (Get-ChildItem -Force -Path $LocalDbDir | Select-Object -First 1)) {
             $dbBackup = Join-Path $BackupDir "db"
             if (Test-Path $dbBackup) { Remove-Item -Recurse -Force $dbBackup }
             New-Item -ItemType Directory -Force -Path $dbBackup | Out-Null
@@ -98,14 +104,16 @@ if ($Mode -eq "directory") {
         }
         New-Item -ItemType Directory -Force -Path $LocalStorageDir | Out-Null
         Get-ChildItem -Path $LocalStorageDir -Force | Remove-Item -Recurse -Force
-        if (Get-ChildItem -Path $storageBackup) {
+        if (Get-ChildItem -Force -Path $storageBackup | Select-Object -First 1) {
             Copy-Item -Path (Join-Path $storageBackup "*") -Destination $LocalStorageDir -Recurse -Force
         }
         $dbBackup = Join-Path $BackupDir "db"
         if (-not [string]::IsNullOrWhiteSpace($LocalDbDir) -and (Test-Path $dbBackup)) {
             New-Item -ItemType Directory -Force -Path $LocalDbDir | Out-Null
             Get-ChildItem -Path $LocalDbDir -Force | Remove-Item -Recurse -Force
-            Copy-Item -Path (Join-Path $dbBackup "*") -Destination $LocalDbDir -Recurse -Force
+            if (Get-ChildItem -Force -Path $dbBackup | Select-Object -First 1) {
+                Copy-Item -Path (Join-Path $dbBackup "*") -Destination $LocalDbDir -Recurse -Force
+            }
         }
         Write-Host "[RESTORE] Directory snapshot restored from $BackupDir"
     }
@@ -118,15 +126,23 @@ if (-not (Get-Command docker -ErrorAction SilentlyContinue)) {
 }
 
 $resolvedBackupDir = (New-Item -ItemType Directory -Force -Path $BackupDir).FullName
+$containerDumpPath = "/tmp/knowsphere.pg.dump"
 
 if ($Action -eq "Backup") {
     $dumpFile = Join-Path $resolvedBackupDir "knowsphere.pg.dump"
     Write-Host "[BACKUP] Dumping PostgreSQL database '$DbName' to $dumpFile ..."
-    & docker compose -f $ComposeFile exec -T $PostgresService pg_dump -U $DbUser -Fc $DbName > $dumpFile
-    if ($LASTEXITCODE -ne 0) { throw "pg_dump failed with exit code $LASTEXITCODE" }
+    try {
+        & docker compose -f $ComposeFile exec -T $PostgresService pg_dump -U $DbUser -Fc -f $containerDumpPath $DbName
+        if ($LASTEXITCODE -ne 0) { throw "pg_dump failed with exit code $LASTEXITCODE" }
 
-    Write-Host "[BACKUP] Archiving Docker storage volume '$StorageVolume' to storage.tar.gz ..."
-    & docker run --rm --pull=never -v "${StorageVolume}:/source:ro" -v "${resolvedBackupDir}:/backup" alpine:3.20 tar -czf /backup/storage.tar.gz -C /source .
+        & docker compose -f $ComposeFile cp "${PostgresService}:${containerDumpPath}" $dumpFile
+        if ($LASTEXITCODE -ne 0) { throw "docker compose cp failed with exit code $LASTEXITCODE" }
+    } finally {
+        & docker compose -f $ComposeFile exec -T $PostgresService rm -f $containerDumpPath 2>$null | Out-Null
+    }
+
+    Write-Host "[BACKUP] Archiving Docker storage volume '$StorageVolume' using '$VolumeHelperImage' to storage.tar.gz ..."
+    & docker run --rm --pull=never -v "${StorageVolume}:/source:ro" -v "${resolvedBackupDir}:/backup" $VolumeHelperImage tar -czf /backup/storage.tar.gz -C /source .
     if ($LASTEXITCODE -ne 0) { throw "Storage volume backup failed with exit code $LASTEXITCODE" }
 
     Write-Manifest -TargetDir $resolvedBackupDir
@@ -137,12 +153,18 @@ if ($Action -eq "Backup") {
     $storageArchive = Join-Path $resolvedBackupDir "storage.tar.gz"
 
     Write-Host "[RESTORE] Restoring PostgreSQL database '$DbName' from $dumpFile ..."
-    Get-Content -Path $dumpFile -Raw -Encoding Byte | Out-Null
-    & cmd /c "docker compose -f `"$ComposeFile`" exec -T $PostgresService pg_restore -U $DbUser -d $DbName --clean --if-exists < `"$dumpFile`""
-    if ($LASTEXITCODE -ne 0) { throw "pg_restore failed with exit code $LASTEXITCODE" }
+    try {
+        & docker compose -f $ComposeFile cp $dumpFile "${PostgresService}:${containerDumpPath}"
+        if ($LASTEXITCODE -ne 0) { throw "docker compose cp to container failed with exit code $LASTEXITCODE" }
 
-    Write-Host "[RESTORE] Restoring Docker storage volume '$StorageVolume' from $storageArchive ..."
-    & docker run --rm --pull=never -v "${StorageVolume}:/target" -v "${resolvedBackupDir}:/backup:ro" alpine:3.20 sh -c "rm -rf /target/* && tar -xzf /backup/storage.tar.gz -C /target"
+        & docker compose -f $ComposeFile exec -T $PostgresService pg_restore -U $DbUser -d $DbName --clean --if-exists $containerDumpPath
+        if ($LASTEXITCODE -ne 0) { throw "pg_restore failed with exit code $LASTEXITCODE" }
+    } finally {
+        & docker compose -f $ComposeFile exec -T $PostgresService rm -f $containerDumpPath 2>$null | Out-Null
+    }
+
+    Write-Host "[RESTORE] Restoring Docker storage volume '$StorageVolume' using '$VolumeHelperImage' from $storageArchive ..."
+    & docker run --rm --pull=never -v "${StorageVolume}:/target" -v "${resolvedBackupDir}:/backup:ro" $VolumeHelperImage sh -c "rm -rf /target/* /target/.[!.]* /target/..?* 2>/dev/null || true; tar -xzf /backup/storage.tar.gz -C /target"
     if ($LASTEXITCODE -ne 0) { throw "Storage volume restore failed with exit code $LASTEXITCODE" }
 
     Write-Host "[RESTORE] Compose restore completed from $resolvedBackupDir"

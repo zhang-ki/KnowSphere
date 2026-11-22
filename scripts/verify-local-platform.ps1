@@ -9,7 +9,8 @@
 param(
     [string]$BaseUrl = "",
     [string]$DevSubject = "oidc|local-verify-user",
-    [switch]$RunUnitTests
+    [switch]$RunUnitTests,
+    [switch]$RunBackupRestoreSmoke
 )
 
 $ErrorActionPreference = "Stop"
@@ -80,6 +81,62 @@ if (-not [string]::IsNullOrWhiteSpace($BaseUrl)) {
         "X-Trace-Id"         = "trc_verify_local"
     }
     Write-Host ("[LIVE] /api/v1/me userId={0} personalSpaceId={1}" -f $me.user.id, $me.personalSpaceId)
+}
+
+if ($RunBackupRestoreSmoke) {
+    $backupScript = Join-Path $RepoRoot "scripts\backup-restore-local.ps1"
+    $scriptText = Get-Content -Path $backupScript -Raw -Encoding UTF8
+    if ($scriptText -match 'pg_dump[^>]+>\s*\$dumpFile') {
+        throw "Unsafe PowerShell stdout redirection found for binary pg_dump in $backupScript"
+    }
+    if ($scriptText -match 'alpine:') {
+        throw "Unlisted alpine image reference found in $backupScript"
+    }
+    Write-Host "[BACKUP_SMOKE] Verified compose pg_dump (-Fc -f + docker compose cp) and compose image reuse."
+
+    $smokeRoot = Join-Path ([IO.Path]::GetTempPath()) ("ks-backup-smoke-" + [Guid]::NewGuid().ToString("N").Substring(0, 8))
+    try {
+        # 1. Empty directory backup + restore round-trip
+        $emptyStorage = Join-Path $smokeRoot "empty-storage"
+        $emptyBackup = Join-Path $smokeRoot "empty-backup"
+        New-Item -ItemType Directory -Force -Path $emptyStorage | Out-Null
+        & powershell -ExecutionPolicy Bypass -File $backupScript -Action Backup -Mode directory -BackupDir $emptyBackup -LocalStorageDir $emptyStorage
+        if ($LASTEXITCODE -ne 0) { throw "Empty storage backup failed" }
+        & powershell -ExecutionPolicy Bypass -File $backupScript -Action Restore -Mode directory -BackupDir $emptyBackup -LocalStorageDir $emptyStorage
+        if ($LASTEXITCODE -ne 0) { throw "Empty storage restore failed" }
+        Write-Host "[BACKUP_SMOKE] Empty storage directory backup/restore: PASSED"
+
+        # 2. Non-empty directory (storage + db) backup + wipe + restore + checksum verification
+        $popStorage = Join-Path $smokeRoot "pop-storage"
+        $popDb = Join-Path $smokeRoot "pop-db"
+        $popBackup = Join-Path $smokeRoot "pop-backup"
+        $nestedDir = Join-Path $popStorage "spaces\s1\kbs\kb1"
+        New-Item -ItemType Directory -Force -Path $nestedDir, $popDb | Out-Null
+        $sampleStorageFile = Join-Path $nestedDir "doc.bin"
+        $sampleDbFile = Join-Path $popDb "state.dat"
+        [System.IO.File]::WriteAllBytes($sampleStorageFile, [byte[]](0x25, 0x50, 0x44, 0x46, 0x00, 0xFF, 0x10))
+        [System.IO.File]::WriteAllText($sampleDbFile, "knowsphere-db-snapshot", [System.Text.Encoding]::UTF8)
+        $origStorageHash = (Get-FileHash -Algorithm SHA256 -Path $sampleStorageFile).Hash
+        $origDbHash = (Get-FileHash -Algorithm SHA256 -Path $sampleDbFile).Hash
+
+        & powershell -ExecutionPolicy Bypass -File $backupScript -Action Backup -Mode directory -BackupDir $popBackup -LocalStorageDir $popStorage -LocalDbDir $popDb
+        if ($LASTEXITCODE -ne 0) { throw "Populated backup failed" }
+
+        Remove-Item -Recurse -Force $popStorage, $popDb
+        New-Item -ItemType Directory -Force -Path $popStorage, $popDb | Out-Null
+
+        & powershell -ExecutionPolicy Bypass -File $backupScript -Action Restore -Mode directory -BackupDir $popBackup -LocalStorageDir $popStorage -LocalDbDir $popDb
+        if ($LASTEXITCODE -ne 0) { throw "Populated restore failed" }
+
+        $restoredStorageHash = (Get-FileHash -Algorithm SHA256 -Path $sampleStorageFile).Hash
+        $restoredDbHash = (Get-FileHash -Algorithm SHA256 -Path $sampleDbFile).Hash
+        if ($restoredStorageHash -ne $origStorageHash -or $restoredDbHash -ne $origDbHash) {
+            throw "Restored file hash mismatch!"
+        }
+        Write-Host "[BACKUP_SMOKE] Non-empty storage + DB directory backup/restore: PASSED"
+    } finally {
+        Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $smokeRoot
+    }
 }
 
 Write-Host "=== Verification Completed ==="
