@@ -2,11 +2,16 @@ import identityFixtures from '../../../contracts/platform/fixtures/b01-b02-ident
 import kbResourceFixtures from '../../../contracts/platform/fixtures/b03-b04-kb-resources.json';
 import errorFixtures from '../../../contracts/platform/fixtures/error-responses.json';
 import paginationFixtures from '../../../contracts/platform/fixtures/pagination-and-empty-states.json';
+import sessionTaskFixtures from '../../../contracts/platform/fixtures/b05-b06-sessions-tasks.json';
+import sseFixtures from '../../../contracts/platform/fixtures/sse-task-events.json';
+import { parseEventSeq } from './taskEvents';
 import type {
   AddSpaceMemberRequest,
   CreateKnowledgeBaseRequest,
   CreateOrganizationRequest,
+  CreateSessionRequest,
   CreateSpaceRequest,
+  CreateTaskRequest,
   CurrentActorResponse,
   ErrorResponse,
   KnowledgeBase,
@@ -16,6 +21,7 @@ import type {
   Organization,
   OrganizationListResponse,
   RegisterResourceRequest,
+  ResultReferenceItem,
   Resource,
   ResourceListResponse,
   ResourcePatchStatus,
@@ -23,6 +29,8 @@ import type {
   ResourceType,
   ResourceVersion,
   ResourceVersionListResponse,
+  Session,
+  SessionListResponse,
   Space,
   SpaceListResponse,
   SpaceMember,
@@ -30,6 +38,12 @@ import type {
   SpaceRole,
   SpaceStatus,
   SpaceType,
+  Task,
+  TaskErrorSummary,
+  TaskListResponse,
+  TaskResultProjection,
+  TaskSseEventFrame,
+  TaskStatus,
   UpdateKnowledgeBaseRequest,
   UpdateResourceRequest,
   UpdateSpaceMemberRequest,
@@ -82,6 +96,13 @@ export interface MockFetchOptions {
   getPersona: () => MockPersonaId;
   getDelayMs?: (method: string, pathname: string) => number;
   getInjectedError?: (method: string, pathname: string) => { status: number; body: ErrorResponse } | null;
+}
+
+interface MockTaskEvent {
+  seq: number;
+  id: string;
+  event: TaskSseEventFrame['event'];
+  data: TaskSseEventFrame['data'];
 }
 
 interface IdempotencyRecord {
@@ -261,6 +282,10 @@ export class MockPlatformStore {
   private resources = new Map<string, Resource>();
   private versionsByResource = new Map<string, ResourceVersion[]>();
   private idempotency = new Map<string, IdempotencyRecord>();
+  private sessions = new Map<string, Session>();
+  private tasks = new Map<string, Task>();
+  private taskEvents = new Map<string, MockTaskEvent[]>();
+  private autoAdvanceTaskIds = new Set<string>();
   private sequence = 100;
 
   constructor() {
@@ -620,6 +645,12 @@ export class MockPlatformStore {
     }
 
     this.recomputeAllKbCounts();
+    this.sessions.clear();
+    this.tasks.clear();
+    this.taskEvents.clear();
+    this.autoAdvanceTaskIds.clear();
+    this.sseMaxFramesPerConnection = null;
+    this.seedSessionsAndTasks();
   }
 
   private recomputeKbCount(kbId: string): void {
@@ -813,6 +844,11 @@ export class MockPlatformStore {
       const actor = this.resolveActorUser(persona);
       if (!actor) {
         return jsonResponse(401, cloneJson(errorFixtures.cases.unauthenticated401.response));
+      }
+
+      const sseMatch = method === 'GET' ? pathname.match(/^\/api\/v1\/tasks\/([^/]+)\/events$/) : null;
+      if (sseMatch) {
+        return this.handleTaskEventStream(actor.id, sseMatch[1] ?? '', req, url);
       }
 
       const idempotencyKey = req.headers.get('Idempotency-Key');
@@ -1106,6 +1142,24 @@ export class MockPlatformStore {
     if (method === 'GET' && resourceVersionsMatch) {
       const resourceId = resourceVersionsMatch[1] ?? '';
       return this.handleListResourceVersions(actor.id, resourceId, url);
+    }
+
+    // Sessions & Tasks (B05 contract). Task cancel is intentionally not routed.
+    if (pathname === '/api/v1/sessions') {
+      if (method === 'GET') return this.handleListSessions(actor.id, url);
+      if (method === 'POST') return this.handleCreateSession(ctx);
+    }
+    const sessionTasksMatch = pathname.match(/^\/api\/v1\/sessions\/([^/]+)\/tasks$/);
+    if (method === 'GET' && sessionTasksMatch) {
+      return this.handleListSessionTasks(actor.id, sessionTasksMatch[1] ?? '', url);
+    }
+    if (pathname === '/api/v1/tasks') {
+      if (method === 'GET') return this.handleListTasks(actor.id, url);
+      if (method === 'POST') return this.handleCreateTask(ctx);
+    }
+    const taskDetailMatch = pathname.match(/^\/api\/v1\/tasks\/([^/]+)$/);
+    if (method === 'GET' && taskDetailMatch) {
+      return this.handleGetTask(actor.id, taskDetailMatch[1] ?? '');
     }
 
     return { status: 404, body: cloneJson(errorFixtures.cases.notFound404.response) };
@@ -2239,5 +2293,662 @@ export class MockPlatformStore {
     const versions = (this.versionsByResource.get(resourceId) ?? []).map((v) => cloneJson(v));
     const paged: ResourceVersionListResponse = this.paginate(versions, pag.page, pag.pageSize);
     return { status: 200, body: paged };
+  }
+
+  // ---------------------------------------------------------------------------
+  // B06: Sessions, Tasks, ResultReferences and SSE (deterministic FakeAgent mock)
+  // ---------------------------------------------------------------------------
+
+  /** Test hook: when set, each SSE connection is closed after this many frames. */
+  sseMaxFramesPerConnection: number | null = null;
+
+  private seedSessionsAndTasks(): void {
+    const session = cloneJson(sessionTaskFixtures.listSessions.response.items[0]) as Session;
+    this.sessions.set(session.id, session);
+
+    const succeeded = cloneJson(sessionTaskFixtures.getTaskSucceededFakeAgent.response) as Task;
+    const failed = cloneJson(sessionTaskFixtures.getTaskFailed.response) as Task;
+    const running = cloneJson(sessionTaskFixtures.listSessionTasks.response.items[0]) as Task;
+
+    this.tasks.set(succeeded.id, succeeded);
+    this.tasks.set(failed.id, failed);
+    this.tasks.set(running.id, running);
+
+    const toEvents = (frames: unknown[]): MockTaskEvent[] =>
+      (frames as TaskSseEventFrame[]).map((f) => ({
+        seq: parseEventSeq(f.id) ?? 0,
+        id: f.id,
+        event: f.event,
+        data: cloneJson(f.data),
+      }));
+    this.taskEvents.set(succeeded.id, toEvents(sseFixtures.normalLifecycleSequence.frames));
+    this.taskEvents.set(failed.id, toEvents(sseFixtures.failureLifecycleSequence.frames));
+
+    this.taskEvents.set(running.id, []);
+    this.appendTaskEvent(running.id, 'task.snapshot', {
+      taskId: running.id,
+      status: 'QUEUED',
+      executionMode: running.executionMode,
+      latestEventId: 'evt_0001',
+      result: null,
+      error: null,
+      occurredAt: running.createdAt,
+    });
+    this.appendTaskEvent(running.id, 'task.status', {
+      taskId: running.id,
+      status: 'DISPATCHED',
+      previousStatus: 'QUEUED',
+      executionMode: running.executionMode,
+      occurredAt: running.createdAt,
+    });
+    this.appendTaskEvent(running.id, 'task.status', {
+      taskId: running.id,
+      status: 'RUNNING',
+      previousStatus: 'DISPATCHED',
+      executionMode: running.executionMode,
+      occurredAt: running.updatedAt,
+    });
+
+    // Seed one session & completed task in SPACE_3303_ID for Carol (VIEWER) & David (ADMIN) RBAC tests
+    const readonlySessionId = '88888888-8888-4888-8888-888888888803';
+    const readonlyTaskId = '99999999-9999-4999-8999-999999999905';
+    this.sessions.set(readonlySessionId, {
+      id: readonlySessionId,
+      spaceId: SPACE_3303_ID,
+      ownerUserId: USER_DAVID_ID,
+      title: '跨团队合规规范核查会话',
+      status: 'ACTIVE',
+      taskCount: 1,
+      createdAt: '2026-11-21T10:00:00Z',
+      updatedAt: '2026-11-21T10:15:00Z',
+    });
+    const readonlyTask: Task = {
+      id: readonlyTaskId,
+      spaceId: SPACE_3303_ID,
+      sessionId: readonlySessionId,
+      submittedBy: USER_DAVID_ID,
+      operation: 'QNA',
+      knowledgeBaseIds: [KB_5504_READONLY_SPACE_ID],
+      input: {
+        question: '跨团队安全合规手册的核心要求有哪些？',
+      },
+      status: 'SUCCEEDED',
+      executionMode: 'FAKE_AGENT_MOCK',
+      correlationId: 'cccccccc-cccc-4ccc-8ccc-cccccccccc05',
+      links: {
+        self: `/api/v1/tasks/${readonlyTaskId}`,
+        events: `/api/v1/tasks/${readonlyTaskId}/events`,
+      },
+      result: {
+        id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa05',
+        resultType: 'MOCK_PLACEHOLDER',
+        title: '问答结果展示投影（模拟模式）',
+        summary: '[FakeAgentPort 模拟输出] 基于跨团队共享规范库占位摘要，仅供只读权限验证。',
+        statusDetail: 'MOCK_RESULT',
+        unansweredItems: ['真实跨文档证据解析待 KnowledgeWeaver 外部契约冻结后启用'],
+        references: [
+          {
+            id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbb05',
+            referenceType: 'EVIDENCE_SUMMARY',
+            knowledgeBaseId: KB_5504_READONLY_SPACE_ID,
+            resourceId: '66666666-6666-4666-8666-666666666607',
+            resourceVersionId: '77777777-7777-4777-8777-777777777707',
+            displayLabel: '跨团队安全合规手册.pdf',
+            excerptSummary: '占位证据摘要：受平台空间权限保护，访问前须复核 spaceId 成员权限。',
+            locatorHint: '第 1 页（占位位置提示）',
+            opaqueRef: 'ref:mock:ev:05',
+            authorizationRequired: true,
+          },
+        ],
+        storageRef: 'proj_mock_aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa05',
+        createdAt: '2026-11-21T10:15:00Z',
+      },
+      error: null,
+      createdAt: '2026-11-21T10:10:00Z',
+      updatedAt: '2026-11-21T10:15:00Z',
+      finishedAt: '2026-11-21T10:15:00Z',
+    };
+    this.tasks.set(readonlyTask.id, readonlyTask);
+    this.taskEvents.set(readonlyTask.id, [
+      {
+        seq: 1,
+        id: 'evt_0001',
+        event: 'task.snapshot',
+        data: {
+          taskId: readonlyTask.id,
+          status: 'SUCCEEDED',
+          executionMode: 'FAKE_AGENT_MOCK',
+          latestEventId: 'evt_0001',
+          result: cloneJson(readonlyTask.result),
+          error: null,
+          occurredAt: readonlyTask.updatedAt,
+        },
+      },
+    ]);
+  }
+
+  private appendTaskEvent(
+    taskId: string,
+    event: TaskSseEventFrame['event'],
+    data: TaskSseEventFrame['data']
+  ): MockTaskEvent {
+    const log = this.taskEvents.get(taskId) ?? [];
+    const seq = (log[log.length - 1]?.seq ?? 0) + 1;
+    const record: MockTaskEvent = {
+      seq,
+      id: `evt_${String(seq).padStart(4, '0')}`,
+      event,
+      data: cloneJson(data),
+    };
+    log.push(record);
+    this.taskEvents.set(taskId, log);
+    return record;
+  }
+
+  /** Test/demo hook: moves a user-created task through the whole FakeAgent lifecycle. */
+  advanceTaskToTerminal(taskId: string): void {
+    const task = this.tasks.get(taskId);
+    if (task) {
+      this.advanceTask(task);
+    }
+  }
+
+  private advanceTask(task: Task): void {
+    if (task.status === 'SUCCEEDED' || task.status === 'FAILED') {
+      return;
+    }
+    const now = this.nowIso();
+    const setStatus = (next: TaskStatus) => {
+      const previous = task.status;
+      task.status = next;
+      task.updatedAt = now;
+      this.appendTaskEvent(task.id, 'task.status', {
+        taskId: task.id,
+        status: next,
+        previousStatus: previous,
+        executionMode: task.executionMode,
+        occurredAt: now,
+      });
+    };
+    if (task.status === 'QUEUED') setStatus('DISPATCHED');
+    if (task.status === 'DISPATCHED') setStatus('RUNNING');
+    this.appendTaskEvent(task.id, 'task.progress', {
+      taskId: task.id,
+      stage: null,
+      percent: null,
+      message: '处理中（未确认量化进度前 percent 保持 null）',
+      executionMode: task.executionMode,
+      occurredAt: now,
+    });
+    if (task.input.question.includes('[mock-fail]')) {
+      const error: TaskErrorSummary = {
+        code: 'DEPENDENCY_UNAVAILABLE',
+        message: '模拟执行失败：下游推理依赖暂不可用，请稍后重试或重新提交。',
+        retryable: true,
+        occurredAt: now,
+      };
+      task.status = 'FAILED';
+      task.error = error;
+      task.finishedAt = now;
+      task.updatedAt = now;
+      this.appendTaskEvent(task.id, 'task.failed', {
+        taskId: task.id,
+        status: 'FAILED',
+        executionMode: task.executionMode,
+        error,
+        occurredAt: now,
+      });
+      return;
+    }
+    const result = this.buildMockResult(task, now);
+    task.status = 'SUCCEEDED';
+    task.result = result;
+    task.error = null;
+    task.finishedAt = now;
+    task.updatedAt = now;
+    this.appendTaskEvent(task.id, 'task.completed', {
+      taskId: task.id,
+      status: 'SUCCEEDED',
+      executionMode: task.executionMode,
+      result,
+      occurredAt: now,
+    });
+  }
+
+  private buildMockResult(task: Task, now: string): TaskResultProjection {
+    const references: ResultReferenceItem[] = [];
+    let index = 0;
+    for (const kbId of task.knowledgeBaseIds) {
+      index += 1;
+      const resource = Array.from(this.resources.values()).find(
+        (r) => r.knowledgeBaseId === kbId && r.status !== 'DELETED' && r.latestVersion
+      );
+      const suffix = String(index).padStart(2, '0');
+      if (resource) {
+        references.push({
+          id: `bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbb${suffix}`,
+          referenceType: 'EVIDENCE_SUMMARY',
+          knowledgeBaseId: kbId,
+          resourceId: resource.id,
+          resourceVersionId: resource.latestVersion?.id ?? null,
+          displayLabel: resource.displayName,
+          excerptSummary: '占位证据摘要：受平台空间权限保护，访问前须复核 spaceId 成员权限。',
+          locatorHint: '第 1 页（占位位置提示）',
+          opaqueRef: `ref:mock:ev:${suffix}`,
+          authorizationRequired: true,
+        });
+      } else {
+        references.push({
+          id: `bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbb${suffix}`,
+          referenceType: 'OPAQUE_EXTERNAL_REF',
+          knowledgeBaseId: kbId,
+          resourceId: null,
+          resourceVersionId: null,
+          displayLabel: '外部引用（占位）',
+          excerptSummary: null,
+          locatorHint: null,
+          opaqueRef: `ref:mock:opaque:${suffix}`,
+          authorizationRequired: true,
+        });
+      }
+    }
+    return {
+      id: `aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaa${task.id.slice(-4)}`,
+      resultType: 'MOCK_PLACEHOLDER',
+      title: '问答结果展示投影（模拟模式）',
+      summary: '[FakeAgentPort 模拟输出] 基于所选知识库占位摘要，真实证据解析需等待 KnowledgeWeaver 契约冻结并接入 B08 后生成。',
+      statusDetail: 'MOCK_RESULT',
+      unansweredItems: ['真实跨文档数值交叉验证待 KnowledgeWeaver 外部契约冻结后启用'],
+      references,
+      storageRef: `proj_mock_${task.id}`,
+      createdAt: now,
+    };
+  }
+
+  private visibleSessions(actorId: string, spaceFilter: string | null, status: string | null): Session[] {
+    const list: Session[] = [];
+    for (const s of this.sessions.values()) {
+      if (!this.getActiveMembership(s.spaceId, actorId)) continue;
+      if (spaceFilter && s.spaceId !== spaceFilter) continue;
+      if (status && s.status !== status) continue;
+      list.push(cloneJson(s));
+    }
+    return list.reverse();
+  }
+
+  private handleListSessions(actorId: string, url: URL): { status: number; body: unknown } {
+    const pag = this.parsePagination(url);
+    if ('error' in pag) return pag.error;
+    const spaceId = url.searchParams.get('spaceId');
+    if (spaceId !== null) {
+      if (!UUID_REGEX.test(spaceId)) {
+        return makeError(400, 'INVALID_ARGUMENT', 'spaceId 必须是有效 UUID', this.nextRequestId());
+      }
+      if (!this.getActiveMembership(spaceId, actorId)) {
+        return { status: 403, body: cloneJson(errorFixtures.cases.forbidden403.response) };
+      }
+    }
+    const status = url.searchParams.get('status');
+    if (status !== null && status !== 'ACTIVE' && status !== 'ARCHIVED') {
+      return makeError(400, 'INVALID_ARGUMENT', 'status 取值无效', this.nextRequestId());
+    }
+    const paged: SessionListResponse = this.paginate(
+      this.visibleSessions(actorId, spaceId, status),
+      pag.page,
+      pag.pageSize
+    );
+    return { status: 200, body: paged };
+  }
+
+  private handleCreateSession(ctx: {
+    actor: UserSummary;
+    idempotencyKey: string | null;
+    body: unknown;
+  }): { status: number; body: unknown } {
+    const pathname = '/api/v1/sessions';
+    const idem = this.checkIdempotency(ctx.actor.id, 'POST', pathname, ctx.idempotencyKey, ctx.body);
+    if ('hit' in idem) return idem.hit;
+    if ('conflict' in idem) return idem.conflict;
+
+    const input = (ctx.body ?? {}) as Partial<CreateSessionRequest>;
+    if (typeof input.spaceId !== 'string' || !UUID_REGEX.test(input.spaceId)) {
+      return makeError(400, 'INVALID_ARGUMENT', 'spaceId 必须是有效 UUID', this.nextRequestId());
+    }
+    const space = this.spaces.get(input.spaceId);
+    if (!space) {
+      return { status: 404, body: cloneJson(errorFixtures.cases.notFound404.response) };
+    }
+    const membership = this.getActiveMembership(space.id, ctx.actor.id);
+    if (!membership || membership.role === 'VIEWER') {
+      return { status: 403, body: cloneJson(errorFixtures.cases.forbidden403.response) };
+    }
+    if (space.status === 'ARCHIVED') {
+      return makeError(422, 'INVALID_STATE', '已归档空间不可创建会话', this.nextRequestId());
+    }
+    const title = typeof input.title === 'string' ? input.title.trim() : '';
+    if (title.length < 1 || title.length > 200) {
+      return makeError(400, 'INVALID_ARGUMENT', '会话标题长度必须在 1 到 200 之间', this.nextRequestId(), [
+        { field: 'title', reason: 'INVALID_LENGTH', code: 'SESSION_TITLE_INVALID', message: '请输入 1-200 字会话标题' },
+      ]);
+    }
+    const now = this.nowIso();
+    const created: Session = {
+      id: this.nextUuid('88888888-8888'),
+      spaceId: space.id,
+      ownerUserId: ctx.actor.id,
+      title,
+      status: 'ACTIVE',
+      taskCount: 0,
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.sessions.set(created.id, created);
+    this.saveIdempotency(ctx.actor.id, 'POST', pathname, ctx.idempotencyKey, idem.digest, 201, created);
+    return { status: 201, body: cloneJson(created) };
+  }
+
+  private listTasksInternal(
+    actorId: string,
+    filter: { spaceId: string | null; sessionId: string | null; operation: string | null; status: string | null },
+    url: URL
+  ): { status: number; body: unknown } {
+    const pag = this.parsePagination(url);
+    if ('error' in pag) return pag.error;
+    const list: Task[] = [];
+    for (const t of this.tasks.values()) {
+      if (!this.getActiveMembership(t.spaceId, actorId)) continue;
+      if (filter.spaceId && t.spaceId !== filter.spaceId) continue;
+      if (filter.sessionId && t.sessionId !== filter.sessionId) continue;
+      if (filter.operation && t.operation !== filter.operation) continue;
+      if (filter.status && t.status !== filter.status) continue;
+      list.push(cloneJson(t));
+    }
+    list.reverse();
+    const paged: TaskListResponse = this.paginate(list, pag.page, pag.pageSize);
+    return { status: 200, body: paged };
+  }
+
+  private handleListTasks(actorId: string, url: URL): { status: number; body: unknown } {
+    const spaceId = url.searchParams.get('spaceId');
+    const sessionId = url.searchParams.get('sessionId');
+    if (spaceId !== null) {
+      if (!UUID_REGEX.test(spaceId)) {
+        return makeError(400, 'INVALID_ARGUMENT', 'spaceId 必须是有效 UUID', this.nextRequestId());
+      }
+      if (!this.getActiveMembership(spaceId, actorId)) {
+        return { status: 403, body: cloneJson(errorFixtures.cases.forbidden403.response) };
+      }
+    }
+    if (sessionId !== null && !UUID_REGEX.test(sessionId)) {
+      return makeError(400, 'INVALID_ARGUMENT', 'sessionId 必须是有效 UUID', this.nextRequestId());
+    }
+    return this.listTasksInternal(
+      actorId,
+      {
+        spaceId,
+        sessionId,
+        operation: url.searchParams.get('operation'),
+        status: url.searchParams.get('status'),
+      },
+      url
+    );
+  }
+
+  private handleListSessionTasks(
+    actorId: string,
+    sessionId: string,
+    url: URL
+  ): { status: number; body: unknown } {
+    if (!UUID_REGEX.test(sessionId)) {
+      return makeError(400, 'INVALID_ARGUMENT', 'sessionId 必须是有效 UUID', this.nextRequestId());
+    }
+    const session = this.sessions.get(sessionId);
+    if (!session) {
+      return { status: 404, body: cloneJson(errorFixtures.cases.notFound404.response) };
+    }
+    if (!this.getActiveMembership(session.spaceId, actorId)) {
+      return { status: 403, body: cloneJson(errorFixtures.cases.forbidden403.response) };
+    }
+    return this.listTasksInternal(
+      actorId,
+      { spaceId: null, sessionId, operation: null, status: url.searchParams.get('status') },
+      url
+    );
+  }
+
+  private handleCreateTask(ctx: {
+    actor: UserSummary;
+    idempotencyKey: string | null;
+    body: unknown;
+  }): { status: number; body: unknown } {
+    const pathname = '/api/v1/tasks';
+    const idem = this.checkIdempotency(ctx.actor.id, 'POST', pathname, ctx.idempotencyKey, ctx.body);
+    if ('hit' in idem) return idem.hit;
+    if ('conflict' in idem) return idem.conflict;
+
+    const input = (ctx.body ?? {}) as Partial<CreateTaskRequest>;
+    if (input.operation !== 'QNA' && input.operation !== 'INVESTIGATION') {
+      return makeError(400, 'INVALID_ARGUMENT', 'operation 必须是 QNA 或 INVESTIGATION', this.nextRequestId());
+    }
+    if (typeof input.spaceId !== 'string' || !UUID_REGEX.test(input.spaceId)) {
+      return makeError(400, 'INVALID_ARGUMENT', 'spaceId 必须是有效 UUID', this.nextRequestId());
+    }
+    const kbIds = Array.isArray(input.knowledgeBaseIds) ? input.knowledgeBaseIds : [];
+    if (kbIds.length < 1 || kbIds.length > 20 || kbIds.some((id) => typeof id !== 'string' || !UUID_REGEX.test(id))) {
+      return makeError(400, 'INVALID_ARGUMENT', '至少选择一个知识库（最多 20 个有效 UUID）', this.nextRequestId(), [
+        { field: 'knowledgeBaseIds', reason: 'REQUIRED', code: 'TASK_KB_REQUIRED', message: '请至少选择一个知识库' },
+      ]);
+    }
+    const question = typeof input.input?.question === 'string' ? input.input.question.trim() : '';
+    if (question.length < 1 || question.length > 4000) {
+      return makeError(400, 'INVALID_ARGUMENT', '问题长度必须在 1 到 4000 之间', this.nextRequestId(), [
+        { field: 'input.question', reason: 'INVALID_LENGTH', code: 'TASK_QUESTION_INVALID', message: '请输入 1-4000 字问题' },
+      ]);
+    }
+    const space = this.spaces.get(input.spaceId);
+    if (!space) {
+      return { status: 404, body: cloneJson(errorFixtures.cases.notFound404.response) };
+    }
+    const membership = this.getActiveMembership(space.id, ctx.actor.id);
+    if (!membership || membership.role === 'VIEWER') {
+      return { status: 403, body: cloneJson(errorFixtures.cases.forbidden403.response) };
+    }
+    if (space.status === 'ARCHIVED') {
+      return makeError(422, 'INVALID_STATE', '空间处于已归档状态，不允许发起任务', this.nextRequestId());
+    }
+    const uniqueKbIds = Array.from(new Set(kbIds));
+    for (const kbId of uniqueKbIds) {
+      const kb = this.knowledgeBases.get(kbId);
+      if (!kb || kb.spaceId !== space.id) {
+        return { status: 404, body: cloneJson(errorFixtures.cases.notFound404.response) };
+      }
+      if (kb.status !== 'ACTIVE') {
+        return makeError(422, 'INVALID_STATE', '只能选择 ACTIVE 状态的知识库发起任务', this.nextRequestId());
+      }
+    }
+    let sessionId: string | null = null;
+    if (input.sessionId !== undefined && input.sessionId !== null) {
+      const session = this.sessions.get(input.sessionId);
+      if (!session || session.spaceId !== space.id) {
+        return { status: 404, body: cloneJson(errorFixtures.cases.notFound404.response) };
+      }
+      if (session.status !== 'ACTIVE') {
+        return makeError(422, 'INVALID_STATE', '目标会话处于已归档状态，不允许追加任务', this.nextRequestId());
+      }
+      sessionId = session.id;
+    }
+
+    const now = this.nowIso();
+    const taskId = this.nextUuid('99999999-9999');
+    const rawHints = Array.isArray(input.input?.focusHints) ? input.input.focusHints : [];
+    if (rawHints.length > 10) {
+      return makeError(400, 'INVALID_ARGUMENT', 'focusHints 最多允许 10 项', this.nextRequestId());
+    }
+    const focusHints = rawHints
+      .filter((h): h is string => typeof h === 'string')
+      .map((h) => h.trim())
+      .filter((h) => h.length > 0 && h.length <= 200);
+    const task: Task = {
+      id: taskId,
+      spaceId: space.id,
+      sessionId,
+      submittedBy: ctx.actor.id,
+      operation: input.operation,
+      knowledgeBaseIds: uniqueKbIds,
+      input: focusHints && focusHints.length > 0 ? { question, focusHints } : { question },
+      status: 'QUEUED',
+      executionMode: 'FAKE_AGENT_MOCK',
+      correlationId: this.nextUuid('cccccccc-cccc'),
+      links: {
+        self: `/api/v1/tasks/${taskId}`,
+        events: `/api/v1/tasks/${taskId}/events`,
+      },
+      result: null,
+      error: null,
+      createdAt: now,
+      updatedAt: now,
+      finishedAt: null,
+    };
+    this.tasks.set(taskId, task);
+    this.taskEvents.set(taskId, []);
+    this.appendTaskEvent(taskId, 'task.snapshot', {
+      taskId,
+      status: 'QUEUED',
+      executionMode: task.executionMode,
+      latestEventId: 'evt_0001',
+      result: null,
+      error: null,
+      occurredAt: now,
+    });
+    this.autoAdvanceTaskIds.add(taskId);
+    if (sessionId) {
+      const session = this.sessions.get(sessionId);
+      if (session) {
+        session.taskCount += 1;
+        session.updatedAt = now;
+      }
+    }
+    this.saveIdempotency(ctx.actor.id, 'POST', pathname, ctx.idempotencyKey, idem.digest, 202, task);
+    return { status: 202, body: cloneJson(task) };
+  }
+
+  private handleGetTask(actorId: string, taskId: string): { status: number; body: unknown } {
+    if (!UUID_REGEX.test(taskId)) {
+      return makeError(400, 'INVALID_ARGUMENT', 'taskId 必须是有效 UUID', this.nextRequestId());
+    }
+    const task = this.tasks.get(taskId);
+    if (!task) {
+      return { status: 404, body: cloneJson(errorFixtures.cases.notFound404.response) };
+    }
+    if (!this.getActiveMembership(task.spaceId, actorId)) {
+      return { status: 403, body: cloneJson(errorFixtures.cases.forbidden403.response) };
+    }
+    return { status: 200, body: cloneJson(task) };
+  }
+
+  private handleTaskEventStream(
+    actorId: string,
+    taskId: string,
+    req: Request,
+    url: URL
+  ): Response {
+    const access = this.handleGetTask(actorId, taskId);
+    if (access.status !== 200) {
+      return jsonResponse(access.status, access.body);
+    }
+    const task = this.tasks.get(taskId) as Task;
+    if (this.autoAdvanceTaskIds.has(taskId)) {
+      this.autoAdvanceTaskIds.delete(taskId);
+      this.advanceTask(task);
+    }
+    const log = this.taskEvents.get(taskId) ?? [];
+    const afterParam = url.searchParams.get('afterSeq');
+    let after: number | null = null;
+    if (afterParam !== null && /^\d+$/.test(afterParam)) {
+      after = Number(afterParam);
+    } else {
+      after = parseEventSeq(req.headers.get('Last-Event-ID'));
+    }
+    const replayable = after !== null && (after === 0 || log.some((e) => e.seq === after));
+
+    const frames: Array<{ id: string; event: string; data: unknown }> = [];
+    if (after === null) {
+      if (log.length > 0 && log[0]?.event === 'task.snapshot') {
+        for (const e of log) {
+          frames.push({ id: e.id, event: e.event, data: e.data });
+        }
+      } else {
+        const latest = log[log.length - 1];
+        frames.push({
+          id: latest?.id ?? 'evt_0001',
+          event: 'task.snapshot',
+          data: {
+            taskId: task.id,
+            status: task.status,
+            executionMode: task.executionMode,
+            latestEventId: latest?.id ?? null,
+            result: cloneJson(task.result),
+            error: cloneJson(task.error),
+            occurredAt: task.updatedAt,
+          },
+        });
+        for (const e of log) {
+          frames.push({ id: e.id, event: e.event, data: e.data });
+        }
+      }
+    } else if (replayable) {
+      for (const e of log) {
+        if (e.seq > after) frames.push({ id: e.id, event: e.event, data: e.data });
+      }
+    } else {
+      const latest = log[log.length - 1];
+      frames.push({
+        id: latest?.id ?? 'evt_0001',
+        event: 'task.snapshot',
+        data: {
+          taskId: task.id,
+          status: task.status,
+          executionMode: task.executionMode,
+          latestEventId: latest?.id ?? null,
+          result: cloneJson(task.result),
+          error: cloneJson(task.error),
+          occurredAt: task.updatedAt,
+        },
+      });
+    }
+    const limited =
+      this.sseMaxFramesPerConnection !== null ? frames.slice(0, this.sseMaxFramesPerConnection) : frames;
+    const truncated = limited.length < frames.length;
+    const keepOpen = !truncated && task.status !== 'SUCCEEDED' && task.status !== 'FAILED';
+    const encoder = new TextEncoder();
+    const signal = req.signal;
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const f of limited) {
+          controller.enqueue(
+            encoder.encode(`id: ${f.id}\nevent: ${f.event}\ndata: ${JSON.stringify(f.data)}\n\n`)
+          );
+        }
+        if (!keepOpen) {
+          controller.close();
+          return;
+        }
+        signal?.addEventListener(
+          'abort',
+          () => {
+            try {
+              controller.close();
+            } catch {
+              // already closed
+            }
+          },
+          { once: true }
+        );
+      },
+    });
+    return new Response(stream, {
+      status: 200,
+      headers: { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' },
+    });
   }
 }

@@ -8,9 +8,13 @@ import { NotFoundPage } from './pages/NotFoundPage';
 import { OrganizationDetailPage } from './pages/OrganizationDetailPage';
 import { OrganizationsPage } from './pages/OrganizationsPage';
 import { ResourceDetailPage } from './pages/ResourceDetailPage';
+import { SessionDetailPage } from './pages/SessionDetailPage';
+import { SessionsPage } from './pages/SessionsPage';
 import { SpaceDetailPage } from './pages/SpaceDetailPage';
 import { SpaceMembersPage } from './pages/SpaceMembersPage';
 import { SpacesPage } from './pages/SpacesPage';
+import { TaskDetailPage } from './pages/TaskDetailPage';
+import { TasksPage } from './pages/TasksPage';
 
 export function AppRoutes(): React.ReactElement {
   return (
@@ -30,6 +34,10 @@ export function AppRoutes(): React.ReactElement {
           path="spaces/:spaceId/knowledge-bases/:knowledgeBaseId/resources/:resourceId"
           element={<ResourceDetailPage />}
         />
+        <Route path="spaces/:spaceId/sessions" element={<SessionsPage />} />
+        <Route path="spaces/:spaceId/sessions/:sessionId" element={<SessionDetailPage />} />
+        <Route path="spaces/:spaceId/tasks" element={<TasksPage />} />
+        <Route path="spaces/:spaceId/tasks/:taskId" element={<TaskDetailPage />} />
         <Route path="*" element={<NotFoundPage />} />
       </Route>
     </Routes>

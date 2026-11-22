@@ -29,6 +29,10 @@ export function AppShell(): React.ReactElement {
     selectSpace(nextSpaceId);
     if (/^\/spaces\/[^/]+\/members/.test(location.pathname)) {
       navigate(`/spaces/${nextSpaceId}/members`);
+    } else if (/^\/spaces\/[^/]+\/sessions/.test(location.pathname)) {
+      navigate(`/spaces/${nextSpaceId}/sessions`);
+    } else if (/^\/spaces\/[^/]+\/tasks/.test(location.pathname)) {
+      navigate(`/spaces/${nextSpaceId}/tasks`);
     } else if (/^\/spaces\/[^/]+/.test(location.pathname)) {
       navigate(`/spaces/${nextSpaceId}`);
     }
@@ -172,6 +176,16 @@ export function AppShell(): React.ReactElement {
                     <li>
                       <NavLink to={`/spaces/${activeSpaceId}/members`} className={navLinkClass}>
                         成员与角色
+                      </NavLink>
+                    </li>
+                    <li>
+                      <NavLink to={`/spaces/${activeSpaceId}/sessions`} className={navLinkClass}>
+                        会话工作台
+                      </NavLink>
+                    </li>
+                    <li>
+                      <NavLink to={`/spaces/${activeSpaceId}/tasks`} className={navLinkClass}>
+                        任务与结果
                       </NavLink>
                     </li>
                   </>
