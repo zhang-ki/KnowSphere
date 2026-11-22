@@ -2,15 +2,26 @@
 
 KnowSphere 面向个人和团队，提供知识空间、知识库、资源目录、权限、任务、会话和结果管理。PDF、DOCX、Markdown、网页资料和代码仓库都可作为知识来源，代码仓库只是其中之一。知识解析、索引、检索和推理由独立的 Python KnowledgeWeaver Agent 负责。
 
-本项目是独立的 Spring Boot 后端。KnowledgeWeaver 可单独运行，也可在未来通过 RabbitMQ 适配边界接入。当前立项只产出文档，不实现业务代码或 KnowledgeWeaver。Agent 的接口字段、消息 schema、鉴权、结果格式、进度和取消语义尚未冻结，均为 TBD。
+本项目包含独立的 Spring Boot 后端（`backend/`）、React/TypeScript 前端（`frontend/`）与平台 OpenAPI 契约（`contracts/platform/openapi-v1.yaml`，`KS-PLATFORM-API-v1.0-DRAFT`）。KnowledgeWeaver 可单独运行，也可在未来通过 RabbitMQ 适配边界接入。当前 KnowledgeWeaver 外部协议（接口字段、消息 schema、鉴权、结果格式、进度和取消语义）尚未冻结，均为 `NONE/TBD`；平台 MVP 默认通过 `FakeAgentPort`（显式标注 `FAKE_AGENT_MOCK` / `MOCK_PLACEHOLDER`）运行。
+
+> **当前交付状态**：`PLATFORM_MVP_READY + KW_INTEGRATION_PENDING`（平台 B00–B07/B09 独立验收路径就绪；B08 KnowledgeWeaver Adapter 仍处于 `BLOCKED_EXTERNAL`）。
 
 KnowSphere 不是学习管理系统，也不是 FlowPilot 工作流平台；不照搬 DAG 引擎、GitHub 尽调、审批系统或复杂 Worker 调度。
 
 ## 项目目录
 
-- docs/：产品、架构、接口、技术、路线、数据模型和 MQ 预留文档。
-- contracts/knowledgeweaver/：双方冻结接口契约前的占位说明。
-- 当前不创建源代码目录；后续按立项和路线图创建。
+- `backend/`：Spring Boot 3.4.5（Java 21）模块化单体平台后端与 Flyway V1–V3 迁移。
+- `frontend/`：React 19 + TypeScript + Vite 前端工作台（支持 `mock` 与 `live` 双模式）。
+- `contracts/platform/`：冻结平台 OpenAPI v1 契约与共享 JSON fixtures。
+- `contracts/knowledgeweaver/`：双方冻结接口契约前的占位说明（当前 `NONE/TBD`）。
+- `deploy/`、`compose.yaml`、`.env.example`、`scripts/`：本地 Docker Compose、Nginx SSE 反代、健康检查与备份恢复脚本。
+- `docs/`：立项文档（`01`–`07`）、开发计划/交付记录与运维文档（`docs/operations/`）。
+
+## 本地启动与运维入口
+
+- [本地开发与 Compose 启动指南](docs/operations/LOCAL_DEVELOPMENT.md)
+- [运维与故障排查手册](docs/operations/OPERATIONS_RUNBOOK.md)
+- [数据库与对象存储备份恢复手册](docs/operations/BACKUP_AND_RESTORE.md)
 
 ## 文档索引
 
@@ -24,5 +35,4 @@ KnowSphere 不是学习管理系统，也不是 FlowPilot 工作流平台；不�
 | [06 数据模型与领域边界](docs/06-数据模型与领域边界.md) | 平台实体、字段建议和数据所有权 |
 | [07 MQ集成预留设计](docs/07-MQ集成预留设计.md) | Outbox、幂等、重试、DLQ 和候选 envelope |
 | [KnowledgeWeaver 契约占位](contracts/knowledgeweaver/README.md) | 适配契约待决项 |
-
-状态：立项设计稿。平台侧建议供评审和开发准备使用；身份方案、部署规模和 Agent 合同需按决策门槛确认。任何 TBD 项在冻结前都不是已达成协议。
+| [KnowledgeWeaver 接口对齐矩阵](docs/integration/KNOWLEDGEWEAVER_CONTRACT_ALIGNMENT.md) | 12 域对齐事实、决策与 B08 解锁门槛 |
