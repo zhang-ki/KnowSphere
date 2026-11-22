@@ -10,3 +10,9 @@ spring:
   flyway:
     enabled: true
     locations: classpath:db/migration
+
+knowsphere:
+  storage:
+    provider: local
+    local-root: ${java.io.tmpdir}/knowsphere-test-storage-${random.uuid}
+    max-upload-bytes: 104857600

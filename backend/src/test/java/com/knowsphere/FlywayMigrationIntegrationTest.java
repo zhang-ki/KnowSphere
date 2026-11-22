@@ -26,9 +26,9 @@ class FlywayMigrationIntegrationTest {
     private JdbcTemplate jdbcTemplate;
 
     @Test
-    void flywayAppliesV1AndCreatesOnlyKnowSpherePlatformTables() {
+    void flywayAppliesV1AndV2AndCreatesOnlyKnowSpherePlatformTables() {
         assertThat(flyway.info().current()).isNotNull();
-        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("1");
+        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("2");
 
         List<String> tables = jdbcTemplate.queryForList(
                 "SELECT LOWER(table_name) FROM information_schema.tables WHERE LOWER(table_schema) = 'public'",
@@ -43,7 +43,10 @@ class FlywayMigrationIntegrationTest {
                 "spaces",
                 "space_members",
                 "idempotency_records",
-                "audit_events"
+                "audit_events",
+                "knowledge_bases",
+                "resources",
+                "resource_versions"
         );
         assertThat(tables).doesNotContain(
                 "documents",
@@ -90,6 +93,61 @@ class FlywayMigrationIntegrationTest {
         assertThatThrownBy(() -> jdbcTemplate.update(
                 "INSERT INTO spaces (id, name, type, owner_user_id, organization_id, personal_owner_user_id, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 UUID.randomUUID(), "Personal 2", "PERSONAL", userId, null, userId, "ACTIVE", now, now
+        )).isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void databaseConstraintsEnforceV2ResourceSourceConsistencyAndVersionUniqueness() {
+        UUID userId = UUID.randomUUID();
+        Timestamp now = Timestamp.from(Instant.now());
+        jdbcTemplate.update(
+                "INSERT INTO users (id, external_subject, display_name, email, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                userId, "oidc|v2-constraint-" + userId, "V2 Constraint User", null, "ACTIVE", now, now
+        );
+
+        UUID spaceId = UUID.randomUUID();
+        jdbcTemplate.update(
+                "INSERT INTO spaces (id, name, type, owner_user_id, organization_id, personal_owner_user_id, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                spaceId, "V2 Space", "PERSONAL", userId, null, userId, "ACTIVE", now, now
+        );
+
+        UUID kbId = UUID.randomUUID();
+        jdbcTemplate.update(
+                "INSERT INTO knowledge_bases (id, space_id, name, description, status, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                kbId, spaceId, "V2 KB", null, "ACTIVE", userId, now, now
+        );
+
+        // FILE resource cannot carry source_uri
+        assertThatThrownBy(() -> jdbcTemplate.update(
+                "INSERT INTO resources (id, knowledge_base_id, space_id, type, display_name, source_uri, registration_mode, status, agent_sync_status, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                UUID.randomUUID(), kbId, spaceId, "FILE", "bad.pdf", "https://example.org", null, "STORED", "SYNC_PENDING_CONTRACT", userId, now, now
+        )).isInstanceOf(DataIntegrityViolationException.class);
+
+        UUID fileResourceId = UUID.randomUUID();
+        jdbcTemplate.update(
+                "INSERT INTO resources (id, knowledge_base_id, space_id, type, display_name, source_uri, registration_mode, status, agent_sync_status, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                fileResourceId, kbId, spaceId, "FILE", "good.pdf", null, null, "STORED", "SYNC_PENDING_CONTRACT", userId, now, now
+        );
+
+        String checksum = "a".repeat(64);
+        String objKey1 = "spaces/" + spaceId + "/kbs/" + kbId + "/resources/" + fileResourceId + "/v1/" + UUID.randomUUID();
+        String objKey2 = "spaces/" + spaceId + "/kbs/" + kbId + "/resources/" + fileResourceId + "/v1/" + UUID.randomUUID();
+
+        jdbcTemplate.update(
+                "INSERT INTO resource_versions (id, resource_id, version_no, source_revision, object_key, file_name, media_type, size_bytes, checksum_sha256, status, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                UUID.randomUUID(), fileResourceId, 1, null, objKey1, "good.pdf", "application/pdf", 128L, checksum, "STORED", userId, now
+        );
+
+        // Duplicate (resource_id, version_no) rejected
+        assertThatThrownBy(() -> jdbcTemplate.update(
+                "INSERT INTO resource_versions (id, resource_id, version_no, source_revision, object_key, file_name, media_type, size_bytes, checksum_sha256, status, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                UUID.randomUUID(), fileResourceId, 1, null, objKey2, "good2.pdf", "application/pdf", 128L, checksum, "STORED", userId, now
+        )).isInstanceOf(DataIntegrityViolationException.class);
+
+        // Invalid checksum length rejected
+        assertThatThrownBy(() -> jdbcTemplate.update(
+                "INSERT INTO resource_versions (id, resource_id, version_no, source_revision, object_key, file_name, media_type, size_bytes, checksum_sha256, status, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                UUID.randomUUID(), fileResourceId, 2, null, objKey2, "good2.pdf", "application/pdf", 128L, "short-hash", "STORED", userId, now
         )).isInstanceOf(DataIntegrityViolationException.class);
     }
 }

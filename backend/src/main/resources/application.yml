@@ -22,6 +22,18 @@ spring:
       fail-on-unknown-properties: true
     serialization:
       write-dates-as-timestamps: false
+  servlet:
+    multipart:
+      enabled: true
+      max-file-size: ${KNOWSPHERE_UPLOAD_MAX_FILE_SIZE:100MB}
+      max-request-size: ${KNOWSPHERE_UPLOAD_MAX_REQUEST_SIZE:105MB}
+      resolve-lazily: true
+
+knowsphere:
+  storage:
+    provider: ${KNOWSPHERE_STORAGE_PROVIDER:local}
+    local-root: ${KNOWSPHERE_STORAGE_LOCAL_ROOT:./var/knowsphere-storage}
+    max-upload-bytes: ${KNOWSPHERE_STORAGE_MAX_UPLOAD_BYTES:104857600}
 
 server:
   error:

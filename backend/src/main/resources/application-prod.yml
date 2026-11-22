@@ -14,3 +14,13 @@ logging:
   level:
     com.knowsphere: INFO
     org.springframework.security: WARN
+
+knowsphere:
+  storage:
+    provider: ${KNOWSPHERE_STORAGE_PROVIDER:unconfigured}
+    local-root: ${KNOWSPHERE_STORAGE_LOCAL_ROOT:/var/lib/knowsphere/storage}
+    s3:
+      endpoint: ${KNOWSPHERE_STORAGE_S3_ENDPOINT:}
+      bucket: ${KNOWSPHERE_STORAGE_S3_BUCKET:}
+      region: ${KNOWSPHERE_STORAGE_S3_REGION:}
+      path-style-access: ${KNOWSPHERE_STORAGE_S3_PATH_STYLE:true}
