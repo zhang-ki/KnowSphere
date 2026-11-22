@@ -1,0 +1,4 @@
+logging:
+  level:
+    com.knowsphere: DEBUG
+    org.springframework.security: INFO

@@ -1,0 +1,40 @@
+spring:
+  application:
+    name: knowsphere-backend
+  datasource:
+    url: ${KNOWSPHERE_DB_URL:jdbc:postgresql://localhost:5432/knowsphere}
+    username: ${KNOWSPHERE_DB_USERNAME:knowsphere}
+    password: ${KNOWSPHERE_DB_PASSWORD:}
+    driver-class-name: org.postgresql.Driver
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        jdbc:
+          time_zone: UTC
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+  jackson:
+    deserialization:
+      fail-on-unknown-properties: true
+    serialization:
+      write-dates-as-timestamps: false
+
+server:
+  error:
+    whitelabel:
+      enabled: false
+    include-stacktrace: never
+    include-message: never
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: when_authorized
