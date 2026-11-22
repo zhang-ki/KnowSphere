@@ -3,9 +3,11 @@ import { BrowserRouter, Route, Routes } from 'react-router';
 import { AppShell } from './components/AppShell';
 import { AppProvider, type AppProviderProps } from './context/AppContext';
 import { DashboardPage } from './pages/DashboardPage';
+import { KnowledgeBaseDetailPage } from './pages/KnowledgeBaseDetailPage';
 import { NotFoundPage } from './pages/NotFoundPage';
 import { OrganizationDetailPage } from './pages/OrganizationDetailPage';
 import { OrganizationsPage } from './pages/OrganizationsPage';
+import { ResourceDetailPage } from './pages/ResourceDetailPage';
 import { SpaceDetailPage } from './pages/SpaceDetailPage';
 import { SpaceMembersPage } from './pages/SpaceMembersPage';
 import { SpacesPage } from './pages/SpacesPage';
@@ -20,6 +22,14 @@ export function AppRoutes(): React.ReactElement {
         <Route path="spaces" element={<SpacesPage />} />
         <Route path="spaces/:spaceId" element={<SpaceDetailPage />} />
         <Route path="spaces/:spaceId/members" element={<SpaceMembersPage />} />
+        <Route
+          path="spaces/:spaceId/knowledge-bases/:knowledgeBaseId"
+          element={<KnowledgeBaseDetailPage />}
+        />
+        <Route
+          path="spaces/:spaceId/knowledge-bases/:knowledgeBaseId/resources/:resourceId"
+          element={<ResourceDetailPage />}
+        />
         <Route path="*" element={<NotFoundPage />} />
       </Route>
     </Routes>

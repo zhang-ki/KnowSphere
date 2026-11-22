@@ -29,7 +29,7 @@ export function AppShell(): React.ReactElement {
     selectSpace(nextSpaceId);
     if (/^\/spaces\/[^/]+\/members/.test(location.pathname)) {
       navigate(`/spaces/${nextSpaceId}/members`);
-    } else if (/^\/spaces\/[^/]+$/.test(location.pathname)) {
+    } else if (/^\/spaces\/[^/]+/.test(location.pathname)) {
       navigate(`/spaces/${nextSpaceId}`);
     }
   };
