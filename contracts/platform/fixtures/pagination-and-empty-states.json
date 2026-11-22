@@ -1,0 +1,119 @@
+{
+  "contractLabel": "KS-PLATFORM-API-v1.0-DRAFT",
+  "scenarioGroup": "PAGINATION_AND_EMPTY_STATES",
+  "emptyKnowledgeBases": {
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/spaces/33333333-3333-4333-8333-333333333301/knowledge-bases?page=1&pageSize=20"
+    },
+    "status": 200,
+    "response": {
+      "items": [],
+      "page": 1,
+      "pageSize": 20,
+      "total": 0
+    }
+  },
+  "emptyResources": {
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/knowledge-bases/55555555-5555-4555-8555-555555555502/resources?page=1&pageSize=20"
+    },
+    "status": 200,
+    "response": {
+      "items": [],
+      "page": 1,
+      "pageSize": 20,
+      "total": 0
+    }
+  },
+  "emptySessions": {
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/sessions?spaceId=33333333-3333-4333-8333-333333333301&page=1&pageSize=20"
+    },
+    "status": 200,
+    "response": {
+      "items": [],
+      "page": 1,
+      "pageSize": 20,
+      "total": 0
+    }
+  },
+  "emptyTasks": {
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/tasks?spaceId=33333333-3333-4333-8333-333333333301&page=1&pageSize=20"
+    },
+    "status": 200,
+    "response": {
+      "items": [],
+      "page": 1,
+      "pageSize": 20,
+      "total": 0
+    }
+  },
+  "paginatedSpacesPage1Of2": {
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/spaces?page=1&pageSize=1"
+    },
+    "status": 200,
+    "response": {
+      "items": [
+        {
+          "id": "33333333-3333-4333-8333-333333333301",
+          "name": "我的个人空间",
+          "type": "PERSONAL",
+          "ownerUserId": "11111111-1111-4111-8111-111111111101",
+          "organizationId": null,
+          "role": "OWNER",
+          "status": "ACTIVE",
+          "createdAt": "2026-11-20T08:00:00Z",
+          "updatedAt": "2026-11-20T08:00:00Z"
+        }
+      ],
+      "page": 1,
+      "pageSize": 1,
+      "total": 2
+    }
+  },
+  "paginatedSpacesPage2Of2": {
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/spaces?page=2&pageSize=1"
+    },
+    "status": 200,
+    "response": {
+      "items": [
+        {
+          "id": "33333333-3333-4333-8333-333333333302",
+          "name": "产品研究组",
+          "type": "TEAM",
+          "ownerUserId": "11111111-1111-4111-8111-111111111101",
+          "organizationId": "22222222-2222-4222-8222-222222222201",
+          "role": "OWNER",
+          "status": "ACTIVE",
+          "createdAt": "2026-11-20T10:00:00Z",
+          "updatedAt": "2026-11-22T09:00:00Z"
+        }
+      ],
+      "page": 2,
+      "pageSize": 1,
+      "total": 2
+    }
+  },
+  "paginatedSpacesBeyondEnd": {
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/spaces?page=3&pageSize=1"
+    },
+    "status": 200,
+    "response": {
+      "items": [],
+      "page": 3,
+      "pageSize": 1,
+      "total": 2
+    }
+  }
+}

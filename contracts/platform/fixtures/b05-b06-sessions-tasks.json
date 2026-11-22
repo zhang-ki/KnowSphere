@@ -1,0 +1,254 @@
+{
+  "contractLabel": "KS-PLATFORM-API-v1.0-DRAFT",
+  "scenarioGroup": "B05_B06_SESSIONS_TASKS_RESULTS",
+  "createSession": {
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/sessions",
+      "headers": {
+        "Idempotency-Key": "idem-ses-001"
+      },
+      "body": {
+        "spaceId": "33333333-3333-4333-8333-333333333302",
+        "title": "Q4 市场规模研判"
+      }
+    },
+    "status": 201,
+    "response": {
+      "id": "88888888-8888-4888-8888-888888888801",
+      "spaceId": "33333333-3333-4333-8333-333333333302",
+      "ownerUserId": "11111111-1111-4111-8111-111111111101",
+      "title": "Q4 市场规模研判",
+      "status": "ACTIVE",
+      "taskCount": 0,
+      "createdAt": "2026-11-22T10:10:00Z",
+      "updatedAt": "2026-11-22T10:10:00Z"
+    }
+  },
+  "listSessions": {
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/sessions?spaceId=33333333-3333-4333-8333-333333333302&page=1&pageSize=20"
+    },
+    "status": 200,
+    "response": {
+      "items": [
+        {
+          "id": "88888888-8888-4888-8888-888888888801",
+          "spaceId": "33333333-3333-4333-8333-333333333302",
+          "ownerUserId": "11111111-1111-4111-8111-111111111101",
+          "title": "Q4 市场规模研判",
+          "status": "ACTIVE",
+          "taskCount": 3,
+          "createdAt": "2026-11-22T10:10:00Z",
+          "updatedAt": "2026-11-22T10:15:00Z"
+        }
+      ],
+      "page": 1,
+      "pageSize": 20,
+      "total": 1
+    }
+  },
+  "createTaskQueued": {
+    "request": {
+      "method": "POST",
+      "path": "/api/v1/tasks",
+      "headers": {
+        "Idempotency-Key": "002e4a7c-9988-4411-bb22-112233445566"
+      },
+      "body": {
+        "operation": "QNA",
+        "spaceId": "33333333-3333-4333-8333-333333333302",
+        "knowledgeBaseIds": [
+          "55555555-5555-4555-8555-555555555501"
+        ],
+        "sessionId": "88888888-8888-4888-8888-888888888801",
+        "input": {
+          "question": "这些材料对 2026 年市场规模有什么共同判断？",
+          "focusHints": [
+            "市场规模",
+            "同比增速"
+          ]
+        }
+      }
+    },
+    "status": 202,
+    "response": {
+      "id": "99999999-9999-4999-8999-999999999901",
+      "spaceId": "33333333-3333-4333-8333-333333333302",
+      "sessionId": "88888888-8888-4888-8888-888888888801",
+      "submittedBy": "11111111-1111-4111-8111-111111111101",
+      "operation": "QNA",
+      "knowledgeBaseIds": [
+        "55555555-5555-4555-8555-555555555501"
+      ],
+      "input": {
+        "question": "这些材料对 2026 年市场规模有什么共同判断？",
+        "focusHints": [
+          "市场规模",
+          "同比增速"
+        ]
+      },
+      "status": "QUEUED",
+      "executionMode": "FAKE_AGENT_MOCK",
+      "correlationId": "cccccccc-cccc-4ccc-8ccc-cccccccccc01",
+      "links": {
+        "self": "/api/v1/tasks/99999999-9999-4999-8999-999999999901",
+        "events": "/api/v1/tasks/99999999-9999-4999-8999-999999999901/events"
+      },
+      "result": null,
+      "error": null,
+      "createdAt": "2026-11-22T10:12:00Z",
+      "updatedAt": "2026-11-22T10:12:00Z",
+      "finishedAt": null
+    }
+  },
+  "getTaskSucceededFakeAgent": {
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/tasks/99999999-9999-4999-8999-999999999902"
+    },
+    "status": 200,
+    "response": {
+      "id": "99999999-9999-4999-8999-999999999902",
+      "spaceId": "33333333-3333-4333-8333-333333333302",
+      "sessionId": "88888888-8888-4888-8888-888888888801",
+      "submittedBy": "11111111-1111-4111-8111-111111111101",
+      "operation": "QNA",
+      "knowledgeBaseIds": [
+        "55555555-5555-4555-8555-555555555501"
+      ],
+      "input": {
+        "question": "这些材料对 2026 年市场规模有什么共同判断？",
+        "focusHints": [
+          "市场规模"
+        ]
+      },
+      "status": "SUCCEEDED",
+      "executionMode": "FAKE_AGENT_MOCK",
+      "correlationId": "cccccccc-cccc-4ccc-8ccc-cccccccccc02",
+      "links": {
+        "self": "/api/v1/tasks/99999999-9999-4999-8999-999999999902",
+        "events": "/api/v1/tasks/99999999-9999-4999-8999-999999999902/events"
+      },
+      "result": {
+        "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa01",
+        "resultType": "MOCK_PLACEHOLDER",
+        "title": "问答结果展示投影（模拟模式）",
+        "summary": "[FakeAgentPort 模拟输出] 基于所选知识库占位摘要：多份材料预计核心赛道保持两位数增长，具体证据解析需等待 KnowledgeWeaver 契约冻结并接入 B08 后生成。",
+        "statusDetail": "MOCK_RESULT",
+        "unansweredItems": [
+          "真实跨文档数值交叉验证待 KnowledgeWeaver 外部契约冻结后启用"
+        ],
+        "references": [
+          {
+            "id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbb01",
+            "referenceType": "EVIDENCE_SUMMARY",
+            "knowledgeBaseId": "55555555-5555-4555-8555-555555555501",
+            "resourceId": "66666666-6666-4666-8666-666666666601",
+            "resourceVersionId": "77777777-7777-4777-8777-777777777702",
+            "displayLabel": "2026 市场报告（第 2 版）",
+            "excerptSummary": "占位证据摘要：受平台空间权限保护，访问前须复核 spaceId 成员权限。",
+            "locatorHint": "第 4 页（占位位置提示）",
+            "opaqueRef": "ref:mock:ev:01",
+            "authorizationRequired": true
+          },
+          {
+            "id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbb02",
+            "referenceType": "RESOURCE_LINK",
+            "knowledgeBaseId": "55555555-5555-4555-8555-555555555501",
+            "resourceId": "66666666-6666-4666-8666-666666666602",
+            "resourceVersionId": null,
+            "displayLabel": "行业报告（公开网页登记）",
+            "excerptSummary": null,
+            "locatorHint": null,
+            "opaqueRef": null,
+            "authorizationRequired": true
+          }
+        ],
+        "storageRef": "proj_mock_aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa01",
+        "createdAt": "2026-11-22T10:12:19Z"
+      },
+      "error": null,
+      "createdAt": "2026-11-22T10:12:00Z",
+      "updatedAt": "2026-11-22T10:12:19Z",
+      "finishedAt": "2026-11-22T10:12:19Z"
+    }
+  },
+  "getTaskFailed": {
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/tasks/99999999-9999-4999-8999-999999999903"
+    },
+    "status": 200,
+    "response": {
+      "id": "99999999-9999-4999-8999-999999999903",
+      "spaceId": "33333333-3333-4333-8333-333333333302",
+      "sessionId": "88888888-8888-4888-8888-888888888801",
+      "submittedBy": "11111111-1111-4111-8111-111111111101",
+      "operation": "INVESTIGATION",
+      "knowledgeBaseIds": [
+        "55555555-5555-4555-8555-555555555501"
+      ],
+      "input": {
+        "question": "请对比不同数据源的供应链风险结论并标注冲突点"
+      },
+      "status": "FAILED",
+      "executionMode": "FAKE_AGENT_MOCK",
+      "correlationId": "cccccccc-cccc-4ccc-8ccc-cccccccccc03",
+      "links": {
+        "self": "/api/v1/tasks/99999999-9999-4999-8999-999999999903",
+        "events": "/api/v1/tasks/99999999-9999-4999-8999-999999999903/events"
+      },
+      "result": null,
+      "error": {
+        "code": "DEPENDENCY_UNAVAILABLE",
+        "message": "模拟执行失败：下游推理依赖暂不可用，请稍后重试或重新提交。",
+        "retryable": true,
+        "occurredAt": "2026-11-22T10:15:08Z"
+      },
+      "createdAt": "2026-11-22T10:14:50Z",
+      "updatedAt": "2026-11-22T10:15:08Z",
+      "finishedAt": "2026-11-22T10:15:08Z"
+    }
+  },
+  "listSessionTasks": {
+    "request": {
+      "method": "GET",
+      "path": "/api/v1/sessions/88888888-8888-4888-8888-888888888801/tasks?page=1&pageSize=20"
+    },
+    "status": 200,
+    "response": {
+      "items": [
+        {
+          "id": "99999999-9999-4999-8999-999999999904",
+          "spaceId": "33333333-3333-4333-8333-333333333302",
+          "sessionId": "88888888-8888-4888-8888-888888888801",
+          "submittedBy": "11111111-1111-4111-8111-111111111101",
+          "operation": "INVESTIGATION",
+          "knowledgeBaseIds": [
+            "55555555-5555-4555-8555-555555555501"
+          ],
+          "input": {
+            "question": "梳理合规要求变更摘要"
+          },
+          "status": "RUNNING",
+          "executionMode": "FAKE_AGENT_MOCK",
+          "correlationId": "cccccccc-cccc-4ccc-8ccc-cccccccccc04",
+          "links": {
+            "self": "/api/v1/tasks/99999999-9999-4999-8999-999999999904",
+            "events": "/api/v1/tasks/99999999-9999-4999-8999-999999999904/events"
+          },
+          "result": null,
+          "error": null,
+          "createdAt": "2026-11-22T10:15:00Z",
+          "updatedAt": "2026-11-22T10:15:04Z",
+          "finishedAt": null
+        }
+      ],
+      "page": 1,
+      "pageSize": 20,
+      "total": 1
+    }
+  }
+}
