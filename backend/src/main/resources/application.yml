@@ -34,6 +34,9 @@ knowsphere:
     provider: ${KNOWSPHERE_STORAGE_PROVIDER:local}
     local-root: ${KNOWSPHERE_STORAGE_LOCAL_ROOT:./var/knowsphere-storage}
     max-upload-bytes: ${KNOWSPHERE_STORAGE_MAX_UPLOAD_BYTES:104857600}
+  agent:
+    mode: ${KNOWSPHERE_AGENT_MODE:fake}
+    auto-simulate-on-create: ${KNOWSPHERE_AGENT_AUTO_SIMULATE:false}
 
 server:
   error:

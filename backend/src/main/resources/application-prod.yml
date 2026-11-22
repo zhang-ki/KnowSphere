@@ -16,6 +16,9 @@ logging:
     org.springframework.security: WARN
 
 knowsphere:
+  agent:
+    mode: ${KNOWSPHERE_AGENT_MODE:unbound}
+    auto-simulate-on-create: false
   storage:
     provider: ${KNOWSPHERE_STORAGE_PROVIDER:unconfigured}
     local-root: ${KNOWSPHERE_STORAGE_LOCAL_ROOT:/var/lib/knowsphere/storage}
