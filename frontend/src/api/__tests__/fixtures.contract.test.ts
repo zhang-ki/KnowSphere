@@ -1,20 +1,33 @@
 import { describe, expect, it } from 'vitest';
 import identityFixtures from '../../../../contracts/platform/fixtures/b01-b02-identity-spaces.json';
+import kbResourceFixtures from '../../../../contracts/platform/fixtures/b03-b04-kb-resources.json';
 import errorFixtures from '../../../../contracts/platform/fixtures/error-responses.json';
 import paginationFixtures from '../../../../contracts/platform/fixtures/pagination-and-empty-states.json';
 import type {
   AddSpaceMemberRequest,
+  AgentSyncStatus,
+  CreateKnowledgeBaseRequest,
   CreateOrganizationRequest,
   CreateSpaceRequest,
   CurrentActorResponse,
   ErrorCode,
   ErrorResponse,
+  KnowledgeBase,
   KnowledgeBaseListResponse,
+  KnowledgeBaseStatus,
   MembershipStatus,
   Organization,
   OrganizationListResponse,
   OrganizationStatus,
+  RegisterableResourceType,
+  RegisterResourceRequest,
+  Resource,
   ResourceListResponse,
+  ResourcePatchStatus,
+  ResourceStatus,
+  ResourceType,
+  ResourceVersionListResponse,
+  ResourceVersionStatus,
   SessionListResponse,
   Space,
   SpaceListResponse,
@@ -24,6 +37,8 @@ import type {
   SpaceStatus,
   SpaceType,
   TaskListResponse,
+  UpdateKnowledgeBaseRequest,
+  UpdateResourceRequest,
   UpdateSpaceMemberRequest,
   UserStatus,
 } from '../types';
@@ -35,6 +50,14 @@ type SchemaEnumStrings =
   | SpaceStatus
   | SpaceRole
   | MembershipStatus
+  | KnowledgeBaseStatus
+  | ResourceType
+  | RegisterableResourceType
+  | ResourceStatus
+  | ResourcePatchStatus
+  | ResourceVersionStatus
+  | AgentSyncStatus
+  | 'METADATA_ONLY'
   | ErrorCode;
 
 // TypeScript widens imported JSON string literals to `string`.
@@ -50,6 +73,7 @@ type JsonWidened<T> = T extends SchemaEnumStrings
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const UTC_ISO_REGEX = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/;
+const SHA256_REGEX = /^[0-9a-f]{64}$/;
 
 const VALID_USER_STATUSES = new Set<string>(['ACTIVE', 'DISABLED'] satisfies UserStatus[]);
 const VALID_ORG_STATUSES = new Set<string>(['ACTIVE', 'ARCHIVED'] satisfies OrganizationStatus[]);
@@ -67,6 +91,28 @@ const VALID_MEMBERSHIP_STATUSES = new Set<string>([
   'INVITED',
   'REMOVED',
 ] satisfies MembershipStatus[]);
+const VALID_KB_STATUSES = new Set<string>(['ACTIVE', 'ARCHIVED'] satisfies KnowledgeBaseStatus[]);
+const VALID_RESOURCE_TYPES = new Set<string>([
+  'FILE',
+  'WEB_PAGE',
+  'GIT_REPOSITORY',
+] satisfies ResourceType[]);
+const VALID_RESOURCE_STATUSES = new Set<string>([
+  'REGISTERED',
+  'STORED',
+  'ARCHIVED',
+  'DELETED',
+] satisfies ResourceStatus[]);
+const VALID_VERSION_STATUSES = new Set<string>([
+  'STORED',
+  'REGISTERED',
+  'FAILED',
+  'DELETED',
+] satisfies ResourceVersionStatus[]);
+const VALID_AGENT_SYNC_STATUSES = new Set<string>([
+  'NOT_APPLICABLE',
+  'SYNC_PENDING_CONTRACT',
+] satisfies AgentSyncStatus[]);
 const VALID_ERROR_CODES = new Set<string>([
   'INVALID_ARGUMENT',
   'UNAUTHENTICATED',
@@ -111,6 +157,38 @@ const typedRemoveMemberReq = identityFixtures.removeSpaceMember.request
   .body satisfies JsonWidened<UpdateSpaceMemberRequest>;
 const typedRemoveMemberRes = identityFixtures.removeSpaceMember
   .response satisfies JsonWidened<SpaceMember>;
+
+// B03/B04 KnowledgeBases & Resources compile-time assertions
+const typedCreateKbReq = kbResourceFixtures.createKnowledgeBase.request
+  .body satisfies JsonWidened<CreateKnowledgeBaseRequest>;
+const typedCreateKbRes = kbResourceFixtures.createKnowledgeBase
+  .response satisfies JsonWidened<KnowledgeBase>;
+const typedListKbsRes = kbResourceFixtures.listKnowledgeBases
+  .response satisfies JsonWidened<KnowledgeBaseListResponse>;
+const typedArchiveKbReq = kbResourceFixtures.archiveKnowledgeBase.request
+  .body satisfies JsonWidened<UpdateKnowledgeBaseRequest>;
+const typedArchiveKbRes = kbResourceFixtures.archiveKnowledgeBase
+  .response satisfies JsonWidened<KnowledgeBase>;
+const typedRegWebReq = kbResourceFixtures.registerWebPageResource.request
+  .body satisfies JsonWidened<RegisterResourceRequest>;
+const typedRegWebRes = kbResourceFixtures.registerWebPageResource
+  .response satisfies JsonWidened<Resource>;
+const typedRegGitReq = kbResourceFixtures.registerGitRepositoryResource.request
+  .body satisfies JsonWidened<RegisterResourceRequest>;
+const typedRegGitRes = kbResourceFixtures.registerGitRepositoryResource
+  .response satisfies JsonWidened<Resource>;
+const typedUploadFileRes = kbResourceFixtures.uploadFileResource
+  .response satisfies JsonWidened<Resource>;
+const typedListResourcesRes = kbResourceFixtures.listResources
+  .response satisfies JsonWidened<ResourceListResponse>;
+const typedListVersionsRes = kbResourceFixtures.listResourceVersions
+  .response satisfies JsonWidened<ResourceVersionListResponse>;
+const typedArchiveResourceReq = kbResourceFixtures.archiveResource.request
+  .body satisfies JsonWidened<UpdateResourceRequest>;
+const typedArchiveResourceRes = kbResourceFixtures.archiveResource
+  .response satisfies JsonWidened<Resource>;
+const typedSoftDeleteResourceRes = kbResourceFixtures.softDeleteResource
+  .response satisfies JsonWidened<Resource>;
 
 const typedErrorCases = {
   invalidArgument400: errorFixtures.cases.invalidArgument400
@@ -162,6 +240,36 @@ function assertSpaceValid(space: JsonWidened<Space>): void {
   expect(space.updatedAt).toMatch(UTC_ISO_REGEX);
 }
 
+function assertKnowledgeBaseValid(kb: JsonWidened<KnowledgeBase>): void {
+  expect(kb.id).toMatch(UUID_REGEX);
+  expect(kb.spaceId).toMatch(UUID_REGEX);
+  expect(kb.createdBy).toMatch(UUID_REGEX);
+  expect(VALID_KB_STATUSES.has(kb.status)).toBe(true);
+  expect(kb.resourceCount).toBeGreaterThanOrEqual(0);
+  expect(kb.createdAt).toMatch(UTC_ISO_REGEX);
+  expect(kb.updatedAt).toMatch(UTC_ISO_REGEX);
+}
+
+function assertResourceValid(resource: JsonWidened<Resource>): void {
+  expect(resource.id).toMatch(UUID_REGEX);
+  expect(resource.knowledgeBaseId).toMatch(UUID_REGEX);
+  expect(resource.spaceId).toMatch(UUID_REGEX);
+  expect(resource.createdBy).toMatch(UUID_REGEX);
+  expect(VALID_RESOURCE_TYPES.has(resource.type)).toBe(true);
+  expect(VALID_RESOURCE_STATUSES.has(resource.status)).toBe(true);
+  expect(VALID_AGENT_SYNC_STATUSES.has(resource.agentSyncStatus)).toBe(true);
+  expect(resource.createdAt).toMatch(UTC_ISO_REGEX);
+  expect(resource.updatedAt).toMatch(UTC_ISO_REGEX);
+  if (resource.latestVersion) {
+    expect(resource.latestVersion.id).toMatch(UUID_REGEX);
+    expect(resource.latestVersion.resourceId).toBe(resource.id);
+    expect(VALID_VERSION_STATUSES.has(resource.latestVersion.status)).toBe(true);
+    if (resource.latestVersion.checksumSha256) {
+      expect(resource.latestVersion.checksumSha256).toMatch(SHA256_REGEX);
+    }
+  }
+}
+
 describe('OpenAPI fixture type & contract conformance', () => {
   it('validates b01-b02-identity-spaces.json against UUID, UTC, and OpenAPI enums', () => {
     expect(identityFixtures.contractLabel).toBe('KS-PLATFORM-API-v1.0-DRAFT');
@@ -205,6 +313,50 @@ describe('OpenAPI fixture type & contract conformance', () => {
     expect(typedRemoveMemberRes.status).toBe('REMOVED');
   });
 
+  it('validates b03-b04-kb-resources.json against OpenAPI KnowledgeBase, Resource, and ResourceVersion schemas', () => {
+    expect(kbResourceFixtures.contractLabel).toBe('KS-PLATFORM-API-v1.0-DRAFT');
+    expect(typedCreateKbReq.name).toBe('市场与行业研究库');
+    assertKnowledgeBaseValid(typedCreateKbRes);
+    expect(typedListKbsRes.total).toBe(2);
+    typedListKbsRes.items.forEach(assertKnowledgeBaseValid);
+    expect(typedArchiveKbReq.status).toBe('ARCHIVED');
+    assertKnowledgeBaseValid(typedArchiveKbRes);
+
+    expect(typedRegWebReq.type).toBe('WEB_PAGE');
+    assertResourceValid(typedRegWebRes);
+    expect(typedRegWebRes.sourceMetadata?.registrationMode).toBe('METADATA_ONLY');
+
+    expect(typedRegGitReq.type).toBe('GIT_REPOSITORY');
+    assertResourceValid(typedRegGitRes);
+    expect(typedRegGitRes.sourceMetadata?.registrationMode).toBe('METADATA_ONLY');
+    expect(typedRegGitRes.sourceMetadata?.branch).toBe('main');
+
+    assertResourceValid(typedUploadFileRes);
+    expect(typedUploadFileRes.type).toBe('FILE');
+    expect(typedUploadFileRes.latestVersion?.versionNo).toBe(2);
+
+    expect(typedListResourcesRes.total).toBe(2);
+    typedListResourcesRes.items.forEach(assertResourceValid);
+
+    expect(typedListVersionsRes.total).toBe(2);
+    typedListVersionsRes.items.forEach((v) => {
+      expect(v.id).toMatch(UUID_REGEX);
+      expect(v.resourceId).toMatch(UUID_REGEX);
+      expect(VALID_VERSION_STATUSES.has(v.status)).toBe(true);
+      expect(v.checksumSha256).toMatch(SHA256_REGEX);
+      expect(v.createdAt).toMatch(UTC_ISO_REGEX);
+    });
+
+    expect(typedArchiveResourceReq.status).toBe('ARCHIVED');
+    assertResourceValid(typedArchiveResourceRes);
+    expect(typedArchiveResourceRes.status).toBe('ARCHIVED');
+    expect(typedArchiveResourceRes.archivedAt).toMatch(UTC_ISO_REGEX);
+
+    assertResourceValid(typedSoftDeleteResourceRes);
+    expect(typedSoftDeleteResourceRes.status).toBe('DELETED');
+    expect(typedSoftDeleteResourceRes.deletedAt).toMatch(UTC_ISO_REGEX);
+  });
+
   it('validates all 12 standard ErrorResponse cases in error-responses.json', () => {
     expect(errorFixtures.contractLabel).toBe('KS-PLATFORM-API-v1.0-DRAFT');
     for (const [caseName, payload] of Object.entries(typedErrorCases)) {
@@ -231,6 +383,7 @@ describe('OpenAPI fixture type & contract conformance', () => {
   it('contains zero KnowledgeWeaver internal model leakage in loaded fixtures', () => {
     const serialized = JSON.stringify({
       identityFixtures,
+      kbResourceFixtures,
       errorFixtures,
       paginationFixtures,
     });

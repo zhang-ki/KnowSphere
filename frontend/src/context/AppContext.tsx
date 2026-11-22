@@ -7,7 +7,13 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { type ApiMode, createPlatformClient, resolveApiMode } from '../api/client';
+import {
+  type ApiMode,
+  createFetchAdapter,
+  createPlatformClient,
+  resolveApiMode,
+  resolveBaseUrl,
+} from '../api/client';
 import { isAbortError, PlatformApiError, toPlatformApiError } from '../api/errors';
 import { type MockPersonaId, MockPlatformStore } from '../api/mockServer';
 import { PlatformApi } from '../api/platformApi';
@@ -49,6 +55,19 @@ export function canManageSpaceMembers(role: SpaceRole | undefined | null): boole
   return role === 'OWNER' || role === 'ADMIN';
 }
 
+export function canWriteSpaceContent(role: SpaceRole | undefined | null): boolean {
+  return (
+    role === 'OWNER' ||
+    role === 'ADMIN' ||
+    role === 'EDITOR' ||
+    role === 'CONTRIBUTOR'
+  );
+}
+
+export function canEditOrArchiveKnowledgeBase(role: SpaceRole | undefined | null): boolean {
+  return role === 'OWNER' || role === 'ADMIN' || role === 'EDITOR';
+}
+
 export function AppProvider({
   children,
   initialMode,
@@ -84,12 +103,17 @@ export function AppProvider({
       store.createFetch({
         getPersona: () => personaRef.current,
       });
-    const client = createPlatformClient({
+    const clientConfig = {
       mode,
       mockFetch: mode === 'mock' ? mockFetch : undefined,
       getLiveBearerToken: () => (tokenRef.current.trim() ? tokenRef.current.trim() : null),
+    };
+    const client = createPlatformClient(clientConfig);
+    const rawFetch = createFetchAdapter(clientConfig);
+    return new PlatformApi(client, {
+      rawFetch,
+      baseUrl: resolveBaseUrl(),
     });
-    return new PlatformApi(client);
   }, [mode, store, customFetch]);
 
   const loadActor = useCallback(async () => {

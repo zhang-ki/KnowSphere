@@ -1,15 +1,28 @@
 import identityFixtures from '../../../contracts/platform/fixtures/b01-b02-identity-spaces.json';
+import kbResourceFixtures from '../../../contracts/platform/fixtures/b03-b04-kb-resources.json';
 import errorFixtures from '../../../contracts/platform/fixtures/error-responses.json';
 import paginationFixtures from '../../../contracts/platform/fixtures/pagination-and-empty-states.json';
 import type {
   AddSpaceMemberRequest,
+  CreateKnowledgeBaseRequest,
   CreateOrganizationRequest,
   CreateSpaceRequest,
   CurrentActorResponse,
   ErrorResponse,
+  KnowledgeBase,
+  KnowledgeBaseListResponse,
+  KnowledgeBaseStatus,
   MembershipStatus,
   Organization,
   OrganizationListResponse,
+  RegisterResourceRequest,
+  Resource,
+  ResourceListResponse,
+  ResourcePatchStatus,
+  ResourceStatus,
+  ResourceType,
+  ResourceVersion,
+  ResourceVersionListResponse,
   Space,
   SpaceListResponse,
   SpaceMember,
@@ -17,6 +30,8 @@ import type {
   SpaceRole,
   SpaceStatus,
   SpaceType,
+  UpdateKnowledgeBaseRequest,
+  UpdateResourceRequest,
   UpdateSpaceMemberRequest,
   UserSummary,
 } from './types';
@@ -75,15 +90,57 @@ interface IdempotencyRecord {
   body: unknown;
 }
 
+interface ParsedMultipartUpload {
+  file: File | null;
+  fileName: string;
+  sizeBytes: number;
+  mediaType: string;
+  resourceId: string | null;
+  displayName: string | null;
+  sourceRevision: string | null;
+  fileDigestHex: string;
+}
+
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SLUG_REGEX = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const HTTP_URI_REGEX = /^https?:\/\/[^\s/$.?#].[^\s]*$/i;
+const CREDENTIAL_IN_URI_REGEX = /^https?:\/\/[^/\s]+:[^/\s]+@/i;
+
 const VALID_SPACE_ROLES: readonly SpaceRole[] = ['OWNER', 'ADMIN', 'EDITOR', 'CONTRIBUTOR', 'VIEWER'];
 const VALID_MEMBERSHIP_STATUSES: readonly MembershipStatus[] = ['ACTIVE', 'INVITED', 'REMOVED'];
+const VALID_KB_STATUSES: readonly KnowledgeBaseStatus[] = ['ACTIVE', 'ARCHIVED'];
+const VALID_RESOURCE_TYPES: readonly ResourceType[] = ['FILE', 'WEB_PAGE', 'GIT_REPOSITORY'];
+const VALID_RESOURCE_STATUSES: readonly ResourceStatus[] = ['REGISTERED', 'STORED', 'ARCHIVED', 'DELETED'];
+const VALID_RESOURCE_PATCH_STATUSES: readonly ResourcePatchStatus[] = ['REGISTERED', 'STORED', 'ARCHIVED'];
 
+export const ALLOWED_UPLOAD_EXTENSIONS: readonly string[] = [
+  '.pdf',
+  '.docx',
+  '.md',
+  '.markdown',
+  '.txt',
+  '.py',
+];
+export const MAX_UPLOAD_SIZE_BYTES = 100 * 1024 * 1024; // 100 MiB per OpenAPI v1 contract
+
+const EXTENSION_MEDIA_TYPES: Record<string, string> = {
+  '.pdf': 'application/pdf',
+  '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  '.md': 'text/markdown',
+  '.markdown': 'text/markdown',
+  '.txt': 'text/plain',
+  '.py': 'text/x-python',
+};
+
+const SPACE_3302_ID = '33333333-3333-4333-8333-333333333302';
 const SPACE_3303_ID = '33333333-3333-4333-8333-333333333303';
 const SPACE_BOB_PERSONAL_ID = '33333333-3333-4333-8333-333333333312';
 const SPACE_CAROL_PERSONAL_ID = '33333333-3333-4333-8333-333333333313';
 const SPACE_DAVID_PERSONAL_ID = '33333333-3333-4333-8333-333333333314';
+
+const KB_5502_EMPTY_ID = '55555555-5555-4555-8555-555555555502';
+const KB_5503_ARCHIVED_ID = '55555555-5555-4555-8555-555555555503';
+const KB_5504_READONLY_SPACE_ID = '55555555-5555-4555-8555-555555555504';
 
 const USER_ALICE_ID = '11111111-1111-4111-8111-111111111101';
 const USER_BOB_ID = '11111111-1111-4111-8111-111111111102';
@@ -159,12 +216,50 @@ function canonicalDigest(value: unknown): string {
   return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonicalDigest(v)}`).join(',')}}`;
 }
 
+async function computeFileSha256Hex(file: File): Promise<string> {
+  try {
+    const buffer =
+      typeof file.arrayBuffer === 'function'
+        ? await file.arrayBuffer()
+        : new TextEncoder().encode(file.name).buffer;
+    if (typeof globalThis.crypto?.subtle?.digest === 'function') {
+      const hashBuffer = await globalThis.crypto.subtle.digest('SHA-256', buffer);
+      return Array.from(new Uint8Array(hashBuffer))
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('');
+    }
+  } catch {
+    // Fallback deterministic 64-char hex digest when running with synthetic large File objects
+  }
+  const seed = `${file.name}:${file.size}:${file.type}`;
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (let i = 0; i < seed.length; i += 1) {
+    const ch = seed.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ (ch + i), 0x85ebca6b) >>> 0;
+  }
+  const part = `${h1.toString(16).padStart(8, '0')}${h2.toString(16).padStart(8, '0')}`;
+  return part.repeat(4).slice(0, 64);
+}
+
+function extractExtension(fileName: string): string {
+  const lastDot = fileName.lastIndexOf('.');
+  if (lastDot < 0) {
+    return '';
+  }
+  return fileName.slice(lastDot).toLowerCase();
+}
+
 export class MockPlatformStore {
   private users = new Map<string, UserSummary>();
   private personalSpaceByUser = new Map<string, string>();
   private organizations = new Map<string, Organization>();
   private spaces = new Map<string, Space>();
   private membersBySpace = new Map<string, SpaceMember[]>();
+  private knowledgeBases = new Map<string, KnowledgeBase>();
+  private resources = new Map<string, Resource>();
+  private versionsByResource = new Map<string, ResourceVersion[]>();
   private idempotency = new Map<string, IdempotencyRecord>();
   private sequence = 100;
 
@@ -178,6 +273,9 @@ export class MockPlatformStore {
     this.organizations.clear();
     this.spaces.clear();
     this.membersBySpace.clear();
+    this.knowledgeBases.clear();
+    this.resources.clear();
+    this.versionsByResource.clear();
     this.idempotency.clear();
     this.sequence = 100;
 
@@ -237,7 +335,6 @@ export class MockPlatformStore {
       this.spaces.set(space.id, space);
     }
 
-    // Seed personal spaces for Bob, Carol, David and a restricted team space for Carol/David RBAC demos
     const extraSpaces: Space[] = [
       {
         id: SPACE_BOB_PERSONAL_ID,
@@ -291,7 +388,7 @@ export class MockPlatformStore {
     const teamMembersFixture = cloneJson(
       identityFixtures.listSpaceMembers.response
     ) as SpaceMemberListResponse;
-    this.membersBySpace.set('33333333-3333-4333-8333-333333333302', teamMembersFixture.items);
+    this.membersBySpace.set(SPACE_3302_ID, teamMembersFixture.items);
 
     this.membersBySpace.set(meFixture.personalSpaceId, [
       {
@@ -391,6 +488,158 @@ export class MockPlatformStore {
         updatedAt: '2026-11-21T09:10:00Z',
       },
     ]);
+
+    // Seed KnowledgeBases from b03-b04-kb-resources.json and pagination-and-empty-states.json
+    const kbList = cloneJson(kbResourceFixtures.listKnowledgeBases.response) as KnowledgeBaseListResponse;
+    for (const kb of kbList.items) {
+      this.knowledgeBases.set(kb.id, kb);
+    }
+
+    // KB 5502: empty knowledge base referenced by pagination-and-empty-states.json (emptyResources)
+    this.knowledgeBases.set(KB_5502_EMPTY_ID, {
+      id: KB_5502_EMPTY_ID,
+      spaceId: SPACE_3302_ID,
+      name: '待整理空知识库',
+      description: '用于验证空资源目录（emptyResources fixture）的新建知识库',
+      status: 'ACTIVE',
+      resourceCount: 0,
+      createdBy: USER_ALICE_ID,
+      createdAt: '2026-11-21T12:00:00Z',
+      updatedAt: '2026-11-21T12:00:00Z',
+    });
+
+    // KB 5504: knowledge base in SPACE_3303_ID for Carol (VIEWER) & David (ADMIN) RBAC testing
+    this.knowledgeBases.set(KB_5504_READONLY_SPACE_ID, {
+      id: KB_5504_READONLY_SPACE_ID,
+      spaceId: SPACE_3303_ID,
+      name: '跨团队共享规范库',
+      description: '供外部团队只读查阅的规范与参考资料库',
+      status: 'ACTIVE',
+      resourceCount: 1,
+      createdBy: USER_DAVID_ID,
+      createdAt: '2026-11-21T09:30:00Z',
+      updatedAt: '2026-11-22T08:00:00Z',
+    });
+
+    // Seed Resources from b03-b04-kb-resources.json
+    const resList = cloneJson(kbResourceFixtures.listResources.response) as ResourceListResponse;
+    for (const r of resList.items) {
+      this.resources.set(r.id, r);
+    }
+
+    const gitRes = cloneJson(kbResourceFixtures.registerGitRepositoryResource.response) as Resource;
+    this.resources.set(gitRes.id, gitRes);
+
+    const archivedRes = cloneJson(kbResourceFixtures.archiveResource.response) as Resource;
+    this.resources.set(archivedRes.id, archivedRes);
+
+    // Seed an active draft markdown resource (6605 before softDelete) so users/tests can exercise DELETE or PATCH
+    const deletedExample = cloneJson(kbResourceFixtures.softDeleteResource.response) as Resource;
+    const activeDraft6605: Resource = {
+      ...deletedExample,
+      status: 'STORED',
+      deletedAt: null,
+      latestVersion: deletedExample.latestVersion
+        ? { ...deletedExample.latestVersion, status: 'STORED' }
+        : null,
+    };
+    this.resources.set(activeDraft6605.id, activeDraft6605);
+
+    // Seed a resource inside KB 5503 (archived KB)
+    const resInArchivedKb: Resource = {
+      id: '66666666-6666-4666-8666-666666666606',
+      knowledgeBaseId: KB_5503_ARCHIVED_ID,
+      spaceId: SPACE_3302_ID,
+      type: 'WEB_PAGE',
+      displayName: '2025 年度总结归档网页',
+      sourceUri: 'https://example.org/archive-2025',
+      sourceMetadata: {
+        url: 'https://example.org/archive-2025',
+        repositoryUrl: null,
+        branch: null,
+        revisionHint: null,
+        registrationMode: 'METADATA_ONLY',
+      },
+      status: 'ARCHIVED',
+      agentSyncStatus: 'NOT_APPLICABLE',
+      latestVersion: null,
+      createdBy: USER_ALICE_ID,
+      createdAt: '2026-11-10T09:00:00Z',
+      updatedAt: '2026-11-20T12:00:00Z',
+      archivedAt: '2026-11-20T12:00:00Z',
+      deletedAt: null,
+    };
+    this.resources.set(resInArchivedKb.id, resInArchivedKb);
+
+    // Seed a resource inside KB 5504 (SPACE_3303_ID for Carol VIEWER / David ADMIN)
+    const resInSpace3303: Resource = {
+      id: '66666666-6666-4666-8666-666666666607',
+      knowledgeBaseId: KB_5504_READONLY_SPACE_ID,
+      spaceId: SPACE_3303_ID,
+      type: 'FILE',
+      displayName: '跨团队安全合规手册.pdf',
+      sourceUri: null,
+      sourceMetadata: null,
+      status: 'STORED',
+      agentSyncStatus: 'SYNC_PENDING_CONTRACT',
+      latestVersion: {
+        id: '77777777-7777-4777-8777-777777777707',
+        resourceId: '66666666-6666-4666-8666-666666666607',
+        versionNo: 1,
+        fileName: '跨团队安全合规手册.pdf',
+        mediaType: 'application/pdf',
+        sizeBytes: 256000,
+        checksumSha256: 'fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210',
+        sourceRevision: 'v1.0',
+        status: 'STORED',
+        createdBy: USER_DAVID_ID,
+        createdAt: '2026-11-21T09:35:00Z',
+      },
+      createdBy: USER_DAVID_ID,
+      createdAt: '2026-11-21T09:35:00Z',
+      updatedAt: '2026-11-21T09:35:00Z',
+      archivedAt: null,
+      deletedAt: null,
+    };
+    this.resources.set(resInSpace3303.id, resInSpace3303);
+
+    // Seed ResourceVersion lists
+    const vList6601 = cloneJson(
+      kbResourceFixtures.listResourceVersions.response
+    ) as ResourceVersionListResponse;
+    this.versionsByResource.set('66666666-6666-4666-8666-666666666601', vList6601.items);
+
+    if (archivedRes.latestVersion) {
+      this.versionsByResource.set(archivedRes.id, [cloneJson(archivedRes.latestVersion)]);
+    }
+    if (activeDraft6605.latestVersion) {
+      this.versionsByResource.set(activeDraft6605.id, [cloneJson(activeDraft6605.latestVersion)]);
+    }
+    if (resInSpace3303.latestVersion) {
+      this.versionsByResource.set(resInSpace3303.id, [cloneJson(resInSpace3303.latestVersion)]);
+    }
+
+    this.recomputeAllKbCounts();
+  }
+
+  private recomputeKbCount(kbId: string): void {
+    const kb = this.knowledgeBases.get(kbId);
+    if (!kb) {
+      return;
+    }
+    let count = 0;
+    for (const r of this.resources.values()) {
+      if (r.knowledgeBaseId === kbId && r.status !== 'DELETED') {
+        count += 1;
+      }
+    }
+    kb.resourceCount = count;
+  }
+
+  private recomputeAllKbCounts(): void {
+    for (const kbId of this.knowledgeBases.keys()) {
+      this.recomputeKbCount(kbId);
+    }
   }
 
   getDirectoryUsers(): UserSummary[] {
@@ -443,13 +692,22 @@ export class MockPlatformStore {
     return visible;
   }
 
-  private parsePagination(url: URL): { page: number; pageSize: number } | { error: { status: number; body: ErrorResponse } } {
+  private parsePagination(
+    url: URL
+  ): { page: number; pageSize: number } | { error: { status: number; body: ErrorResponse } } {
     const rawPage = url.searchParams.get('page');
     const rawPageSize = url.searchParams.get('pageSize');
     const page = rawPage === null ? 1 : Number(rawPage);
     const pageSize = rawPageSize === null ? 20 : Number(rawPageSize);
 
-    if (!Number.isInteger(page) || page < 1 || !Number.isInteger(pageSize) || pageSize < 1 || pageSize > 100) {
+    if (
+      !Number.isInteger(page) ||
+      page < 1 ||
+      !Number.isInteger(pageSize) ||
+      page < 1 ||
+      pageSize < 1 ||
+      pageSize > 100
+    ) {
       return {
         error: {
           status: 400,
@@ -460,13 +718,78 @@ export class MockPlatformStore {
     return { page, pageSize };
   }
 
-  private paginate<T>(items: T[], page: number, pageSize: number): { items: T[]; page: number; pageSize: number; total: number } {
+  private paginate<T>(
+    items: T[],
+    page: number,
+    pageSize: number
+  ): { items: T[]; page: number; pageSize: number; total: number } {
     const start = (page - 1) * pageSize;
     return {
       items: items.slice(start, start + pageSize),
       page,
       pageSize,
       total: items.length,
+    };
+  }
+
+  private async extractMultipartUpload(req: Request): Promise<ParsedMultipartUpload | null> {
+    const attachedMeta = (
+      req as unknown as {
+        __ksMultipartUploadMeta?: {
+          file: File;
+          fileName: string;
+          sizeBytes: number;
+          mediaType: string;
+          resourceId: string | null;
+          displayName: string | null;
+          sourceRevision: string | null;
+        };
+      }
+    ).__ksMultipartUploadMeta;
+
+    if (attachedMeta && attachedMeta.file) {
+      const fileDigestHex = await computeFileSha256Hex(attachedMeta.file);
+      return {
+        file: attachedMeta.file,
+        fileName: attachedMeta.fileName || attachedMeta.file.name,
+        sizeBytes: attachedMeta.sizeBytes,
+        mediaType: attachedMeta.mediaType || attachedMeta.file.type,
+        resourceId: attachedMeta.resourceId,
+        displayName: attachedMeta.displayName,
+        sourceRevision: attachedMeta.sourceRevision,
+        fileDigestHex,
+      };
+    }
+
+    let formData: FormData | null = null;
+    const contentType = req.headers.get('content-type') ?? '';
+    if (contentType.toLowerCase().includes('multipart/form-data')) {
+      try {
+        formData = await req.formData();
+      } catch {
+        return null;
+      }
+    }
+    if (!formData) {
+      return null;
+    }
+    const rawFile = formData.get('file');
+    const file = rawFile instanceof File ? rawFile : null;
+    const rawResourceId = formData.get('resourceId');
+    const rawDisplayName = formData.get('displayName');
+    const rawSourceRevision = formData.get('sourceRevision');
+
+    const fileDigestHex = file ? await computeFileSha256Hex(file) : '';
+    return {
+      file,
+      fileName: file?.name ?? '',
+      sizeBytes: file?.size ?? 0,
+      mediaType: file?.type ?? '',
+      resourceId: typeof rawResourceId === 'string' && rawResourceId.trim() ? rawResourceId.trim() : null,
+      displayName: typeof rawDisplayName === 'string' && rawDisplayName.trim() ? rawDisplayName.trim() : null,
+      sourceRevision:
+        typeof rawSourceRevision === 'string' && rawSourceRevision.trim() ? rawSourceRevision.trim() : null,
+      fileDigestHex,
     };
   }
 
@@ -493,8 +816,14 @@ export class MockPlatformStore {
       }
 
       const idempotencyKey = req.headers.get('Idempotency-Key');
+      const isUploadPath = /^\/api\/v1\/knowledge-bases\/[^/]+\/resources\/upload$/.test(pathname);
+
       let parsedBody: unknown = undefined;
-      if (method !== 'GET' && method !== 'HEAD') {
+      let multipartUpload: ParsedMultipartUpload | null = null;
+
+      if (method === 'POST' && isUploadPath) {
+        multipartUpload = await this.extractMultipartUpload(req);
+      } else if (method !== 'GET' && method !== 'HEAD' && method !== 'DELETE') {
         const rawText = await req.text();
         if (rawText.trim().length > 0) {
           try {
@@ -513,6 +842,7 @@ export class MockPlatformStore {
         actor,
         idempotencyKey,
         body: parsedBody,
+        multipartUpload,
       });
 
       return jsonResponse(result.status, result.body);
@@ -525,7 +855,10 @@ export class MockPlatformStore {
     pathname: string,
     idempotencyKey: string | null,
     body: unknown
-  ): { hit: { status: number; body: unknown } } | { conflict: { status: number; body: ErrorResponse } } | { digest: string | null } {
+  ):
+    | { hit: { status: number; body: unknown } }
+    | { conflict: { status: number; body: ErrorResponse } }
+    | { digest: string | null } {
     if (!idempotencyKey) {
       return { digest: null };
     }
@@ -569,6 +902,7 @@ export class MockPlatformStore {
     actor: UserSummary;
     idempotencyKey: string | null;
     body: unknown;
+    multipartUpload: ParsedMultipartUpload | null;
   }): { status: number; body: unknown } {
     const { method, pathname, url, actor } = ctx;
 
@@ -655,7 +989,6 @@ export class MockPlatformStore {
       if (orgFilter && !UUID_REGEX.test(orgFilter)) {
         return makeError(400, 'INVALID_ARGUMENT', 'organizationId 过滤条件必须是 UUID', this.nextRequestId());
       }
-      // Keep pagination fixture compatibility check for Alice page=1/2/3 & pageSize=1
       const visible = this.getSpacesForUser(actor.id).filter((s) => {
         if (typeFilter && s.type !== typeFilter) return false;
         if (orgFilter && s.organizationId !== orgFilter) return false;
@@ -708,6 +1041,71 @@ export class MockPlatformStore {
       const spaceId = patchMemberMatch[1] ?? '';
       const targetUserId = patchMemberMatch[2] ?? '';
       return this.handleUpdateSpaceMember(actor.id, spaceId, targetUserId, ctx.body);
+    }
+
+    // GET, POST /api/v1/spaces/{spaceId}/knowledge-bases
+    const spaceKbsMatch = pathname.match(/^\/api\/v1\/spaces\/([^/]+)\/knowledge-bases$/);
+    if (spaceKbsMatch) {
+      const spaceId = spaceKbsMatch[1] ?? '';
+      if (method === 'GET') {
+        return this.handleListKnowledgeBases(actor.id, spaceId, url);
+      }
+      if (method === 'POST') {
+        return this.handleCreateKnowledgeBase(ctx, spaceId);
+      }
+    }
+
+    // GET, PATCH /api/v1/knowledge-bases/{knowledgeBaseId}
+    const kbDetailMatch = pathname.match(/^\/api\/v1\/knowledge-bases\/([^/]+)$/);
+    if (kbDetailMatch) {
+      const kbId = kbDetailMatch[1] ?? '';
+      if (method === 'GET') {
+        return this.handleGetKnowledgeBase(actor.id, kbId);
+      }
+      if (method === 'PATCH') {
+        return this.handleUpdateKnowledgeBase(actor.id, kbId, ctx.body);
+      }
+    }
+
+    // GET, POST /api/v1/knowledge-bases/{knowledgeBaseId}/resources
+    const kbResourcesMatch = pathname.match(/^\/api\/v1\/knowledge-bases\/([^/]+)\/resources$/);
+    if (kbResourcesMatch) {
+      const kbId = kbResourcesMatch[1] ?? '';
+      if (method === 'GET') {
+        return this.handleListResources(actor.id, kbId, url);
+      }
+      if (method === 'POST') {
+        return this.handleRegisterResource(ctx, kbId);
+      }
+    }
+
+    // POST /api/v1/knowledge-bases/{knowledgeBaseId}/resources/upload
+    const kbUploadMatch = pathname.match(/^\/api\/v1\/knowledge-bases\/([^/]+)\/resources\/upload$/);
+    if (method === 'POST' && kbUploadMatch) {
+      const kbId = kbUploadMatch[1] ?? '';
+      return this.handleUploadFileResource(ctx, kbId);
+    }
+
+    // GET, PATCH, DELETE /api/v1/resources/{resourceId}
+    const resourceDetailMatch = pathname.match(/^\/api\/v1\/resources\/([^/]+)$/);
+    if (resourceDetailMatch) {
+      const resourceId = resourceDetailMatch[1] ?? '';
+      if (method === 'GET') {
+        return this.handleGetResource(actor.id, resourceId);
+      }
+      if (method === 'PATCH') {
+        return this.handleUpdateResource(actor.id, resourceId, ctx.body);
+      }
+      if (method === 'DELETE') {
+        return this.handleDeleteResource(actor.id, resourceId);
+      }
+    }
+
+    // GET /api/v1/resources/{resourceId}/versions
+    const resourceVersionsMatch = pathname.match(/^\/api\/v1\/resources\/([^/]+)\/versions$/);
+    if (method === 'GET' && resourceVersionsMatch) {
+      const resourceId = resourceVersionsMatch[1] ?? '';
+      return this.handleListResourceVersions(actor.id, resourceId, url);
     }
 
     return { status: 404, body: cloneJson(errorFixtures.cases.notFound404.response) };
@@ -1068,5 +1466,778 @@ export class MockPlatformStore {
     target.updatedAt = this.nowIso();
 
     return { status: 200, body: cloneJson(target) };
+  }
+
+  private handleListKnowledgeBases(
+    actorId: string,
+    spaceId: string,
+    url: URL
+  ): { status: number; body: unknown } {
+    if (!UUID_REGEX.test(spaceId)) {
+      return makeError(400, 'INVALID_ARGUMENT', 'spaceId 必须是有效 UUID', this.nextRequestId());
+    }
+    const space = this.spaces.get(spaceId);
+    if (!space) {
+      return { status: 404, body: cloneJson(errorFixtures.cases.notFound404.response) };
+    }
+    const membership = this.getActiveMembership(spaceId, actorId);
+    if (!membership) {
+      return { status: 403, body: cloneJson(errorFixtures.cases.forbidden403.response) };
+    }
+    const pag = this.parsePagination(url);
+    if ('error' in pag) {
+      return pag.error;
+    }
+    const rawStatus = url.searchParams.get('status');
+    if (rawStatus !== null && !VALID_KB_STATUSES.includes(rawStatus as KnowledgeBaseStatus)) {
+      return makeError(400, 'INVALID_ARGUMENT', 'status 过滤条件不合法', this.nextRequestId());
+    }
+    const statusFilter = rawStatus as KnowledgeBaseStatus | null;
+
+    const allKbs = Array.from(this.knowledgeBases.values())
+      .filter((kb) => kb.spaceId === spaceId && (!statusFilter || kb.status === statusFilter))
+      .map((kb) => cloneJson(kb));
+
+    if (
+      spaceId === '33333333-3333-4333-8333-333333333301' &&
+      allKbs.length === 0 &&
+      !statusFilter &&
+      pag.page === 1 &&
+      pag.pageSize === 20
+    ) {
+      return { status: 200, body: cloneJson(paginationFixtures.emptyKnowledgeBases.response) };
+    }
+
+    const paged: KnowledgeBaseListResponse = this.paginate(allKbs, pag.page, pag.pageSize);
+    return { status: 200, body: paged };
+  }
+
+  private handleCreateKnowledgeBase(
+    ctx: { actor: UserSummary; idempotencyKey: string | null; body: unknown },
+    spaceId: string
+  ): { status: number; body: unknown } {
+    const pathname = `/api/v1/spaces/${spaceId}/knowledge-bases`;
+    const idem = this.checkIdempotency(ctx.actor.id, 'POST', pathname, ctx.idempotencyKey, ctx.body);
+    if ('hit' in idem) return idem.hit;
+    if ('conflict' in idem) return idem.conflict;
+
+    if (!UUID_REGEX.test(spaceId)) {
+      return makeError(400, 'INVALID_ARGUMENT', 'spaceId 必须是有效 UUID', this.nextRequestId());
+    }
+    const space = this.spaces.get(spaceId);
+    if (!space) {
+      return { status: 404, body: cloneJson(errorFixtures.cases.notFound404.response) };
+    }
+    const membership = this.getActiveMembership(spaceId, ctx.actor.id);
+    if (!membership || membership.role === 'VIEWER') {
+      return { status: 403, body: cloneJson(errorFixtures.cases.forbidden403.response) };
+    }
+    if (space.status === 'ARCHIVED') {
+      return makeError(422, 'INVALID_STATE', '已归档空间不可创建新知识库', this.nextRequestId());
+    }
+
+    const input = (ctx.body ?? {}) as Partial<CreateKnowledgeBaseRequest>;
+    const name = typeof input.name === 'string' ? input.name.trim() : '';
+    const description =
+      input.description === undefined || input.description === null
+        ? null
+        : typeof input.description === 'string'
+          ? input.description.trim() || null
+          : null;
+
+    if (name.length < 1 || name.length > 120) {
+      return makeError(400, 'INVALID_ARGUMENT', '知识库名称长度必须在 1 到 120 之间', this.nextRequestId(), [
+        { field: 'name', reason: 'INVALID_LENGTH', code: 'KB_NAME_INVALID', message: '请输入 1-120 字知识库名称' },
+      ]);
+    }
+    if (description !== null && description.length > 2000) {
+      return makeError(400, 'INVALID_ARGUMENT', '知识库说明不能超过 2000 字', this.nextRequestId(), [
+        { field: 'description', reason: 'INVALID_LENGTH', code: 'KB_DESC_TOO_LONG', message: '说明最多 2000 字' },
+      ]);
+    }
+
+    const now = this.nowIso();
+    const created: KnowledgeBase = {
+      id: this.nextUuid('55555555-5555'),
+      spaceId,
+      name,
+      description,
+      status: 'ACTIVE',
+      resourceCount: 0,
+      createdBy: ctx.actor.id,
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.knowledgeBases.set(created.id, created);
+    this.saveIdempotency(
+      ctx.actor.id,
+      'POST',
+      pathname,
+      ctx.idempotencyKey,
+      idem.digest,
+      201,
+      created
+    );
+    return { status: 201, body: cloneJson(created) };
+  }
+
+  private handleGetKnowledgeBase(
+    actorId: string,
+    knowledgeBaseId: string
+  ): { status: number; body: unknown } {
+    if (!UUID_REGEX.test(knowledgeBaseId)) {
+      return makeError(400, 'INVALID_ARGUMENT', 'knowledgeBaseId 必须是有效 UUID', this.nextRequestId());
+    }
+    const kb = this.knowledgeBases.get(knowledgeBaseId);
+    if (!kb) {
+      return { status: 404, body: cloneJson(errorFixtures.cases.notFound404.response) };
+    }
+    const membership = this.getActiveMembership(kb.spaceId, actorId);
+    if (!membership) {
+      return { status: 403, body: cloneJson(errorFixtures.cases.forbidden403.response) };
+    }
+    this.recomputeKbCount(kb.id);
+    return { status: 200, body: cloneJson(kb) };
+  }
+
+  private handleUpdateKnowledgeBase(
+    actorId: string,
+    knowledgeBaseId: string,
+    body: unknown
+  ): { status: number; body: unknown } {
+    if (!UUID_REGEX.test(knowledgeBaseId)) {
+      return makeError(400, 'INVALID_ARGUMENT', 'knowledgeBaseId 必须是有效 UUID', this.nextRequestId());
+    }
+    const kb = this.knowledgeBases.get(knowledgeBaseId);
+    if (!kb) {
+      return { status: 404, body: cloneJson(errorFixtures.cases.notFound404.response) };
+    }
+    const membership = this.getActiveMembership(kb.spaceId, actorId);
+    if (
+      !membership ||
+      membership.role === 'VIEWER' ||
+      membership.role === 'CONTRIBUTOR'
+    ) {
+      return { status: 403, body: cloneJson(errorFixtures.cases.forbidden403.response) };
+    }
+
+    const patch = (body ?? {}) as UpdateKnowledgeBaseRequest;
+    if (
+      patch.name === undefined &&
+      patch.description === undefined &&
+      patch.status === undefined
+    ) {
+      return makeError(
+        400,
+        'INVALID_ARGUMENT',
+        '至少需要提供 name、description 或 status 更新字段',
+        this.nextRequestId()
+      );
+    }
+
+    if (patch.name !== undefined) {
+      const trimmed = typeof patch.name === 'string' ? patch.name.trim() : '';
+      if (trimmed.length < 1 || trimmed.length > 120) {
+        return makeError(400, 'INVALID_ARGUMENT', '知识库名称长度必须在 1 到 120 之间', this.nextRequestId(), [
+          { field: 'name', reason: 'INVALID_LENGTH', code: 'KB_NAME_INVALID', message: '请输入 1-120 字知识库名称' },
+        ]);
+      }
+      kb.name = trimmed;
+    }
+
+    if (patch.description !== undefined) {
+      if (patch.description === null) {
+        kb.description = null;
+      } else if (typeof patch.description === 'string') {
+        if (patch.description.length > 2000) {
+          return makeError(400, 'INVALID_ARGUMENT', '知识库说明不能超过 2000 字', this.nextRequestId());
+        }
+        kb.description = patch.description.trim() || null;
+      } else {
+        return makeError(400, 'INVALID_ARGUMENT', 'description 格式不合法', this.nextRequestId());
+      }
+    }
+
+    if (patch.status !== undefined) {
+      if (
+        typeof patch.status !== 'string' ||
+        !VALID_KB_STATUSES.includes(patch.status as KnowledgeBaseStatus)
+      ) {
+        return makeError(400, 'INVALID_ARGUMENT', 'status 枚举值不合法', this.nextRequestId(), [
+          { field: 'status', reason: 'INVALID_ENUM', code: 'INVALID_KB_STATUS', message: '仅支持 ACTIVE 或 ARCHIVED' },
+        ]);
+      }
+      kb.status = patch.status as KnowledgeBaseStatus;
+    }
+
+    kb.updatedAt = this.nowIso();
+    return { status: 200, body: cloneJson(kb) };
+  }
+
+  private handleListResources(
+    actorId: string,
+    knowledgeBaseId: string,
+    url: URL
+  ): { status: number; body: unknown } {
+    if (!UUID_REGEX.test(knowledgeBaseId)) {
+      return makeError(400, 'INVALID_ARGUMENT', 'knowledgeBaseId 必须是有效 UUID', this.nextRequestId());
+    }
+    const kb = this.knowledgeBases.get(knowledgeBaseId);
+    if (!kb) {
+      return { status: 404, body: cloneJson(errorFixtures.cases.notFound404.response) };
+    }
+    const membership = this.getActiveMembership(kb.spaceId, actorId);
+    if (!membership) {
+      return { status: 403, body: cloneJson(errorFixtures.cases.forbidden403.response) };
+    }
+
+    const pag = this.parsePagination(url);
+    if ('error' in pag) {
+      return pag.error;
+    }
+
+    const rawType = url.searchParams.get('type');
+    if (rawType !== null && !VALID_RESOURCE_TYPES.includes(rawType as ResourceType)) {
+      return makeError(400, 'INVALID_ARGUMENT', 'type 过滤条件不合法', this.nextRequestId());
+    }
+    const typeFilter = rawType as ResourceType | null;
+
+    const rawStatus = url.searchParams.get('status');
+    if (rawStatus !== null && !VALID_RESOURCE_STATUSES.includes(rawStatus as ResourceStatus)) {
+      return makeError(400, 'INVALID_ARGUMENT', 'status 过滤条件不合法', this.nextRequestId());
+    }
+    const statusFilter = rawStatus as ResourceStatus | null;
+
+    const rawIncludeArchived = url.searchParams.get('includeArchived');
+    const includeArchived = rawIncludeArchived === 'true';
+
+    const rawQ = url.searchParams.get('q');
+    if (rawQ !== null && rawQ.length > 120) {
+      return makeError(400, 'INVALID_ARGUMENT', '关键字 q 长度不能超过 120 字符', this.nextRequestId());
+    }
+    const qLower = rawQ ? rawQ.trim().toLowerCase() : '';
+
+    if (
+      knowledgeBaseId === KB_5502_EMPTY_ID &&
+      !typeFilter &&
+      !statusFilter &&
+      !includeArchived &&
+      !qLower &&
+      pag.page === 1 &&
+      pag.pageSize === 20
+    ) {
+      const hasAny = Array.from(this.resources.values()).some((r) => r.knowledgeBaseId === KB_5502_EMPTY_ID);
+      if (!hasAny) {
+        return { status: 200, body: cloneJson(paginationFixtures.emptyResources.response) };
+      }
+    }
+
+    const filtered = Array.from(this.resources.values())
+      .filter((r) => {
+        if (r.knowledgeBaseId !== knowledgeBaseId) return false;
+        if (typeFilter && r.type !== typeFilter) return false;
+        if (statusFilter) {
+          if (r.status !== statusFilter) return false;
+        } else {
+          if (r.status === 'DELETED') return false;
+          if (!includeArchived && r.status === 'ARCHIVED') return false;
+        }
+        if (qLower && !r.displayName.toLowerCase().includes(qLower)) return false;
+        return true;
+      })
+      .map((r) => cloneJson(r));
+
+    const paged: ResourceListResponse = this.paginate(filtered, pag.page, pag.pageSize);
+    return { status: 200, body: paged };
+  }
+
+  private handleRegisterResource(
+    ctx: { actor: UserSummary; idempotencyKey: string | null; body: unknown },
+    knowledgeBaseId: string
+  ): { status: number; body: unknown } {
+    const pathname = `/api/v1/knowledge-bases/${knowledgeBaseId}/resources`;
+    const idem = this.checkIdempotency(ctx.actor.id, 'POST', pathname, ctx.idempotencyKey, ctx.body);
+    if ('hit' in idem) return idem.hit;
+    if ('conflict' in idem) return idem.conflict;
+
+    if (!UUID_REGEX.test(knowledgeBaseId)) {
+      return makeError(400, 'INVALID_ARGUMENT', 'knowledgeBaseId 必须是有效 UUID', this.nextRequestId());
+    }
+    const kb = this.knowledgeBases.get(knowledgeBaseId);
+    if (!kb) {
+      return { status: 404, body: cloneJson(errorFixtures.cases.notFound404.response) };
+    }
+    const membership = this.getActiveMembership(kb.spaceId, ctx.actor.id);
+    if (!membership || membership.role === 'VIEWER') {
+      return { status: 403, body: cloneJson(errorFixtures.cases.forbidden403.response) };
+    }
+    if (kb.status === 'ARCHIVED') {
+      return { status: 422, body: cloneJson(errorFixtures.cases.invalidState422.response) };
+    }
+
+    const input = (ctx.body ?? {}) as Partial<RegisterResourceRequest>;
+    const type = input.type;
+    const displayName = typeof input.displayName === 'string' ? input.displayName.trim() : '';
+    const source = input.source ?? {};
+
+    if (type !== 'WEB_PAGE' && type !== 'GIT_REPOSITORY') {
+      return makeError(
+        400,
+        'INVALID_ARGUMENT',
+        '登记资源类型仅支持 WEB_PAGE 或 GIT_REPOSITORY（文件资源请使用上传接口）',
+        this.nextRequestId(),
+        [{ field: 'type', reason: 'INVALID_ENUM', code: 'INVALID_REGISTER_TYPE', message: '必须是 WEB_PAGE 或 GIT_REPOSITORY' }]
+      );
+    }
+    if (displayName.length < 1 || displayName.length > 200) {
+      return makeError(400, 'INVALID_ARGUMENT', '资源名称长度必须在 1 到 200 之间', this.nextRequestId(), [
+        { field: 'displayName', reason: 'INVALID_LENGTH', code: 'DISPLAY_NAME_INVALID', message: '请输入 1-200 字资源名称' },
+      ]);
+    }
+
+    const now = this.nowIso();
+    let created: Resource;
+
+    if (type === 'WEB_PAGE') {
+      const url = typeof source.url === 'string' ? source.url.trim() : '';
+      if (!url || !HTTP_URI_REGEX.test(url)) {
+        return makeError(400, 'INVALID_ARGUMENT', '网页登记必须提供合法的 HTTP/HTTPS URL', this.nextRequestId(), [
+          { field: 'source.url', reason: 'INVALID_URI', code: 'WEB_URL_INVALID', message: '示例：https://example.org/doc' },
+        ]);
+      }
+      if (CREDENTIAL_IN_URI_REGEX.test(url)) {
+        return makeError(
+          400,
+          'INVALID_ARGUMENT',
+          '严禁在资源 URL 中包含用户名、密码或访问令牌凭据',
+          this.nextRequestId(),
+          [{ field: 'source.url', reason: 'CREDENTIAL_FORBIDDEN', code: 'URI_CREDENTIAL_REJECTED', message: '请移除 URL 中的凭据信息' }]
+        );
+      }
+      created = {
+        id: this.nextUuid('66666666-6666'),
+        knowledgeBaseId: kb.id,
+        spaceId: kb.spaceId,
+        type: 'WEB_PAGE',
+        displayName,
+        sourceUri: url,
+        sourceMetadata: {
+          url,
+          repositoryUrl: null,
+          branch: null,
+          revisionHint: null,
+          registrationMode: 'METADATA_ONLY',
+        },
+        status: 'REGISTERED',
+        agentSyncStatus: 'NOT_APPLICABLE',
+        latestVersion: null,
+        createdBy: ctx.actor.id,
+        createdAt: now,
+        updatedAt: now,
+        archivedAt: null,
+        deletedAt: null,
+      };
+    } else {
+      const repositoryUrl = typeof source.repositoryUrl === 'string' ? source.repositoryUrl.trim() : '';
+      const branch =
+        typeof source.branch === 'string' && source.branch.trim() ? source.branch.trim() : null;
+      const revisionHint =
+        typeof source.revisionHint === 'string' && source.revisionHint.trim()
+          ? source.revisionHint.trim()
+          : null;
+
+      if (!repositoryUrl || !HTTP_URI_REGEX.test(repositoryUrl)) {
+        return makeError(
+          400,
+          'INVALID_ARGUMENT',
+          'Git 仓库登记必须提供合法的 HTTP/HTTPS 仓库地址',
+          this.nextRequestId(),
+          [
+            {
+              field: 'source.repositoryUrl',
+              reason: 'INVALID_URI',
+              code: 'GIT_REPO_URL_INVALID',
+              message: '示例：https://example.org/org/repo.git',
+            },
+          ]
+        );
+      }
+      if (CREDENTIAL_IN_URI_REGEX.test(repositoryUrl)) {
+        return makeError(
+          400,
+          'INVALID_ARGUMENT',
+          '严禁在 Git 仓库 URL 中包含用户名、密码或 Token 凭据',
+          this.nextRequestId(),
+          [
+            {
+              field: 'source.repositoryUrl',
+              reason: 'CREDENTIAL_FORBIDDEN',
+              code: 'URI_CREDENTIAL_REJECTED',
+              message: '平台首期不支持托管私有仓库凭据，请移除 URL 内嵌凭据',
+            },
+          ]
+        );
+      }
+      if (branch && branch.length > 128) {
+        return makeError(400, 'INVALID_ARGUMENT', 'branch 长度不能超过 128 字符', this.nextRequestId());
+      }
+      if (revisionHint && revisionHint.length > 128) {
+        return makeError(400, 'INVALID_ARGUMENT', 'revisionHint 长度不能超过 128 字符', this.nextRequestId());
+      }
+
+      created = {
+        id: this.nextUuid('66666666-6666'),
+        knowledgeBaseId: kb.id,
+        spaceId: kb.spaceId,
+        type: 'GIT_REPOSITORY',
+        displayName,
+        sourceUri: repositoryUrl,
+        sourceMetadata: {
+          url: null,
+          repositoryUrl,
+          branch,
+          revisionHint,
+          registrationMode: 'METADATA_ONLY',
+        },
+        status: 'REGISTERED',
+        agentSyncStatus: 'NOT_APPLICABLE',
+        latestVersion: null,
+        createdBy: ctx.actor.id,
+        createdAt: now,
+        updatedAt: now,
+        archivedAt: null,
+        deletedAt: null,
+      };
+    }
+
+    this.resources.set(created.id, created);
+    this.recomputeKbCount(kb.id);
+    this.saveIdempotency(
+      ctx.actor.id,
+      'POST',
+      pathname,
+      ctx.idempotencyKey,
+      idem.digest,
+      201,
+      created
+    );
+    return { status: 201, body: cloneJson(created) };
+  }
+
+  private handleUploadFileResource(
+    ctx: {
+      actor: UserSummary;
+      idempotencyKey: string | null;
+      multipartUpload: ParsedMultipartUpload | null;
+    },
+    knowledgeBaseId: string
+  ): { status: number; body: unknown } {
+    if (!UUID_REGEX.test(knowledgeBaseId)) {
+      return makeError(400, 'INVALID_ARGUMENT', 'knowledgeBaseId 必须是有效 UUID', this.nextRequestId());
+    }
+    const kb = this.knowledgeBases.get(knowledgeBaseId);
+    if (!kb) {
+      return { status: 404, body: cloneJson(errorFixtures.cases.notFound404.response) };
+    }
+    const membership = this.getActiveMembership(kb.spaceId, ctx.actor.id);
+    if (!membership || membership.role === 'VIEWER') {
+      return { status: 403, body: cloneJson(errorFixtures.cases.forbidden403.response) };
+    }
+    if (kb.status === 'ARCHIVED') {
+      return { status: 422, body: cloneJson(errorFixtures.cases.invalidState422.response) };
+    }
+
+    const upload = ctx.multipartUpload;
+    if (!upload || !upload.file) {
+      return makeError(400, 'INVALID_ARGUMENT', '必须通过 multipart/form-data 提供上传文件 file', this.nextRequestId(), [
+        { field: 'file', reason: 'REQUIRED', code: 'FILE_REQUIRED', message: '请选择要上传的文档文件' },
+      ]);
+    }
+
+    const fileName = upload.fileName || upload.file.name;
+    const sizeBytes = upload.sizeBytes;
+    const pathname = `/api/v1/knowledge-bases/${knowledgeBaseId}/resources/upload`;
+    const idemPayload = {
+      fileName,
+      sizeBytes,
+      fileDigestHex: upload.fileDigestHex,
+      resourceId: upload.resourceId,
+      displayName: upload.displayName,
+      sourceRevision: upload.sourceRevision,
+    };
+    const idem = this.checkIdempotency(
+      ctx.actor.id,
+      'POST',
+      pathname,
+      ctx.idempotencyKey,
+      idemPayload
+    );
+    if ('hit' in idem) return idem.hit;
+    if ('conflict' in idem) return idem.conflict;
+
+    if (sizeBytes <= 0) {
+      return makeError(400, 'INVALID_ARGUMENT', '上传文件不能为空（0 字节）', this.nextRequestId(), [
+        { field: 'file', reason: 'EMPTY_FILE', code: 'FILE_EMPTY', message: '请选择非空文件' },
+      ]);
+    }
+
+    if (sizeBytes > MAX_UPLOAD_SIZE_BYTES) {
+      return {
+        status: 413,
+        body: cloneJson(errorFixtures.cases.payloadTooLarge413.response),
+      };
+    }
+
+    const ext = extractExtension(fileName);
+    if (!ext || !ALLOWED_UPLOAD_EXTENSIONS.includes(ext)) {
+      return {
+        status: 415,
+        body: cloneJson(errorFixtures.cases.unsupportedMediaType415.response),
+      };
+    }
+
+    const mediaType = EXTENSION_MEDIA_TYPES[ext] || upload.mediaType || 'application/octet-stream';
+    const now = this.nowIso();
+
+    if (upload.resourceId) {
+      if (!UUID_REGEX.test(upload.resourceId)) {
+        return makeError(400, 'INVALID_ARGUMENT', 'resourceId 必须是有效 UUID', this.nextRequestId());
+      }
+      const existingRes = this.resources.get(upload.resourceId);
+      if (!existingRes || existingRes.knowledgeBaseId !== kb.id) {
+        return { status: 404, body: cloneJson(errorFixtures.cases.notFound404.response) };
+      }
+      if (existingRes.type !== 'FILE') {
+        return makeError(
+          422,
+          'INVALID_STATE',
+          '仅 FILE 类型资源支持通过上传文件追加新版本',
+          this.nextRequestId()
+        );
+      }
+      if (existingRes.status === 'ARCHIVED' || existingRes.status === 'DELETED') {
+        return { status: 422, body: cloneJson(errorFixtures.cases.invalidState422.response) };
+      }
+
+      const existingVersions = this.versionsByResource.get(existingRes.id) ?? [];
+      const maxVersionNo = existingVersions.reduce((max, v) => Math.max(max, v.versionNo), 0);
+      const nextVersion: ResourceVersion = {
+        id: this.nextUuid('77777777-7777'),
+        resourceId: existingRes.id,
+        versionNo: maxVersionNo + 1,
+        fileName,
+        mediaType,
+        sizeBytes,
+        checksumSha256: upload.fileDigestHex,
+        sourceRevision: upload.sourceRevision,
+        status: 'STORED',
+        createdBy: ctx.actor.id,
+        createdAt: now,
+      };
+      this.versionsByResource.set(existingRes.id, [nextVersion, ...existingVersions]);
+
+      existingRes.displayName = upload.displayName ?? existingRes.displayName;
+      existingRes.latestVersion = cloneJson(nextVersion);
+      existingRes.status = 'STORED';
+      existingRes.agentSyncStatus = 'SYNC_PENDING_CONTRACT';
+      existingRes.updatedAt = now;
+
+      this.saveIdempotency(
+        ctx.actor.id,
+        'POST',
+        pathname,
+        ctx.idempotencyKey,
+        idem.digest,
+        201,
+        existingRes
+      );
+      return { status: 201, body: cloneJson(existingRes) };
+    }
+
+    const resourceId = this.nextUuid('66666666-6666');
+    const firstVersion: ResourceVersion = {
+      id: this.nextUuid('77777777-7777'),
+      resourceId,
+      versionNo: 1,
+      fileName,
+      mediaType,
+      sizeBytes,
+      checksumSha256: upload.fileDigestHex,
+      sourceRevision: upload.sourceRevision,
+      status: 'STORED',
+      createdBy: ctx.actor.id,
+      createdAt: now,
+    };
+    this.versionsByResource.set(resourceId, [firstVersion]);
+
+    const createdRes: Resource = {
+      id: resourceId,
+      knowledgeBaseId: kb.id,
+      spaceId: kb.spaceId,
+      type: 'FILE',
+      displayName: upload.displayName ?? fileName,
+      sourceUri: null,
+      sourceMetadata: null,
+      status: 'STORED',
+      agentSyncStatus: 'SYNC_PENDING_CONTRACT',
+      latestVersion: cloneJson(firstVersion),
+      createdBy: ctx.actor.id,
+      createdAt: now,
+      updatedAt: now,
+      archivedAt: null,
+      deletedAt: null,
+    };
+
+    this.resources.set(createdRes.id, createdRes);
+    this.recomputeKbCount(kb.id);
+    this.saveIdempotency(
+      ctx.actor.id,
+      'POST',
+      pathname,
+      ctx.idempotencyKey,
+      idem.digest,
+      201,
+      createdRes
+    );
+    return { status: 201, body: cloneJson(createdRes) };
+  }
+
+  private handleGetResource(
+    actorId: string,
+    resourceId: string
+  ): { status: number; body: unknown } {
+    if (!UUID_REGEX.test(resourceId)) {
+      return makeError(400, 'INVALID_ARGUMENT', 'resourceId 必须是有效 UUID', this.nextRequestId());
+    }
+    const res = this.resources.get(resourceId);
+    if (!res) {
+      return { status: 404, body: cloneJson(errorFixtures.cases.notFound404.response) };
+    }
+    const membership = this.getActiveMembership(res.spaceId, actorId);
+    if (!membership) {
+      return { status: 403, body: cloneJson(errorFixtures.cases.forbidden403.response) };
+    }
+    return { status: 200, body: cloneJson(res) };
+  }
+
+  private handleUpdateResource(
+    actorId: string,
+    resourceId: string,
+    body: unknown
+  ): { status: number; body: unknown } {
+    if (!UUID_REGEX.test(resourceId)) {
+      return makeError(400, 'INVALID_ARGUMENT', 'resourceId 必须是有效 UUID', this.nextRequestId());
+    }
+    const res = this.resources.get(resourceId);
+    if (!res) {
+      return { status: 404, body: cloneJson(errorFixtures.cases.notFound404.response) };
+    }
+    const membership = this.getActiveMembership(res.spaceId, actorId);
+    if (!membership || membership.role === 'VIEWER') {
+      return { status: 403, body: cloneJson(errorFixtures.cases.forbidden403.response) };
+    }
+    if (res.status === 'DELETED') {
+      return { status: 422, body: cloneJson(errorFixtures.cases.invalidState422.response) };
+    }
+
+    const patch = (body ?? {}) as UpdateResourceRequest;
+    if (patch.displayName === undefined && patch.status === undefined) {
+      return makeError(
+        400,
+        'INVALID_ARGUMENT',
+        '至少需要提供 displayName 或 status 更新字段',
+        this.nextRequestId()
+      );
+    }
+
+    if (patch.displayName !== undefined) {
+      const trimmed = typeof patch.displayName === 'string' ? patch.displayName.trim() : '';
+      if (trimmed.length < 1 || trimmed.length > 200) {
+        return makeError(400, 'INVALID_ARGUMENT', '资源名称长度必须在 1 到 200 之间', this.nextRequestId());
+      }
+      res.displayName = trimmed;
+    }
+
+    const now = this.nowIso();
+    if (patch.status !== undefined) {
+      if (
+        typeof patch.status !== 'string' ||
+        !VALID_RESOURCE_PATCH_STATUSES.includes(patch.status as ResourcePatchStatus)
+      ) {
+        return makeError(400, 'INVALID_ARGUMENT', 'status 枚举值不合法', this.nextRequestId());
+      }
+      if (patch.status === 'ARCHIVED') {
+        res.status = 'ARCHIVED';
+        res.archivedAt = now;
+      } else {
+        // Restore active state appropriate for the resource type
+        res.status = res.type === 'FILE' ? 'STORED' : 'REGISTERED';
+        res.archivedAt = null;
+      }
+    }
+
+    res.updatedAt = now;
+    return { status: 200, body: cloneJson(res) };
+  }
+
+  private handleDeleteResource(
+    actorId: string,
+    resourceId: string
+  ): { status: number; body: unknown } {
+    if (!UUID_REGEX.test(resourceId)) {
+      return makeError(400, 'INVALID_ARGUMENT', 'resourceId 必须是有效 UUID', this.nextRequestId());
+    }
+    const res = this.resources.get(resourceId);
+    if (!res) {
+      return { status: 404, body: cloneJson(errorFixtures.cases.notFound404.response) };
+    }
+    const membership = this.getActiveMembership(res.spaceId, actorId);
+    if (!membership || membership.role === 'VIEWER') {
+      return { status: 403, body: cloneJson(errorFixtures.cases.forbidden403.response) };
+    }
+    if (res.status === 'DELETED') {
+      return { status: 200, body: cloneJson(res) };
+    }
+
+    const now = this.nowIso();
+    res.status = 'DELETED';
+    res.deletedAt = now;
+    res.updatedAt = now;
+    if (res.latestVersion) {
+      res.latestVersion.status = 'DELETED';
+    }
+    const versions = this.versionsByResource.get(res.id) ?? [];
+    for (const v of versions) {
+      v.status = 'DELETED';
+    }
+    this.recomputeKbCount(res.knowledgeBaseId);
+    return { status: 200, body: cloneJson(res) };
+  }
+
+  private handleListResourceVersions(
+    actorId: string,
+    resourceId: string,
+    url: URL
+  ): { status: number; body: unknown } {
+    if (!UUID_REGEX.test(resourceId)) {
+      return makeError(400, 'INVALID_ARGUMENT', 'resourceId 必须是有效 UUID', this.nextRequestId());
+    }
+    const res = this.resources.get(resourceId);
+    if (!res) {
+      return { status: 404, body: cloneJson(errorFixtures.cases.notFound404.response) };
+    }
+    const membership = this.getActiveMembership(res.spaceId, actorId);
+    if (!membership) {
+      return { status: 403, body: cloneJson(errorFixtures.cases.forbidden403.response) };
+    }
+
+    const pag = this.parsePagination(url);
+    if ('error' in pag) {
+      return pag.error;
+    }
+
+    const versions = (this.versionsByResource.get(resourceId) ?? []).map((v) => cloneJson(v));
+    const paged: ResourceVersionListResponse = this.paginate(versions, pag.page, pag.pageSize);
+    return { status: 200, body: paged };
   }
 }

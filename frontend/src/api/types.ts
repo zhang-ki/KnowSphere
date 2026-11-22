@@ -25,8 +25,28 @@ export type AddSpaceMemberRequest = components['schemas']['AddSpaceMemberRequest
 export type UpdateSpaceMemberRequest = components['schemas']['UpdateSpaceMemberRequest'];
 export type SpaceMemberListResponse = components['schemas']['SpaceMemberListResponse'];
 
+export type KnowledgeBaseStatus = components['schemas']['KnowledgeBaseStatus'];
+export type KnowledgeBase = components['schemas']['KnowledgeBase'];
+export type CreateKnowledgeBaseRequest = components['schemas']['CreateKnowledgeBaseRequest'];
+export type UpdateKnowledgeBaseRequest = components['schemas']['UpdateKnowledgeBaseRequest'];
 export type KnowledgeBaseListResponse = components['schemas']['KnowledgeBaseListResponse'];
+
+export type ResourceType = components['schemas']['ResourceType'];
+export type RegisterableResourceType = components['schemas']['RegisterableResourceType'];
+export type ResourceStatus = components['schemas']['ResourceStatus'];
+export type ResourcePatchStatus = components['schemas']['ResourcePatchStatus'];
+export type ResourceVersionStatus = components['schemas']['ResourceVersionStatus'];
+export type AgentSyncStatus = components['schemas']['AgentSyncStatus'];
+export type ResourceSourceSpecInput = components['schemas']['ResourceSourceSpecInput'];
+export type ResourceSourceMetadata = components['schemas']['ResourceSourceMetadata'];
+export type ResourceVersion = components['schemas']['ResourceVersion'];
+export type ResourceVersionListResponse = components['schemas']['ResourceVersionListResponse'];
+export type Resource = components['schemas']['Resource'];
+export type RegisterResourceRequest = components['schemas']['RegisterResourceRequest'];
+export type UploadFileResourceMultipart = components['schemas']['UploadFileResourceMultipart'];
+export type UpdateResourceRequest = components['schemas']['UpdateResourceRequest'];
 export type ResourceListResponse = components['schemas']['ResourceListResponse'];
+
 export type SessionListResponse = components['schemas']['SessionListResponse'];
 export type TaskListResponse = components['schemas']['TaskListResponse'];
 

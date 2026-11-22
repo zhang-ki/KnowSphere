@@ -31,25 +31,32 @@ export function resolveBaseUrl(explicitBaseUrl?: string): string {
   return 'http://localhost';
 }
 
-export function createPlatformClient(config: ApiClientConfig): PlatformFetchClient {
-  const baseUrl = resolveBaseUrl(config.baseUrl);
-
+export function createFetchAdapter(config: ApiClientConfig): typeof globalThis.fetch {
   if (config.mode === 'mock') {
     if (!config.mockFetch) {
       throw new Error('Mock mode requires a mockFetch adapter.');
     }
-    return createClient<paths>({
-      baseUrl,
-      fetch: config.mockFetch,
-    });
+    return config.mockFetch;
   }
 
-  const liveFetch: typeof globalThis.fetch = async (input, init) => {
+  return async (input, init) => {
     const req = input instanceof Request ? input : new Request(input, init);
     const headers = new Headers(req.headers);
     const token = config.getLiveBearerToken ? config.getLiveBearerToken() : null;
     if (token && !headers.has('Authorization')) {
       headers.set('Authorization', `Bearer ${token}`);
+    }
+    const attachedFormData = (req as unknown as { __ksMultipartFormData?: FormData })
+      .__ksMultipartFormData;
+    if (attachedFormData) {
+      headers.delete('content-type');
+      return globalThis.fetch(req.url, {
+        method: req.method,
+        headers,
+        body: attachedFormData,
+        credentials: 'include',
+        signal: req.signal,
+      });
     }
     const nextReq = new Request(req, {
       headers,
@@ -57,9 +64,14 @@ export function createPlatformClient(config: ApiClientConfig): PlatformFetchClie
     });
     return globalThis.fetch(nextReq);
   };
+}
+
+export function createPlatformClient(config: ApiClientConfig): PlatformFetchClient {
+  const baseUrl = resolveBaseUrl(config.baseUrl);
+  const fetchAdapter = createFetchAdapter(config);
 
   return createClient<paths>({
     baseUrl,
-    fetch: liveFetch,
+    fetch: fetchAdapter,
   });
 }

@@ -111,7 +111,7 @@ export function DashboardPage(): React.ReactElement {
           模块导航与批次数边界说明
         </h2>
         <p className={styles.pageSubtitle}>
-          B02 交付平台应用壳、身份/空间上下文切换、组织与空间成员管理；知识库与资源目录将在 B04 接入，会话/任务与 SSE 事件流将在 B06 接入。KnowledgeWeaver 外部协议当前为 <code>NONE/TBD</code>。
+          B02 交付平台应用壳、身份/空间上下文切换、组织与空间成员管理；B04 交付空间下知识库目录、资源列表/筛选/详情、公开网页与 Git 仓库元数据登记、受控文件上传与版本历史/归档/逻辑删除；会话/任务与 SSE 事件流将在 B06 接入。KnowledgeWeaver 外部协议当前为 <code>NONE/TBD</code>。
         </p>
         <div className={styles.itemActions}>
           <Link to="/organizations" className={styles.btnSecondary}>

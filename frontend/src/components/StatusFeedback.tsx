@@ -60,6 +60,9 @@ export function ErrorAlert({
   const isUnauth = error.code === 'UNAUTHENTICATED' || error.status === 401;
   const isForbidden = error.code === 'FORBIDDEN' || error.status === 403;
   const isConflict = error.code === 'CONFLICT' || error.status === 409;
+  const isTooLarge = error.code === 'PAYLOAD_TOO_LARGE' || error.status === 413;
+  const isUnsupportedMedia = error.code === 'UNSUPPORTED_MEDIA_TYPE' || error.status === 415;
+  const isInvalidState = error.code === 'INVALID_STATE' || error.status === 422;
 
   let heading = `请求失败 (${error.status})`;
   if (isUnauth) {
@@ -70,9 +73,20 @@ export function ErrorAlert({
     heading = '请求冲突（409）';
   } else if (error.code === 'NOT_FOUND' || error.status === 404) {
     heading = '目标对象不存在或不可见（404）';
+  } else if (isTooLarge) {
+    heading = '上传文件过大（413）';
+  } else if (isUnsupportedMedia) {
+    heading = '不支持的文件类型（415）';
+  } else if (isInvalidState) {
+    heading = '实体状态不允许该操作（422）';
+  } else if (error.code === 'DEPENDENCY_UNAVAILABLE' || error.status === 503) {
+    heading = '平台依赖或网络服务暂不可用（503）';
   }
 
-  const alertClass = isConflict ? `${styles.alert} ${styles.alertWarning}` : styles.alert;
+  const alertClass =
+    isConflict || isTooLarge || isUnsupportedMedia || isInvalidState
+      ? `${styles.alert} ${styles.alertWarning}`
+      : styles.alert;
 
   return (
     <div
@@ -85,7 +99,13 @@ export function ErrorAlert({
             ? 'error-forbidden'
             : isConflict
               ? 'error-conflict'
-              : 'error-response'
+              : isTooLarge
+                ? 'error-payload-too-large'
+                : isUnsupportedMedia
+                  ? 'error-unsupported-media-type'
+                  : isInvalidState
+                    ? 'error-invalid-state'
+                    : 'error-response'
       }
     >
       <div className={styles.alertHeader}>

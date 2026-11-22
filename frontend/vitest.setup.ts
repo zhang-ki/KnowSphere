@@ -50,6 +50,20 @@ const PatchedRequest = new Proxy(NativeRequest, {
         value: effectiveSignal,
         configurable: true,
       });
+      if (typeof input === 'object' && input !== null && '__ksMultipartUploadMeta' in input) {
+        Object.defineProperty(req, '__ksMultipartUploadMeta', {
+          value: (input as unknown as { __ksMultipartUploadMeta?: unknown }).__ksMultipartUploadMeta,
+          enumerable: false,
+          configurable: true,
+        });
+      }
+      if (typeof input === 'object' && input !== null && '__ksMultipartFormData' in input) {
+        Object.defineProperty(req, '__ksMultipartFormData', {
+          value: (input as unknown as { __ksMultipartFormData?: unknown }).__ksMultipartFormData,
+          enumerable: false,
+          configurable: true,
+        });
+      }
       return req;
     }
   },
