@@ -1,8 +1,10 @@
 import React from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router';
+import { logoutSession } from '../api/authApi';
 import { MOCK_PERSONA_OPTIONS, type MockPersonaId } from '../api/mockServer';
 import { useAppContext } from '../context/AppContext';
 import styles from './AppShell.module.css';
+import { AuthPanel } from './AuthPanel';
 import { ErrorAlert, LoadingSkeleton } from './StatusFeedback';
 
 export function AppShell(): React.ReactElement {
@@ -10,7 +12,6 @@ export function AppShell(): React.ReactElement {
     mode,
     persona,
     setPersona,
-    liveBearerToken,
     setLiveBearerToken,
     actorState,
     refreshActor,
@@ -99,25 +100,27 @@ export function AppShell(): React.ReactElement {
               </div>
             ) : (
               <div className={styles.controlGroup}>
-                <label htmlFor="live-token-input" className={styles.controlLabel}>
-                  Bearer Token（可选，默认使用 Session Cookie）
-                </label>
+                <span className={styles.controlLabel}>账号会话</span>
                 <div className={styles.liveAuthRow}>
-                  <input
-                    id="live-token-input"
-                    type="password"
-                    className={styles.tokenInput}
-                    placeholder="Bearer access token..."
-                    value={liveBearerToken}
-                    onChange={(e) => setLiveBearerToken(e.target.value)}
-                  />
-                  <button
-                    type="button"
-                    className={styles.refreshBtn}
-                    onClick={() => void refreshActor()}
-                  >
-                    连接
-                  </button>
+                  {currentUser ? (
+                    <>
+                      <span>{currentUser.email || currentUser.displayName}</span>
+                      <button
+                        type="button"
+                        className={styles.refreshBtn}
+                        onClick={() => {
+                          setLiveBearerToken('');
+                          void logoutSession().finally(() => {
+                            void refreshActor();
+                          });
+                        }}
+                      >
+                        退出登录
+                      </button>
+                    </>
+                  ) : (
+                    <span>请在下方面板注册或登录</span>
+                  )}
                 </div>
               </div>
             )}
@@ -210,7 +213,11 @@ export function AppShell(): React.ReactElement {
       </header>
 
       <main id="main-content" className={styles.main} tabIndex={-1}>
-        {actorState.status === 'error' && actorState.error ? (
+        {mode === 'live' &&
+        actorState.status === 'error' &&
+        actorState.error?.code === 'UNAUTHENTICATED' ? (
+          <AuthPanel onAuthenticated={() => void refreshActor()} />
+        ) : actorState.status === 'error' && actorState.error ? (
           <ErrorAlert
             error={actorState.error}
             onRecoverAuth={mode === 'mock' ? () => setPersona('alice') : () => void refreshActor()}
@@ -227,7 +234,7 @@ export function AppShell(): React.ReactElement {
         KnowSphere Platform API <code>KS-PLATFORM-API-v1.0-DRAFT</code> ·{' '}
         {mode === 'mock'
           ? 'Mock 模式（基于 contracts/platform/fixtures，未连接真实后端与 KnowledgeWeaver）'
-          : 'Live 模式（KnowledgeWeaver 外部集成待 B08 契约冻结）'}
+          : 'Live 模式（邮箱注册登录 + KnowledgeWeaver kw-external-v1）'}
       </footer>
     </div>
   );

@@ -1,5 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router';
+import {
+  createOrgInvitation,
+  listOrgInvitations,
+  type OrgInvitationItem,
+} from '../api/authApi';
 import { isAbortError, PlatformApiError, toPlatformApiError } from '../api/errors';
 import type { Organization, SpaceListResponse, SpaceStatus } from '../api/types';
 import { Pagination } from '../components/Pagination';
@@ -18,12 +23,20 @@ interface OrgDetailState {
 
 export function OrganizationDetailPage(): React.ReactElement {
   const { organizationId = '' } = useParams<{ organizationId: string }>();
-  const { api, persona, selectSpace } = useAppContext();
+  const { mode, api, persona, selectSpace } = useAppContext();
 
   const [statusFilter, setStatusFilter] = useState<'ALL' | SpaceStatus>('ALL');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
   const [reloadTick, setReloadTick] = useState(0);
+  const [inviteEmail, setInviteEmail] = useState('');
+  const [inviteOrgRole, setInviteOrgRole] = useState<'MEMBER' | 'ADMIN'>('MEMBER');
+  const [inviteSpaceId, setInviteSpaceId] = useState('');
+  const [inviteSpaceRole, setInviteSpaceRole] = useState<'CONTRIBUTOR' | 'EDITOR' | 'VIEWER' | 'ADMIN'>('CONTRIBUTOR');
+  const [inviting, setInviting] = useState(false);
+  const [inviteMsg, setInviteMsg] = useState<string | null>(null);
+  const [inviteErr, setInviteErr] = useState<string | null>(null);
+  const [invitations, setInvitations] = useState<OrgInvitationItem[]>([]);
 
   const requestKey = `${persona}:${organizationId}:${statusFilter}:${page}:${pageSize}:${reloadTick}`;
   const [state, setState] = useState<OrgDetailState>({
@@ -41,6 +54,47 @@ export function OrganizationDetailPage(): React.ReactElement {
   useEffect(() => {
     setPage(1);
   }, [organizationId]);
+
+  useEffect(() => {
+    if (mode !== 'live' || !organizationId) {
+      return;
+    }
+    listOrgInvitations(organizationId)
+      .then((rows) => setInvitations(rows))
+      .catch(() => {
+        // Non-critical in read-only or mock states
+      });
+  }, [mode, organizationId, reloadTick]);
+
+  const handleSendInvite = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setInviteMsg(null);
+    setInviteErr(null);
+    if (!inviteEmail.trim()) {
+      setInviteErr('请输入被邀请成员的邮箱');
+      return;
+    }
+    setInviting(true);
+    try {
+      const created = await createOrgInvitation(organizationId, {
+        email: inviteEmail.trim(),
+        orgRole: inviteOrgRole,
+        spaceId: inviteSpaceId || null,
+        spaceRole: inviteSpaceId ? inviteSpaceRole : null,
+      });
+      setInviteEmail('');
+      setInviteMsg(
+        created.status === 'ACCEPTED'
+          ? `已直接将 ${created.email} 加入组织`
+          : `已向 ${created.email} 发送组织邀请（对方用该邮箱注册后将自动加入）`
+      );
+      setInvitations((prev) => [created, ...prev]);
+    } catch (err) {
+      setInviteErr(toPlatformApiError(err).message);
+    } finally {
+      setInviting(false);
+    }
+  };
 
   useEffect(() => {
     const controller = new AbortController();
@@ -256,6 +310,77 @@ export function OrganizationDetailPage(): React.ReactElement {
           </>
         )}
       </section>
+
+      {mode === 'live' ? (
+        <section className={styles.sectionCard} aria-label="邮箱邀请组织成员">
+          <h2 className={styles.sectionTitle}>通过邮箱邀请成员加入组织与团队空间</h2>
+          <form onSubmit={(e) => void handleSendInvite(e)} className={styles.formStack}>
+            {inviteErr ? <p role="alert">{inviteErr}</p> : null}
+            {inviteMsg ? <p role="status">{inviteMsg}</p> : null}
+            <div className={styles.filterRow}>
+              <input
+                type="email"
+                required
+                placeholder="成员 QQ 邮箱，例如 friend@qq.com"
+                value={inviteEmail}
+                onChange={(e) => setInviteEmail(e.target.value)}
+              />
+              <select
+                aria-label="组织角色"
+                value={inviteOrgRole}
+                onChange={(e) => setInviteOrgRole(e.target.value as 'MEMBER' | 'ADMIN')}
+              >
+                <option value="MEMBER">组织成员 (MEMBER)</option>
+                <option value="ADMIN">组织管理员 (ADMIN)</option>
+              </select>
+              <select
+                aria-label="同时加入团队空间"
+                value={inviteSpaceId}
+                onChange={(e) => setInviteSpaceId(e.target.value)}
+              >
+                <option value="">仅加入组织（不指定空间）</option>
+                {spaces.items.map((sp) => (
+                  <option key={sp.id} value={sp.id}>
+                    同时加入：{sp.name}
+                  </option>
+                ))}
+              </select>
+              {inviteSpaceId ? (
+                <select
+                  aria-label="空间角色"
+                  value={inviteSpaceRole}
+                  onChange={(e) =>
+                    setInviteSpaceRole(
+                      e.target.value as 'CONTRIBUTOR' | 'EDITOR' | 'VIEWER' | 'ADMIN'
+                    )
+                  }
+                >
+                  <option value="CONTRIBUTOR">CONTRIBUTOR</option>
+                  <option value="EDITOR">EDITOR</option>
+                  <option value="VIEWER">VIEWER</option>
+                  <option value="ADMIN">ADMIN</option>
+                </select>
+              ) : null}
+              <button type="submit" className={styles.btnPrimary} disabled={inviting}>
+                {inviting ? '邀请中...' : '发送邀请'}
+              </button>
+            </div>
+          </form>
+          {invitations.length > 0 ? (
+            <div className={styles.listStack}>
+              {invitations.map((inv) => (
+                <article className={styles.itemCard} key={inv.id}>
+                  <div className={styles.itemMain}>
+                    <strong>{inv.email}</strong> · 组织角色：<code>{inv.orgRole}</code>
+                    {inv.spaceRole ? ` · 空间角色：${inv.spaceRole}` : ''} · 状态：
+                    <code>{inv.status}</code>
+                  </div>
+                </article>
+              ))}
+            </div>
+          ) : null}
+        </section>
+      ) : null}
     </div>
   );
 }

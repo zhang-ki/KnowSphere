@@ -85,7 +85,7 @@ public class OutboxService {
         return Optional.of(outboxMessageRepository.saveAndFlush(message));
     }
 
-    @Transactional
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public Optional<OutboxMessageEntity> markPublishFailure(
             UUID outboxMessageId,
             String errorSummary,

@@ -26,9 +26,9 @@ class FlywayMigrationIntegrationTest {
     private JdbcTemplate jdbcTemplate;
 
     @Test
-    void flywayAppliesV1ThroughV3AndCreatesOnlyKnowSpherePlatformTables() {
+    void flywayAppliesV1ThroughV4AndCreatesOnlyKnowSpherePlatformTables() {
         assertThat(flyway.info().current()).isNotNull();
-        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("3");
+        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("4");
 
         List<String> tables = jdbcTemplate.queryForList(
                 "SELECT LOWER(table_name) FROM information_schema.tables WHERE LOWER(table_schema) = 'public'",
@@ -54,7 +54,11 @@ class FlywayMigrationIntegrationTest {
                 "task_results",
                 "result_references",
                 "outbox_messages",
-                "inbox_receipts"
+                "inbox_receipts",
+                "user_credentials",
+                "email_verification_codes",
+                "auth_sessions",
+                "organization_invitations"
         );
         assertThat(tables).doesNotContain(
                 "documents",

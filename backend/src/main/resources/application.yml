@@ -45,6 +45,22 @@ knowsphere:
     inbound-queue: ${KNOWSPHERE_MESSAGING_INBOUND_QUEUE:}
     dead-letter-queue: ${KNOWSPHERE_MESSAGING_DLQ:}
     consumer-max-deliveries: 3
+  auth:
+    cookie-name: ${KNOWSPHERE_AUTH_COOKIE_NAME:ks_session}
+    cookie-secure: ${KNOWSPHERE_AUTH_COOKIE_SECURE:false}
+    session-ttl-hours: ${KNOWSPHERE_AUTH_SESSION_TTL_HOURS:168}
+    code-ttl-seconds: ${KNOWSPHERE_AUTH_CODE_TTL_SECONDS:600}
+    code-cooldown-seconds: ${KNOWSPHERE_AUTH_CODE_COOLDOWN_SECONDS:60}
+    max-login-failures: 5
+    lockout-minutes: 15
+    smtp:
+      enabled: ${KNOWSPHERE_AUTH_SMTP_ENABLED:false}
+      host: ${KNOWSPHERE_AUTH_SMTP_HOST:smtp.qq.com}
+      port: ${KNOWSPHERE_AUTH_SMTP_PORT:465}
+      ssl: ${KNOWSPHERE_AUTH_SMTP_SSL:true}
+      username: ${KNOWSPHERE_AUTH_SMTP_USERNAME:}
+      password: ${KNOWSPHERE_AUTH_SMTP_PASSWORD:}
+      from: ${KNOWSPHERE_AUTH_SMTP_FROM:}
 
 server:
   error:
@@ -54,6 +70,9 @@ server:
     include-message: never
 
 management:
+  health:
+    rabbit:
+      enabled: ${KNOWSPHERE_MESSAGING_ENABLED:false}
   endpoints:
     web:
       exposure:

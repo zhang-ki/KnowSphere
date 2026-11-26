@@ -1,7 +1,7 @@
-# KnowledgeWeaver 接口契约占位
+# KnowledgeWeaver 接口契约
 
-此目录预留给 KnowSphere 与 KnowledgeWeaver 双方评审并冻结后的接口契约。本文件不是接口规范，不构成已同意的消息协议。
+本目录保存 KnowSphere 与 KnowledgeWeaver 双方确认的跨项目集成契约：
 
-当前所有项均为 TBD：URL、队列/交换机/路由键、字段、消息 schema、鉴权、租户授权、资源和文件引用、任务生命周期、进度、取消、结果与错误格式。
-
-正式契约须有双方确认的版本号、兼容策略、示例消息、契约测试样例、联调环境和回滚方案。未经评审的草稿必须显式标记为草案，不得供生产服务依赖。
+- 正式契约：**[kw-external-v1.md](kw-external-v1.md)**（版本 `kw-external-v1`，状态 `CONFIRMED_BOTH`）。
+- 通信方式：RabbitMQ (`knowsphere.agent.exchange`、`kw.commands`、`knowsphere.agent.events`、`knowsphere.agent.dlq`)。
+- 租户与空间隔离：`spaceId`（UUID）1:1 映射为规范化小写 UUID `corpus_id`（非 UUID 测试标识按 `uuid5(NAMESPACE_URL, "knowsphere:space:" + spaceId)` 确定性映射）。

@@ -2,18 +2,20 @@
 
 KnowSphere 面向个人和团队，提供知识空间、知识库、资源目录、权限、任务、会话和结果管理。PDF、DOCX、Markdown、网页资料和代码仓库都可作为知识来源，代码仓库只是其中之一。知识解析、索引、检索和推理由独立的 Python KnowledgeWeaver Agent 负责。
 
-本项目包含独立的 Spring Boot 后端（`backend/`）、React/TypeScript 前端（`frontend/`）与平台 OpenAPI 契约（`contracts/platform/openapi-v1.yaml`，`KS-PLATFORM-API-v1.0-DRAFT`）。KnowledgeWeaver 可单独运行，也可在未来通过 RabbitMQ 适配边界接入。当前 KnowledgeWeaver 外部协议（接口字段、消息 schema、鉴权、结果格式、进度和取消语义）尚未冻结，均为 `NONE/TBD`；平台 MVP 默认通过 `FakeAgentPort`（显式标注 `FAKE_AGENT_MOCK` / `MOCK_PLACEHOLDER`）运行。
+本项目包含独立的 Spring Boot 后端（`backend/`）、React/TypeScript 前端（`frontend/`）与平台 OpenAPI 契约（`contracts/platform/openapi-v1.yaml`，`KS-PLATFORM-API-v1.0-DRAFT`）。KnowledgeWeaver 可单独运行，也可通过已确认的 `kw-external-v1` RabbitMQ 异步消息契约（见 `contracts/knowledgeweaver/kw-external-v1.md`）与 KnowSphere 联调；未接入外部 Agent 时，平台默认可通过 `FakeAgentPort`（显式标注 `FAKE_AGENT_MOCK` / `MOCK_PLACEHOLDER`）独立运行。
 
-> **当前交付状态**：`PLATFORM_MVP_READY + KW_INTEGRATION_PENDING`（平台 B00–B07/B09 独立验收路径就绪；B08 KnowledgeWeaver Adapter 仍处于 `BLOCKED_EXTERNAL`）。
+> **当前交付与边界说明**：
+> - 平台 B00–B07/B09 与邮箱验证码注册/登录（Flyway V1–V4）已就绪，RabbitMQ `kw-external-v1` 任务派发与结果回传链路已实机验证通过。
+> - **已知边界**：KnowSphere 中上传的资源当前仍标记为 `SYNC_PENDING_CONTRACT`（网页与 Git 为元数据登记），尚未实现自动同步入 KnowledgeWeaver 索引以及 `knowledgeBaseIds -> source_ids` 的范围映射过滤。
 
 KnowSphere 不是学习管理系统，也不是 FlowPilot 工作流平台；不照搬 DAG 引擎、GitHub 尽调、审批系统或复杂 Worker 调度。
 
 ## 项目目录
 
-- `backend/`：Spring Boot 3.4.5（Java 21）模块化单体平台后端与 Flyway V1–V3 迁移。
+- `backend/`：Spring Boot 3.4.5（Java 21）模块化单体平台后端与 Flyway V1–V4 迁移。
 - `frontend/`：React 19 + TypeScript + Vite 前端工作台（支持 `mock` 与 `live` 双模式）。
 - `contracts/platform/`：冻结平台 OpenAPI v1 契约与共享 JSON fixtures。
-- `contracts/knowledgeweaver/`：双方冻结接口契约前的占位说明（当前 `NONE/TBD`）。
+- `contracts/knowledgeweaver/`：双方已确认的 `kw-external-v1` RabbitMQ 集成契约（`CONFIRMED_BOTH`）。
 - `deploy/`、`compose.yaml`、`.env.example`、`scripts/`：本地 Docker Compose、Nginx SSE 反代、健康检查与备份恢复脚本。
 - `docs/`：立项文档（`01`–`07`）、开发计划/交付记录与运维文档（`docs/operations/`）。
 
@@ -34,5 +36,5 @@ KnowSphere 不是学习管理系统，也不是 FlowPilot 工作流平台；不�
 | [05 开发路线图](docs/05-开发路线图.md) | 阶段、依赖、交付、验收和风险 |
 | [06 数据模型与领域边界](docs/06-数据模型与领域边界.md) | 平台实体、字段建议和数据所有权 |
 | [07 MQ集成预留设计](docs/07-MQ集成预留设计.md) | Outbox、幂等、重试、DLQ 和候选 envelope |
-| [KnowledgeWeaver 契约占位](contracts/knowledgeweaver/README.md) | 适配契约待决项 |
+| [KnowledgeWeaver 集成契约](contracts/knowledgeweaver/README.md) | `kw-external-v1` 契约索引与边界说明 |
 | [KnowledgeWeaver 接口对齐矩阵](docs/integration/KNOWLEDGEWEAVER_CONTRACT_ALIGNMENT.md) | 12 域对齐事实、决策与 B08 解锁门槛 |

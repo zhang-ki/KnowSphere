@@ -1,5 +1,6 @@
 package com.knowsphere.agent;
 
+import com.knowsphere.messaging.OutboxRelayService;
 import com.knowsphere.resource.ResourceRepository;
 import com.knowsphere.resource.ResourceVersionRepository;
 import com.knowsphere.task.TaskKnowledgeBaseRepository;
@@ -37,11 +38,15 @@ public class AgentConfiguration {
     @Primary
     public AgentPort agentPort(
             AgentProperties properties,
-            FakeAgentPort fakeAgentPort
+            FakeAgentPort fakeAgentPort,
+            OutboxRelayService outboxRelayService
     ) {
         String mode = properties.getMode() == null ? "fake" : properties.getMode().trim().toLowerCase();
         if ("unbound".equals(mode)) {
             return new UnboundAgentPort();
+        }
+        if ("knowledgeweaver".equals(mode) || "real".equals(mode)) {
+            return new KnowledgeWeaverAgentPort(outboxRelayService);
         }
         return fakeAgentPort;
     }

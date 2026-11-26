@@ -538,7 +538,7 @@ public class TaskService {
         taskEventRepository.saveAndFlush(initialEvent);
 
         // Persist Transactional OutboxMessage in the exact same database transaction.
-        // Payload remains platform-internal and opaque (no fake KnowledgeWeaver wire schema).
+        // Payload remains platform-internal and opaque (no raw question/secret persisted in outbox).
         OutboxMessageEntity outboxMessage = outboxService.enqueueInTransaction(
                 AGGREGATE_TYPE_TASK,
                 taskId,
@@ -553,7 +553,7 @@ public class TaskService {
                         "operation", validated.operation().name(),
                         "knowledgeBaseCount", validated.knowledgeBaseIds().size(),
                         "executionMode", executionMode.name(),
-                        "agentContractStatus", "NONE/TBD"
+                        "agentContractStatus", executionMode == ExecutionMode.KNOWLEDGEWEAVER ? "CONFIRMED_BOTH" : "NONE/TBD"
                 )
         );
 

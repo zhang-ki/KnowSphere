@@ -5,8 +5,9 @@ import java.time.Instant;
 import java.util.UUID;
 
 /**
- * KnowSphere platform-side, versioned envelope. This is NOT a KnowledgeWeaver wire protocol:
- * contractStatus stays NONE/TBD until a joint contract is agreed and hash-pinned.
+ * KnowSphere platform-side, versioned envelope.
+ * Platform-only/mock outbox records default to {@code NONE/TBD}; {@link RabbitMqOutboxTransport} stamps
+ * {@code CONFIRMED_BOTH} on the wire when publishing under {@code contracts/knowledgeweaver/kw-external-v1.md}.
  */
 public record PlatformMessageEnvelope(
         String schemaVersion,
@@ -24,6 +25,7 @@ public record PlatformMessageEnvelope(
 ) {
     public static final String SCHEMA_VERSION = "ks-platform-msg-v1";
     public static final String CONTRACT_STATUS = "NONE/TBD";
+    public static final String CONTRACT_STATUS_CONFIRMED_BOTH = "CONFIRMED_BOTH";
 
     public static PlatformMessageEnvelope from(OutboxMessageEntity m) {
         return new PlatformMessageEnvelope(

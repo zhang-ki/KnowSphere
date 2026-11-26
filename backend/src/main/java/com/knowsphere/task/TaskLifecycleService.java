@@ -18,6 +18,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -72,7 +73,7 @@ public class TaskLifecycleService {
      * Records broker publish confirmation -> transitions QUEUED to DISPATCHED only.
      * Never claims the remote agent has accepted or started running.
      */
-    @Transactional
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public TaskTransitionOutcome recordBrokerPublishConfirmation(
             UUID taskId,
             UUID outboxMessageId,

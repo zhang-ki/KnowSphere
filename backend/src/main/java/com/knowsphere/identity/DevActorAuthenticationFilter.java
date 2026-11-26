@@ -45,6 +45,15 @@ public class DevActorAuthenticationFilter extends OncePerRequestFilter {
     ) throws ServletException, IOException {
         if (SecurityContextHolder.getContext().getAuthentication() == null) {
             String rawSubject = request.getHeader(HEADER_SUBJECT);
+            if (rawSubject == null) {
+                String authHeader = request.getHeader("Authorization");
+                if (authHeader != null && authHeader.regionMatches(true, 0, "Bearer ", 0, 7)) {
+                    String bearer = authHeader.substring(7).trim();
+                    if (bearer.startsWith("oidc|") || bearer.startsWith("dev:")) {
+                        rawSubject = bearer;
+                    }
+                }
+            }
             if (rawSubject != null) {
                 String subject = rawSubject.trim();
                 if (subject.isEmpty() || subject.length() > MAX_SUBJECT_LENGTH) {

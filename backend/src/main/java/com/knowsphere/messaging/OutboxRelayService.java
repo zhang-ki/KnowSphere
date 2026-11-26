@@ -30,6 +30,7 @@ public class OutboxRelayService {
     private final TaskLifecycleService taskLifecycleService;
     private final MessagingMetrics metrics;
     private final Clock clock;
+    private final Object relayLock = new Object();
 
     @org.springframework.beans.factory.annotation.Autowired
     public OutboxRelayService(
@@ -65,39 +66,41 @@ public class OutboxRelayService {
         if (!props.isEnabled() || !transport.isEnabled()) {
             return new RelayRunSummary(true, 0, 0, 0, 0);
         }
-        Instant now = clock.instant();
-        List<OutboxMessageEntity> due = findDue(now);
-        int attempted = 0, confirmed = 0, retry = 0, dead = 0;
-        for (OutboxMessageEntity m : due) {
-            if (attempted >= Math.max(1, props.getBatchSize())) {
-                break;
-            }
-            attempted++;
-            PublishResult result = publishSafely(PlatformMessageEnvelope.from(m));
-            metrics.recordConfirm(result.outcome());
-            if (result.outcome() == PublishResult.Outcome.ACK) {
-                if ("TASK".equals(m.getAggregateType())) {
-                    taskLifecycleService.recordBrokerPublishConfirmation(
-                            m.getAggregateId(), m.getId(), PlatformMessageEnvelope.messageIdFor(m.getId()), now);
-                } else {
-                    outboxService.markPublished(m.getId(), now);
+        synchronized (relayLock) {
+            Instant now = clock.instant();
+            List<OutboxMessageEntity> due = findDue(now);
+            int attempted = 0, confirmed = 0, retry = 0, dead = 0;
+            for (OutboxMessageEntity m : due) {
+                if (attempted >= Math.max(1, props.getBatchSize())) {
+                    break;
                 }
-                confirmed++;
-            } else {
-                String summary = result.outcome() + (result.detail() == null ? "" : ": " + result.detail());
-                var updated = outboxService.markPublishFailure(
-                        m.getId(), summary, props.backoffForAttempt(m.getAttemptCount() + 1), now);
-                if (updated.isPresent() && updated.get().getStatus() == OutboxStatus.DEAD_LETTERED) {
-                    dead++;
-                    metrics.recordOutboxDeadLettered();
-                    log.warn("Outbox message {} dead-lettered after {} attempts ({})",
-                            m.getId(), updated.get().getAttemptCount(), result.outcome());
+                attempted++;
+                PublishResult result = publishSafely(PlatformMessageEnvelope.from(m));
+                metrics.recordConfirm(result.outcome());
+                if (result.outcome() == PublishResult.Outcome.ACK) {
+                    if ("TASK".equals(m.getAggregateType())) {
+                        taskLifecycleService.recordBrokerPublishConfirmation(
+                                m.getAggregateId(), m.getId(), PlatformMessageEnvelope.messageIdFor(m.getId()), now);
+                    } else {
+                        outboxService.markPublished(m.getId(), now);
+                    }
+                    confirmed++;
                 } else {
-                    retry++;
+                    String summary = result.outcome() + (result.detail() == null ? "" : ": " + result.detail());
+                    var updated = outboxService.markPublishFailure(
+                            m.getId(), summary, props.backoffForAttempt(m.getAttemptCount() + 1), now);
+                    if (updated.isPresent() && updated.get().getStatus() == OutboxStatus.DEAD_LETTERED) {
+                        dead++;
+                        metrics.recordOutboxDeadLettered();
+                        log.warn("Outbox message {} dead-lettered after {} attempts ({})",
+                                m.getId(), updated.get().getAttemptCount(), result.outcome());
+                    } else {
+                        retry++;
+                    }
                 }
             }
+            return new RelayRunSummary(false, attempted, confirmed, retry, dead);
         }
-        return new RelayRunSummary(false, attempted, confirmed, retry, dead);
     }
 
     protected List<OutboxMessageEntity> findDue(Instant now) {

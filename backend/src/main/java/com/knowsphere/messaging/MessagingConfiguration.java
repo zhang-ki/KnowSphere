@@ -1,8 +1,15 @@
 package com.knowsphere.messaging;
 
-import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.amqp.core.BindingBuilder;
+import org.springframework.amqp.core.Declarables;
+import org.springframework.amqp.core.Queue;
+import org.springframework.amqp.core.QueueBuilder;
+import org.springframework.amqp.core.TopicExchange;
+import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.scheduling.annotation.EnableScheduling;
@@ -11,6 +18,53 @@ import org.springframework.scheduling.annotation.Scheduled;
 @Configuration
 @EnableConfigurationProperties(KnowSphereMessagingProperties.class)
 public class MessagingConfiguration {
+
+    @Bean
+    @ConditionalOnProperty(prefix = "knowsphere.messaging", name = "transport", havingValue = "amqp")
+    public Declarables kwRabbitDeclarables(KnowSphereMessagingProperties props) {
+        String exchangeName = props.getExchange().isBlank() ? "knowsphere.agent.exchange" : props.getExchange();
+        String inboundQueueName = props.getInboundQueue().isBlank() ? "knowsphere.agent.events" : props.getInboundQueue();
+        String dlqName = props.getDeadLetterQueue().isBlank() ? "knowsphere.agent.dlq" : props.getDeadLetterQueue();
+        TopicExchange exchange = new TopicExchange(exchangeName, true, false);
+        TopicExchange dlx = new TopicExchange("knowsphere.agent.dlx", true, false);
+        Queue dlq = QueueBuilder.durable(dlqName).build();
+        Queue inboundQueue = QueueBuilder.durable(inboundQueueName)
+                .withArgument("x-dead-letter-exchange", "knowsphere.agent.dlx")
+                .build();
+        Queue commandQueue = QueueBuilder.durable("kw.commands")
+                .withArgument("x-dead-letter-exchange", "knowsphere.agent.dlx")
+                .build();
+        return new Declarables(
+                exchange,
+                dlx,
+                dlq,
+                inboundQueue,
+                commandQueue,
+                BindingBuilder.bind(dlq).to(dlx).with("#"),
+                BindingBuilder.bind(inboundQueue).to(exchange).with("kw.event.#"),
+                BindingBuilder.bind(commandQueue).to(exchange).with("kw.command.#")
+        );
+    }
+
+    @Bean
+    @ConditionalOnProperty(prefix = "knowsphere.messaging", name = "transport", havingValue = "amqp")
+    public OutboxTransportPort rabbitMqOutboxTransport(
+            KnowSphereMessagingProperties props,
+            RabbitTemplate rabbitTemplate,
+            ObjectMapper objectMapper,
+            com.knowsphere.task.TaskRepository taskRepository
+    ) {
+        return new RabbitMqOutboxTransport(props, rabbitTemplate, objectMapper, taskRepository);
+    }
+
+    @Bean
+    @ConditionalOnProperty(prefix = "knowsphere.messaging", name = "transport", havingValue = "amqp")
+    public RabbitMqAgentEventListener rabbitMqAgentEventListener(
+            AgentEventConsumer consumer,
+            ObjectMapper objectMapper
+    ) {
+        return new RabbitMqAgentEventListener(consumer, objectMapper);
+    }
 
     @Bean
     @ConditionalOnMissingBean(OutboxTransportPort.class)

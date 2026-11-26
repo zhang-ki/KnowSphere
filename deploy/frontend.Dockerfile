@@ -1,8 +1,7 @@
-# syntax=docker/dockerfile:1
 FROM node:24-alpine AS build
 WORKDIR /workspace
 
-RUN corepack enable
+RUN corepack enable && corepack prepare pnpm@12.4.1 --activate
 
 COPY contracts/platform ./contracts/platform
 COPY frontend/package.json frontend/pnpm-lock.yaml frontend/pnpm-workspace.yaml ./frontend/
