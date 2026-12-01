@@ -48,6 +48,7 @@ function Ensure-DockerReady {
         throw "Docker 引擎未运行，请先启动 Docker Desktop 或移除 -SkipDockerLaunch。"
     }
     $candidates = @(
+        "D:\Program Files\Docker\Docker\Docker Desktop.exe",
         (Join-Path $env:LOCALAPPDATA "Programs\DockerDesktop\Docker Desktop.exe"),
         "C:\Program Files\Docker\Docker\Docker Desktop.exe"
     )
@@ -84,6 +85,30 @@ $envMap = Read-DotEnvMap -Path $EnvFile
 $backendPort = if ($envMap["KNOWSPHERE_BACKEND_PORT"]) { $envMap["KNOWSPHERE_BACKEND_PORT"] } else { "8080" }
 $frontendPort = if ($envMap["KNOWSPHERE_FRONTEND_PORT"]) { $envMap["KNOWSPHERE_FRONTEND_PORT"] } else { "3000" }
 $rmqMgmtPort = if ($envMap["KNOWSPHERE_RABBITMQ_MGMT_PORT"]) { $envMap["KNOWSPHERE_RABBITMQ_MGMT_PORT"] } else { "15672" }
+
+# 持久化本地内部资源同步 Token（优先级：环境变量 > .env > 本地未跟踪 var/internal_sync_token）
+if (-not $env:KNOWSPHERE_INTERNAL_SYNC_TOKEN) {
+    if ($envMap["KNOWSPHERE_INTERNAL_SYNC_TOKEN"]) {
+        $env:KNOWSPHERE_INTERNAL_SYNC_TOKEN = $envMap["KNOWSPHERE_INTERNAL_SYNC_TOKEN"]
+    } else {
+        $varDir = Join-Path $RepoRoot "var"
+        $tokenFile = Join-Path $varDir "internal_sync_token"
+        New-Item -ItemType Directory -Path $varDir -Force | Out-Null
+        if (Test-Path $tokenFile) {
+            $persistedToken = (Get-Content -Path $tokenFile -Raw -Encoding UTF8).Trim()
+        } else {
+            $persistedToken = ""
+        }
+        if (-not $persistedToken) {
+            $bytes = New-Object byte[] 32
+            $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+            try { $rng.GetBytes($bytes) } finally { $rng.Dispose() }
+            $persistedToken = ([System.BitConverter]::ToString($bytes) -replace "-", "").ToLowerInvariant()
+            Set-Content -Path $tokenFile -Value $persistedToken -NoNewline -Encoding UTF8
+        }
+        $env:KNOWSPHERE_INTERNAL_SYNC_TOKEN = $persistedToken
+    }
+}
 
 Ensure-DockerReady -TimeoutSec $WaitTimeoutSeconds -SkipLaunch:$SkipDockerLaunch
 

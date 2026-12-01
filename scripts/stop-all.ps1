@@ -5,11 +5,13 @@
 .EXAMPLE
   D:\agent\KnowSphere\scripts\stop-all.ps1
   D:\agent\KnowSphere\scripts\stop-all.ps1 -KeepContainers
+  D:\agent\KnowSphere\scripts\stop-all.ps1 -StopModels
 #>
 [CmdletBinding()]
 param(
     [string]$KnowledgeWeaverDir = "D:\agent\KnowledgeWeaver",
-    [switch]$KeepContainers
+    [switch]$KeepContainers,
+    [switch]$StopModels
 )
 
 $ErrorActionPreference = "Stop"
@@ -19,6 +21,7 @@ $ksStop = Join-Path $PSScriptRoot "stop-ks.ps1"
 if (Test-Path $kwStop) {
     $kwParams = @{ ForceAll = $true }
     if (-not $KeepContainers) { $kwParams["StopContainers"] = $true }
+    if ($StopModels)          { $kwParams["StopModels"] = $true }
     & $kwStop @kwParams
 }
 

@@ -2,13 +2,36 @@
 
 KnowSphere 面向个人和团队，提供知识空间、知识库、资源目录、权限、任务、会话和结果管理。PDF、DOCX、Markdown、网页资料和代码仓库都可作为知识来源，代码仓库只是其中之一。知识解析、索引、检索和推理由独立的 Python KnowledgeWeaver Agent 负责。
 
-本项目包含独立的 Spring Boot 后端（`backend/`）、React/TypeScript 前端（`frontend/`）与平台 OpenAPI 契约（`contracts/platform/openapi-v1.yaml`，`KS-PLATFORM-API-v1.0-DRAFT`）。KnowledgeWeaver 可单独运行，也可通过已确认的 `kw-external-v1` RabbitMQ 异步消息契约（见 `contracts/knowledgeweaver/kw-external-v1.md`）与 KnowSphere 联调；未接入外部 Agent 时，平台默认可通过 `FakeAgentPort`（显式标注 `FAKE_AGENT_MOCK` / `MOCK_PLACEHOLDER`）独立运行。
+本项目包含独立的 Spring Boot 后端（`backend/`）、React/TypeScript 前端（`frontend/`）与平台 OpenAPI 契约（`contracts/platform/openapi-v1.yaml`，`KS-PLATFORM-API-v1.0-DRAFT`）。KnowledgeWeaver 可单独运行，也可通过双方确认的 `kw-external-v1` RabbitMQ 异步消息契约（见 [kw-external-v1.md](contracts/knowledgeweaver/kw-external-v1.md)）与 KnowSphere 联调；未接入外部 Agent 时，平台默认可通过 `FakeAgentPort`（显式标注 `FAKE_AGENT_MOCK` / `MOCK_PLACEHOLDER`）独立运行。
 
-> **当前交付与边界说明**：
-> - 平台 B00–B07/B09 与邮箱验证码注册/登录（Flyway V1–V4）已就绪，RabbitMQ `kw-external-v1` 任务派发与结果回传链路已实机验证通过。
-> - **已知边界**：KnowSphere 中上传的资源当前仍标记为 `SYNC_PENDING_CONTRACT`（网页与 Git 为元数据登记），尚未实现自动同步入 KnowledgeWeaver 索引以及 `knowledgeBaseIds -> source_ids` 的范围映射过滤。
+> **当前交付与边界说明（2026-12-01）**：
+> - **平台底座**：B00–B07/B09 与邮箱验证码注册/登录、密码鉴权、`ks_session` Cookie + CSRF 防护及组织邀请（Flyway V1–V4）已就绪；后端 Maven 离线回归 **52/52 通过**。
+> - **KS ↔ KW 联合集成（`kw-external-v1`，`CONFIRMED_BOTH`）**：已打通并通过 4/4 独立验收（最新实机 E2E 回执 `run_tag = 28ef0dde`，11/11 断言通过、5 类存储清理全通过、DLQ 余量 `0`），涵盖：
+>   - `spaceId -> corpus_id` 多空间严格隔离（`KW_MULTI_CORPUS=true`）；
+>   - `FILE` 资源受控自动同步（`RESOURCE_UPLOADED` Outbox → 内部令牌保护端点 `/api/v1/internal/...` + SHA-256 校验 → KW 暂存与自动入库；Nginx 显式 `403` 拦截外部访问，同步密钥通过 `var/internal_sync_token` 自动持久化）；
+>   - `knowledgeBaseIds -> source_ids` 知识库级 fail-closed 范围过滤（缺失/空/畸形/非法 UUID 一律进 DLQ；有效空知识库返回 `COMPLETED / INSUFFICIENT`，不退化为全空间检索）；
+>   - 结果引用自动回填 `knowledgeBaseId`、`resourceId`、`resourceVersionId`。
+> - **诚实保留的边界**：`WEB_PAGE` 与 `GIT_REPOSITORY` 资源仍为平台元数据登记，不同步至 KnowledgeWeaver 索引；KnowledgeWeaver 的正式 Gold G3 与研究 Benchmark 评测状态仍保持 `DEFERRED / BLOCKED`（`PRODUCT_READY_WITH_G3_DEFERRED`）。
 
 KnowSphere 不是学习管理系统，也不是 FlowPilot 工作流平台；不照搬 DAG 引擎、GitHub 尽调、审批系统或复杂 Worker 调度。
+
+## 一键启动速查
+
+完整脚本、端口与自动配置清单见 **[scripts/README.md](scripts/README.md)**：
+
+```powershell
+# 一键联合启动（KS 4 容器 + KW 2 数据容器 + 本地模型 llama-server + FastAPI + Streamlit UI + MQ Bridge）
+D:\agent\KnowSphere\scripts\start-all.ps1
+
+# 仅启动 KnowSphere（加 -Build 重建镜像）
+D:\agent\KnowSphere\scripts\start-ks.ps1
+
+# 一键开启公网安全访问（强制 prod + Secure Cookie，仅暴露前端 Nginx 3000）
+D:\agent\KnowSphere\scripts\start-public.ps1
+
+# 一键联合停止（保留持久化数据卷；加 -StopModels 同时停本地模型）
+D:\agent\KnowSphere\scripts\stop-all.ps1
+```
 
 ## 项目目录
 
@@ -16,11 +39,12 @@ KnowSphere 不是学习管理系统，也不是 FlowPilot 工作流平台；不�
 - `frontend/`：React 19 + TypeScript + Vite 前端工作台（支持 `mock` 与 `live` 双模式）。
 - `contracts/platform/`：冻结平台 OpenAPI v1 契约与共享 JSON fixtures。
 - `contracts/knowledgeweaver/`：双方已确认的 `kw-external-v1` RabbitMQ 集成契约（`CONFIRMED_BOTH`）。
-- `deploy/`、`compose.yaml`、`.env.example`、`scripts/`：本地 Docker Compose、Nginx SSE 反代、健康检查与备份恢复脚本。
+- `deploy/`、`compose.yaml`、`.env.example`、`scripts/`：本地 Docker Compose、Nginx SSE 反代（保留端口防 CSRF 403 并拦截 `/api/v1/internal/`）、一键启停清单、健康检查与备份恢复脚本。
 - `docs/`：立项文档（`01`–`07`）、开发计划/交付记录与运维文档（`docs/operations/`）。
 
 ## 本地启动与运维入口
 
+- [一键启动脚本与端口清单](scripts/README.md)
 - [本地开发与 Compose 启动指南](docs/operations/LOCAL_DEVELOPMENT.md)
 - [运维与故障排查手册](docs/operations/OPERATIONS_RUNBOOK.md)
 - [数据库与对象存储备份恢复手册](docs/operations/BACKUP_AND_RESTORE.md)
@@ -31,10 +55,10 @@ KnowSphere 不是学习管理系统，也不是 FlowPilot 工作流平台；不�
 |---|---|
 | [01 产品需求文档](docs/01-产品需求文档.md) | 目标用户、场景、功能、权限、MVP 与边界 |
 | [02 系统架构设计](docs/02-系统架构设计.md) | 模块化单体、Agent 边界、部署、数据与文件流 |
-| [03 接口设计文档](docs/03-接口设计文档.md) | 平台 REST/SSE API 和待定 Agent 逻辑契约 |
+| [03 接口设计文档](docs/03-接口设计文档.md) | 平台 REST/SSE API 和 Agent 逻辑契约 |
 | [04 技术选型与实现规范](docs/04-技术选型与实现规范.md) | 技术基线、工程、安全和运维规范 |
 | [05 开发路线图](docs/05-开发路线图.md) | 阶段、依赖、交付、验收和风险 |
 | [06 数据模型与领域边界](docs/06-数据模型与领域边界.md) | 平台实体、字段建议和数据所有权 |
-| [07 MQ集成预留设计](docs/07-MQ集成预留设计.md) | Outbox、幂等、重试、DLQ 和候选 envelope |
+| [07 MQ集成预留设计](docs/07-MQ集成预留设计.md) | Outbox、幂等、重试、DLQ 和消息信封 |
 | [KnowledgeWeaver 集成契约](contracts/knowledgeweaver/README.md) | `kw-external-v1` 契约索引与边界说明 |
-| [KnowledgeWeaver 接口对齐矩阵](docs/integration/KNOWLEDGEWEAVER_CONTRACT_ALIGNMENT.md) | 12 域对齐事实、决策与 B08 解锁门槛 |
+| [KnowledgeWeaver 接口对齐矩阵](docs/integration/KNOWLEDGEWEAVER_CONTRACT_ALIGNMENT.md) | 12 域对齐事实、最新闭环状态与历史基线记录 |

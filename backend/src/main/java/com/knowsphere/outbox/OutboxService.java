@@ -71,7 +71,7 @@ public class OutboxService {
         return outboxMessageRepository.saveAndFlush(message);
     }
 
-    @Transactional
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public Optional<OutboxMessageEntity> markPublished(UUID outboxMessageId, Instant now) {
         Optional<OutboxMessageEntity> opt = outboxMessageRepository.findByIdForUpdate(outboxMessageId);
         if (opt.isEmpty()) {

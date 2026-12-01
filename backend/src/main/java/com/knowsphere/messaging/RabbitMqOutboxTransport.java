@@ -71,7 +71,8 @@ public class RabbitMqOutboxTransport implements OutboxTransportPort {
                     .build();
 
             CorrelationData correlation = new CorrelationData(envelope.messageId());
-            rabbitTemplate.send(props.getExchange(), props.getRoutingKey(), message, correlation);
+            String routingKey = resolveRoutingKey(wireEnvelope);
+            rabbitTemplate.send(props.getExchange(), routingKey, message, correlation);
             CorrelationData.Confirm confirm = correlation.getFuture()
                     .get(Math.max(100L, props.getConfirmTimeout().toMillis()), TimeUnit.MILLISECONDS);
             if (confirm == null) {
@@ -95,8 +96,20 @@ public class RabbitMqOutboxTransport implements OutboxTransportPort {
         }
     }
 
+    private String resolveRoutingKey(PlatformMessageEnvelope envelope) {
+        String configured = props.getRoutingKey();
+        if ("RESOURCE_UPLOADED".equals(envelope.logicalType())
+                && configured != null
+                && configured.startsWith("kw.command.")) {
+            return "kw.command.resource.sync";
+        }
+        return configured;
+    }
+
     private PlatformMessageEnvelope enrichForWire(PlatformMessageEnvelope envelope) {
-        if (taskRepository == null || envelope.taskId() == null) {
+        if (taskRepository == null
+                || envelope.taskId() == null
+                || "RESOURCE_UPLOADED".equals(envelope.logicalType())) {
             return new PlatformMessageEnvelope(
                     envelope.schemaVersion(),
                     PlatformMessageEnvelope.CONTRACT_STATUS_CONFIRMED_BOTH,

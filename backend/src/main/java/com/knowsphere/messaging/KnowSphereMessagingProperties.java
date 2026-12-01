@@ -25,6 +25,7 @@ public class KnowSphereMessagingProperties {
     private int batchSize = 50;
     private int consumerMaxDeliveries = 3;
     private Duration relayInterval = Duration.ofSeconds(5);
+    private String internalSyncToken = "";
 
     public boolean isEnabled() { return enabled; }
     public void setEnabled(boolean enabled) { this.enabled = enabled; }
@@ -50,6 +51,8 @@ public class KnowSphereMessagingProperties {
     public void setConsumerMaxDeliveries(int consumerMaxDeliveries) { this.consumerMaxDeliveries = consumerMaxDeliveries; }
     public Duration getRelayInterval() { return relayInterval; }
     public void setRelayInterval(Duration relayInterval) { this.relayInterval = relayInterval; }
+    public String getInternalSyncToken() { return internalSyncToken; }
+    public void setInternalSyncToken(String internalSyncToken) { this.internalSyncToken = internalSyncToken; }
 
     public boolean isOutboundTargetConfigured() {
         return exchange != null && !exchange.isBlank() && routingKey != null && !routingKey.isBlank();

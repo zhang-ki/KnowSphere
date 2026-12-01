@@ -1,9 +1,23 @@
 # KnowSphere ↔ KnowledgeWeaver 接口对齐与协商
 
-- **计划版本**：`KNOWSPHERE-AUTONOMOUS-PLAN-2026-11-22-v1`
-- **核查日期**：`2026-11-22`
+> **2026-12-01 最新闭环状态更新**：
+> - **外部集成契约**：已正式升级并签署为 **`kw-external-v1`**（状态 **`CONFIRMED_BOTH`**），规范见 [contracts/knowledgeweaver/kw-external-v1.md](../../contracts/knowledgeweaver/kw-external-v1.md)。
+> - **联合验收结果**：已完成独立 4/4 全绿验收（最新真实业务 E2E 回执 `run_tag = 28ef0dde`：11/11 断言通过、5 类存储清理无残留、DLQ 余量 `0`；KS 后端 Maven 离线 `52/52`；KW Ruff + B08/E2E `20/20`；KW 全量非 Live `469 passed, 8 skipped, 0 failed`）。
+> - **5 项原 B08 外部门禁闭环摘要**：
+>   1. **传输通道**：RabbitMQ `knowsphere.agent.exchange`（`kw.commands` / `knowsphere.agent.events` / `knowsphere.agent.dlq`）+ KW `kw mq-bridge` 独立进程桥接本地 FastAPI `/v1/*`。
+>   2. **租户与知识库隔离**：`spaceId` 1:1 归一化小写 UUID 映射 `corpus_id`（`KW_MULTI_CORPUS=true`，不存在的 `corpus_id` 严格返回 `404 MISSING_REFERENCE`）；`knowledgeBaseIds <-> source_ids` 通过持久化映射表 `ks_source_map.json` 强制 fail-closed 范围过滤（缺失/空/畸形/非法 UUID 进 DLQ；有效空知识库返回 `COMPLETED / INSUFFICIENT`），结果引用回填 `knowledgeBaseId / resourceId / resourceVersionId`。
+>   3. **受控文件同步**：上传支持的 `FILE` 后由 KnowSphere 发送 `RESOURCE_UPLOADED` Outbox 消息，KW Bridge 凭常量时间校验的 `X-KS-Internal-Token` 访问内部端点 `/api/v1/internal/spaces/{spaceId}/resources/{resourceId}/versions/{versionId}/content`（Nginx 外部代理返回 `403`，Token 由 `start-ks.ps1`/`start-kw.ps1` 自动持久化到未跟踪 `var/internal_sync_token`），校验 SHA-256 后写入 `KW_ALLOWED_ROOTS` 下的暂存区并自动入库；`WEB_PAGE` 与 `GIT_REPOSITORY` 仍保持仅平台登记、不同步至 KW。
+>   4. **双边契约与幂等/错误处理**：命令/事件信封均按 `messageId` 去重，永久性非法输入直接进入 DLQ，上游故障回传 `FAILED (retryable=true)`；日志严格脱敏。
+>   5. **可运行环境与诚实边界**：一键联合启停脚本位于 [scripts/README.md](../../scripts/README.md)；KW 正式 Gold G3 与研究 Benchmark 评测状态仍诚实维持 `DEFERRED / BLOCKED`。
+>
+> *以下章节保留 2026-11-22 初始立项时的只读核查基线与决策日志，作为历史审计证据不予删改。*
+
+---
+
+- **初始计划版本**：`KNOWSPHERE-AUTONOMOUS-PLAN-2026-11-22-v1`
+- **初始基线核查日期**：`2026-11-22`
 - **平台 API 候选标签**：`KS-PLATFORM-API-v1.0-DRAFT`（`contracts/platform/openapi-v1.yaml`，仅限 KnowSphere 内部前后端契约，非 Agent 外部协议）
-- **KnowledgeWeaver 外部契约状态**：`NONE / TBD`（无任何双方书面确认的 HTTP 或 RabbitMQ 外部协议）
+- **初始核查时 KnowledgeWeaver 外部契约状态**：`NONE / TBD`（已于后续闭环为 `kw-external-v1` / `CONFIRMED_BOTH`，见上方最新状态更新）
 - **边界声明**：KnowSphere（`D:/agent/KnowSphere`）与 KnowledgeWeaver（`D:/agent/KnowledgeWeaver`）严格独立开发。本文件仅基于只读审查记录事实、对齐差距、建议方案、Owner 与 B08 解锁门槛，不向 KnowledgeWeaver 写入、提交、修改分支，也不在 KnowSphere 中复制其内部知识模型（`Document`、`Chunk`、`Embedding`、`Entity`、`Relation`、`Evidence Graph`）或算法实现。
 
 ---

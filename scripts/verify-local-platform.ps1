@@ -43,7 +43,15 @@ if (Get-Command docker -ErrorAction SilentlyContinue) {
 
 if ($RunUnitTests) {
     Write-Host "[TEST] Running backend Maven tests..."
-    & mvn -f (Join-Path $RepoRoot "backend\pom.xml") -B clean test
+    $mvnArgs = @("-f", (Join-Path $RepoRoot "backend\pom.xml"), "-B")
+    $localM2 = Join-Path $RepoRoot "var\m2\repository"
+    if (Test-Path $localM2) {
+        $mvnArgs += "-Dmaven.repo.local=$localM2"
+        $mvnArgs += "-o"
+        Write-Host "[TEST] Using D-drive offline Maven repository: $localM2"
+    }
+    $mvnArgs += "test"
+    & mvn @mvnArgs
     if ($LASTEXITCODE -ne 0) {
         throw "Backend Maven tests failed with exit code $LASTEXITCODE"
     }
@@ -75,12 +83,24 @@ if (-not [string]::IsNullOrWhiteSpace($BaseUrl)) {
     }
 
     Write-Host "[LIVE] Probing GET $trimmedBase/api/v1/me ..."
-    $me = Invoke-RestMethod -Method Get -Uri "$trimmedBase/api/v1/me" -Headers @{
-        "X-Dev-User-Subject" = $DevSubject
-        "X-Request-Id"       = "req_verify_local"
-        "X-Trace-Id"         = "trc_verify_local"
+    try {
+        $me = Invoke-RestMethod -Method Get -Uri "$trimmedBase/api/v1/me" -Headers @{
+            "X-Dev-User-Subject" = $DevSubject
+            "X-Request-Id"       = "req_verify_local"
+            "X-Trace-Id"         = "trc_verify_local"
+        }
+        Write-Host ("[LIVE] /api/v1/me userId={0} personalSpaceId={1}" -f $me.user.id, $me.personalSpaceId)
+    } catch {
+        $statusCode = $null
+        if ($_.Exception.Response -and $_.Exception.Response.StatusCode) {
+            $statusCode = [int]$_.Exception.Response.StatusCode
+        }
+        if ($statusCode -eq 401) {
+            Write-Host "[LIVE] /api/v1/me returned HTTP 401 (expected in prod profile where X-Dev-User-* headers are disabled)."
+        } else {
+            throw
+        }
     }
-    Write-Host ("[LIVE] /api/v1/me userId={0} personalSpaceId={1}" -f $me.user.id, $me.personalSpaceId)
 }
 
 if ($RunBackupRestoreSmoke) {

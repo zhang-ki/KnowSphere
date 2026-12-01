@@ -328,6 +328,44 @@ class EmailAuthAndOrganizationIntegrationTest {
                         .header("Sec-Fetch-Site", "cross-site"))
                 .andExpect(status().isForbidden());
 
+        // Same-origin non-default port POST (e.g. Nginx proxying Host: localhost:3000) succeeds
+        JsonNode regJson = objectMapper.readTree(regRes.getResponse().getContentAsString());
+        String personalSpaceId = regJson.at("/actor/spaces/0/id").asText();
+        mockMvc.perform(post("/api/v1/spaces/" + personalSpaceId + "/knowledge-bases")
+                        .cookie(sessionCookie)
+                        .header("Host", "localhost:3000")
+                        .header("Origin", "http://localhost:3000")
+                        .header("Sec-Fetch-Site", "same-origin")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"Port 3000 KB\"}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.name").value("Port 3000 KB"));
+
+        // Port-stripped Host: localhost with Origin: http://localhost:3000 must still be rejected with 403
+        mockMvc.perform(post("/api/v1/spaces/" + personalSpaceId + "/knowledge-bases")
+                        .cookie(sessionCookie)
+                        .header("Host", "localhost")
+                        .header("Origin", "http://localhost:3000")
+                        .header("Sec-Fetch-Site", "same-origin")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"Mismatched Port KB\"}"))
+                .andExpect(status().isForbidden());
+
+        // Cross-port Origin on same host must still be rejected with 403
+        mockMvc.perform(post("/api/v1/spaces/" + personalSpaceId + "/knowledge-bases")
+                        .cookie(sessionCookie)
+                        .header("Host", "localhost:3000")
+                        .header("Origin", "http://localhost:9999")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"Evil Port KB\"}"))
+                .andExpect(status().isForbidden());
+
+        // Internal resource sync endpoint fails closed (403) when token is unconfigured or invalid
+        mockMvc.perform(get("/api/v1/internal/spaces/" + personalSpaceId
+                        + "/resources/" + UUID.randomUUID()
+                        + "/versions/" + UUID.randomUUID() + "/content"))
+                .andExpect(status().isForbidden());
+
         // Same-origin HTTPS POST (with trusted proxy X-Forwarded-Proto: https) succeeds
         mockMvc.perform(post("/api/v1/auth/logout")
                         .cookie(sessionCookie)

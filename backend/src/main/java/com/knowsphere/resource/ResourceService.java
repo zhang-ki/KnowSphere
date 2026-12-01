@@ -1,10 +1,13 @@
 package com.knowsphere.resource;
 
+import com.knowsphere.agent.AgentPort;
 import com.knowsphere.identity.ActorPrincipal;
 import com.knowsphere.knowledgebase.KnowledgeBaseEntity;
 import com.knowsphere.knowledgebase.KnowledgeBaseRepository;
 import com.knowsphere.knowledgebase.KnowledgeBaseService;
 import com.knowsphere.knowledgebase.KnowledgeBaseStatus;
+import com.knowsphere.messaging.OutboxRelayService;
+import com.knowsphere.outbox.OutboxService;
 import com.knowsphere.shared.ApiException;
 import com.knowsphere.shared.AuditService;
 import com.knowsphere.shared.ErrorDetail;
@@ -21,11 +24,14 @@ import com.knowsphere.storage.StoredObjectMetadata;
 import java.io.IOException;
 import java.io.InputStream;
 import java.time.Instant;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
@@ -53,6 +59,9 @@ public class ResourceService {
     private final ResourceUploadValidator uploadValidator;
     private final IdempotencyService idempotencyService;
     private final AuditService auditService;
+    private final OutboxService outboxService;
+    private final OutboxRelayService outboxRelayService;
+    private final AgentPort agentPort;
 
     public ResourceService(
             ResourceRepository resourceRepository,
@@ -66,6 +75,39 @@ public class ResourceService {
             IdempotencyService idempotencyService,
             AuditService auditService
     ) {
+        this(
+                resourceRepository,
+                resourceVersionRepository,
+                resourceQueryRepository,
+                knowledgeBaseRepository,
+                knowledgeBaseService,
+                spaceAuthorizationService,
+                objectStoragePort,
+                uploadValidator,
+                idempotencyService,
+                auditService,
+                null,
+                null,
+                null
+        );
+    }
+
+    @Autowired
+    public ResourceService(
+            ResourceRepository resourceRepository,
+            ResourceVersionRepository resourceVersionRepository,
+            ResourceQueryRepository resourceQueryRepository,
+            KnowledgeBaseRepository knowledgeBaseRepository,
+            KnowledgeBaseService knowledgeBaseService,
+            SpaceAuthorizationService spaceAuthorizationService,
+            ObjectStoragePort objectStoragePort,
+            ResourceUploadValidator uploadValidator,
+            IdempotencyService idempotencyService,
+            AuditService auditService,
+            ObjectProvider<OutboxService> outboxServiceProvider,
+            ObjectProvider<OutboxRelayService> outboxRelayServiceProvider,
+            ObjectProvider<AgentPort> agentPortProvider
+    ) {
         this.resourceRepository = resourceRepository;
         this.resourceVersionRepository = resourceVersionRepository;
         this.resourceQueryRepository = resourceQueryRepository;
@@ -76,6 +118,9 @@ public class ResourceService {
         this.uploadValidator = uploadValidator;
         this.idempotencyService = idempotencyService;
         this.auditService = auditService;
+        this.outboxService = outboxServiceProvider == null ? null : outboxServiceProvider.getIfAvailable();
+        this.outboxRelayService = outboxRelayServiceProvider == null ? null : outboxRelayServiceProvider.getIfAvailable();
+        this.agentPort = agentPortProvider == null ? null : agentPortProvider.getIfAvailable();
     }
 
     @Transactional(readOnly = true)
@@ -392,6 +437,44 @@ public class ResourceService {
         return loadResourceVersionContent(actor, resourceId, resource.getLatestVersionId());
     }
 
+    /**
+     * Space-scoped internal read boundary used by the token-authenticated sync endpoint
+     * (never exposed via browser proxy and never leaks raw object storage keys or host paths).
+     */
+    @Transactional(readOnly = true)
+    public ResourceObjectContent loadInternalResourceVersionContent(
+            UUID spaceId,
+            UUID resourceId,
+            UUID versionId
+    ) {
+        ResourceEntity resource = resourceRepository.findById(resourceId)
+                .filter(r -> r.getSpaceId().equals(spaceId))
+                .orElseThrow(() -> ApiException.notFound("请求的资源不存在或不属于指定空间"));
+        if (resource.getType() != ResourceType.FILE || resource.getStatus() == ResourceStatus.DELETED) {
+            throw ApiException.notFound("请求的资源不可用于内容同步");
+        }
+        ResourceVersionEntity version = resourceVersionRepository.findById(versionId)
+                .filter(v -> v.getResourceId().equals(resourceId))
+                .orElseThrow(() -> ApiException.notFound("请求的资源版本不存在"));
+        if (version.getStatus() != ResourceVersionStatus.STORED) {
+            throw ApiException.invalidState(
+                    "当前资源版本状态不可读取",
+                    List.of(new ErrorDetail("status", "VERSION_NOT_STORED", "VERSION_UNREADABLE", "资源版本尚未就绪"))
+            );
+        }
+        StoredObjectContent stored = objectStoragePort.loadObject(version.getObjectKey());
+        return new ResourceObjectContent(
+                version.getId(),
+                version.getResourceId(),
+                version.getVersionNo(),
+                version.getFileName(),
+                version.getMediaType(),
+                version.getSizeBytes(),
+                version.getChecksumSha256(),
+                stored.content()
+        );
+    }
+
     private ResourceResponse registerResourceInternal(
             ActorPrincipal actor,
             UUID knowledgeBaseId,
@@ -565,7 +648,57 @@ public class ResourceService {
                 )
         );
 
+        enqueueExternalResourceSyncIfEnabled(kb, resource, version);
+
         return ResourceResponse.from(resource, version);
+    }
+
+    private void enqueueExternalResourceSyncIfEnabled(
+            KnowledgeBaseEntity kb,
+            ResourceEntity resource,
+            ResourceVersionEntity version
+    ) {
+        if (outboxService == null || agentPort == null || agentPort.isMockMode()) {
+            return;
+        }
+        String payloadRef = "/api/v1/internal/spaces/" + kb.getSpaceId()
+                + "/resources/" + resource.getId()
+                + "/versions/" + version.getId()
+                + "/content";
+        Map<String, Object> syncPayload = new LinkedHashMap<>();
+        syncPayload.put("resourceId", resource.getId().toString());
+        syncPayload.put("versionId", version.getId().toString());
+        syncPayload.put("versionNo", version.getVersionNo());
+        syncPayload.put("knowledgeBaseId", kb.getId().toString());
+        syncPayload.put("spaceId", kb.getSpaceId().toString());
+        syncPayload.put("displayName", resource.getDisplayName());
+        syncPayload.put("fileName", version.getFileName());
+        syncPayload.put("mediaType", version.getMediaType());
+        syncPayload.put("sizeBytes", version.getSizeBytes());
+        syncPayload.put("checksumSha256", version.getChecksumSha256());
+
+        outboxService.enqueueInTransaction(
+                "RESOURCE",
+                resource.getId(),
+                kb.getSpaceId(),
+                "RESOURCE_UPLOADED",
+                version.getId(),
+                payloadRef,
+                syncPayload
+        );
+
+        if (outboxRelayService != null && TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    try {
+                        outboxRelayService.runOnce();
+                    } catch (RuntimeException ignored) {
+                        // Scheduled RelayTicker retries PENDING outbox records automatically.
+                    }
+                }
+            });
+        }
     }
 
     private void registerObjectCompensationOnRollback(
