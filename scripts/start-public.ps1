@@ -120,7 +120,7 @@ Write-Host "[PUBLIC] 安全检查通过: SPRING_PROFILES_ACTIVE=$activeProfile, 
 if ($KsOnly) {
     & (Join-Path $PSScriptRoot "start-ks.ps1")
 } else {
-    & (Join-Path $PSScriptRoot "start-all.ps1")
+    & (Join-Path $PSScriptRoot "start-all.ps1") -NoPause
 }
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 

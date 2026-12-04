@@ -16,7 +16,9 @@ param(
     [switch]$BuildKs,
     [switch]$RestartKw,
     [switch]$NoKwUi,
+    [switch]$WithLocalChatModel,
     [switch]$NoLocalModels,
+    [switch]$NoPause,
     [string]$CorpusId = "",
     [string]$AllowedRoots = ""
 )
@@ -68,8 +70,9 @@ $kwParams = @{
 }
 if ($KwSourceDir)   { $kwParams["KwSourceDir"] = $KwSourceDir }
 if ($RestartKw)     { $kwParams["Restart"] = $true }
-if ($NoKwUi)        { $kwParams["NoUi"] = $true }
-if ($NoLocalModels) { $kwParams["NoLocalModels"] = $true }
+if ($NoKwUi)             { $kwParams["NoUi"] = $true }
+if ($WithLocalChatModel) { $kwParams["WithLocalChatModel"] = $true }
+if ($NoLocalModels)      { $kwParams["NoLocalModels"] = $true }
 if ($CorpusId)      { $kwParams["CorpusId"] = $CorpusId }
 if ($AllowedRoots)  { $kwParams["AllowedRoots"] = $AllowedRoots }
 
@@ -83,11 +86,26 @@ $rmqMgmtPort  = Read-PortFromDotEnv -Path $ksEnvFile -Key "KNOWSPHERE_RABBITMQ_M
 
 Write-Host ""
 Write-Host "=== 全部服务已就绪 ===" -ForegroundColor Green
-Write-Host "  KnowSphere Web:       http://127.0.0.1:$frontendPort/"
-Write-Host "  KnowSphere Backend:   http://127.0.0.1:$backendPort/actuator/health"
-Write-Host "  RabbitMQ Management:  http://127.0.0.1:$rmqMgmtPort/"
-Write-Host "  KnowledgeWeaver API:  http://127.0.0.1:$ApiPort/readyz  (/healthz)"
+$summaryLines = @(
+    "KnowSphere Web:       http://127.0.0.1:$frontendPort/",
+    "KnowSphere Backend:   http://127.0.0.1:$backendPort/actuator/health",
+    "RabbitMQ Management:  http://127.0.0.1:$rmqMgmtPort/",
+    "KnowledgeWeaver API:  http://127.0.0.1:$ApiPort/readyz  (/healthz)"
+)
 if (-not $NoKwUi) {
-    Write-Host "  KnowledgeWeaver UI:   http://127.0.0.1:$UiPort/"
+    $summaryLines += "KnowledgeWeaver UI:   http://127.0.0.1:$UiPort/"
 }
-Write-Host "  启动清单与排障说明:   $(Join-Path $PSScriptRoot 'README.md')"
+$summaryLines += "启动清单与排障说明:   $(Join-Path $PSScriptRoot 'README.md')"
+foreach ($line in $summaryLines) {
+    Write-Host "  $line"
+}
+
+$varDir = Join-Path $KnowSphereDir "var"
+New-Item -ItemType Directory -Path $varDir -Force | Out-Null
+$urlsFile = Join-Path $varDir "LOCAL_URLS.txt"
+Set-Content -Path $urlsFile -Value ($summaryLines -join "`r`n") -Encoding UTF8
+Write-Host "  网址已保存至:         $urlsFile"
+Write-Host ""
+if (-not $NoPause -and [Environment]::UserInteractive) {
+    Read-Host "按回车键关闭窗口（全部服务会继续在后台运行）" | Out-Null
+}

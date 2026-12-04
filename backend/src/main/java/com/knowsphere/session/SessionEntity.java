@@ -36,6 +36,15 @@ public class SessionEntity {
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
 
+    @Column(name = "context_summary", length = 4000)
+    private String contextSummary;
+
+    @Column(name = "summary_covered_until")
+    private Instant summaryCoveredUntil;
+
+    @Column(name = "summary_covered_turns", nullable = false)
+    private int summaryCoveredTurns;
+
     protected SessionEntity() {
     }
 
@@ -59,6 +68,27 @@ public class SessionEntity {
 
     public void touch(Instant now) {
         this.updatedAt = now;
+    }
+
+    public void updateContextSummary(String summary, Instant coveredUntil, int coveredTurns, Instant now) {
+        this.contextSummary = summary;
+        this.summaryCoveredUntil = coveredUntil;
+        this.summaryCoveredTurns = Math.max(this.summaryCoveredTurns, coveredTurns);
+        if (now != null) {
+            this.updatedAt = now;
+        }
+    }
+
+    public String getContextSummary() {
+        return contextSummary;
+    }
+
+    public Instant getSummaryCoveredUntil() {
+        return summaryCoveredUntil;
+    }
+
+    public int getSummaryCoveredTurns() {
+        return summaryCoveredTurns;
     }
 
     public UUID getId() {

@@ -1,6 +1,13 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router';
 import { isAbortError, PlatformApiError, toPlatformApiError } from '../api/errors';
+import {
+  applyTaskSnapshot,
+  createTaskViewState,
+  isTerminalStatus,
+  runTaskEventStream,
+  type TaskViewState,
+} from '../api/taskEvents';
 import type {
   KnowledgeBase,
   Session,
@@ -12,6 +19,7 @@ import type {
 import { Pagination } from '../components/Pagination';
 import {
   ExecutionModeBadge,
+  ResultStatusDetailBadge,
   RoleBadge,
   SpaceTypeBadge,
   StatusBadge,
@@ -65,7 +73,7 @@ export function SessionDetailPage(): React.ReactElement {
     spaceId: string;
     sessionId: string;
   }>();
-  const { api, persona, selectSpace } = useAppContext();
+  const { api, mode, persona, selectSpace } = useAppContext();
 
   const [headReloadTick, setHeadReloadTick] = useState(0);
   const [statusFilter, setStatusFilter] = useState<'ALL' | TaskStatus>('ALL');
@@ -75,6 +83,7 @@ export function SessionDetailPage(): React.ReactElement {
   const [createdTaskNotice, setCreatedTaskNotice] = useState<{ key: string; task: Task } | null>(
     null
   );
+  const [liveTasks, setLiveTasks] = useState<Record<string, TaskViewState>>({});
 
   const headKey = `${persona}:${spaceId}:${sessionId}:${headReloadTick}`;
   const tasksBaseKey = `${persona}:${spaceId}:${sessionId}:${statusFilter}:${page}:${pageSize}`;
@@ -104,10 +113,12 @@ export function SessionDetailPage(): React.ReactElement {
   currentTasksKeyRef.current = tasksKey;
   const selectSpaceRef = useRef(selectSpace);
   selectSpaceRef.current = selectSpace;
+  const chatStreamRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     setPage(1);
     setCreatedTaskNotice(null);
+    setLiveTasks({});
   }, [spaceId, sessionId, persona]);
 
   useEffect(() => {
@@ -245,6 +256,110 @@ export function SessionDetailPage(): React.ReactElement {
       ? tasksState
       : { key: tasksKey, status: 'loading', data: null, error: null };
 
+  // Subscribe inline to live SSE streams for any non-terminal tasks in this session
+  const activeTaskIdsKey = useMemo(() => {
+    const items = effectiveTasks.data?.items ?? [];
+    return items
+      .filter((t) => {
+        const live = liveTasks[t.id];
+        const status = live ? live.status : t.status;
+        return !isTerminalStatus(status);
+      })
+      .map((t) => t.id)
+      .sort()
+      .join(',');
+  }, [effectiveTasks.data, liveTasks]);
+
+  useEffect(() => {
+    if (!activeTaskIdsKey) {
+      return;
+    }
+    const items = effectiveTasks.data?.items ?? [];
+    const ids = activeTaskIdsKey.split(',').filter(Boolean);
+    const controllers: AbortController[] = [];
+
+    const startStreams = () => {
+      for (const id of ids) {
+        const baseTask = items.find((t) => t.id === id);
+        if (!baseTask || isTerminalStatus(baseTask.status)) {
+          continue;
+        }
+        const controller = new AbortController();
+        controllers.push(controller);
+        const initialView = createTaskViewState(baseTask);
+
+        void runTaskEventStream({
+          api,
+          initial: initialView,
+          signal: controller.signal,
+          onState: (nextView: TaskViewState) => {
+            if (controller.signal.aborted) {
+              return;
+            }
+            setLiveTasks((prev) => ({ ...prev, [id]: nextView }));
+            if (isTerminalStatus(nextView.status)) {
+              void api
+                .getTask(id, controller.signal)
+                .then((fresh) => {
+                  if (!controller.signal.aborted) {
+                    setLiveTasks((prev) => ({
+                      ...prev,
+                      [id]: {
+                        ...applyTaskSnapshot(nextView, fresh),
+                        status: fresh.status,
+                        result: fresh.result ?? nextView.result,
+                        error: fresh.error ?? nextView.error,
+                        updatedAt: fresh.updatedAt,
+                      },
+                    }));
+                  }
+                })
+                .catch(() => {
+                  // ignore background refresh error; SSE state is already rendered
+                });
+            }
+          },
+        });
+      }
+    };
+
+    // In live mode, attach SSE immediately; in mock mode, avoid mutating mock task state before an immediate navigation click.
+    const timer = mode === 'mock' ? window.setTimeout(startStreams, 500) : null;
+    if (timer === null) {
+      startStreams();
+    }
+
+    return () => {
+      if (timer !== null) {
+        window.clearTimeout(timer);
+      }
+      for (const c of controllers) {
+        c.abort();
+      }
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [api, mode, activeTaskIdsKey, sessionId]);
+
+  const latestChatSignature = useMemo(() => {
+    const items = effectiveTasks.data?.items ?? [];
+    if (items.length === 0) {
+      return '';
+    }
+    return items
+      .map((t) => {
+        const live = liveTasks[t.id];
+        return `${t.id}:${live?.status ?? t.status}:${live?.result?.summary?.length ?? t.result?.summary?.length ?? 0}`;
+      })
+      .join('|');
+  }, [effectiveTasks.data, liveTasks]);
+
+  useEffect(() => {
+    const el = chatStreamRef.current;
+    if (el) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [sessionId, latestChatSignature]);
+
   if (effectiveHead.status === 'loading') {
     return <LoadingSkeleton label="正在加载会话详情与知识库授权列表..." rows={3} />;
   }
@@ -270,6 +385,27 @@ export function SessionDetailPage(): React.ReactElement {
   const scopedCreated =
     createdTaskNotice && createdTaskNotice.key === headKey ? createdTaskNotice.task : null;
 
+  const kbNameMap = new Map(knowledgeBases.map((kb) => [kb.id, kb.name]));
+  // Display turns chronologically (oldest -> newest) for continuous chat reading
+  const chronologicalTasks: Task[] = effectiveTasks.data
+    ? [...effectiveTasks.data.items]
+        .map((t) => {
+          const live = liveTasks[t.id];
+          if (!live) {
+            return t;
+          }
+          return {
+            ...t,
+            status: live.status,
+            executionMode: live.executionMode,
+            result: live.result ?? t.result,
+            error: live.error ?? t.error,
+            updatedAt: live.updatedAt ?? t.updatedAt,
+          };
+        })
+        .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+    : [];
+
   return (
     <div className={styles.page} data-testid={`session-detail-${session.id}`}>
       <div className={styles.pageHeader}>
@@ -281,7 +417,8 @@ export function SessionDetailPage(): React.ReactElement {
             <RoleBadge role={space.role} />
           </div>
           <p className={styles.pageSubtitle}>
-            会话 UUID: <code className={styles.mono}>{session.id}</code> · 所属空间:{' '}
+            连续多轮会话（自动携带本会话历史问答上下文）· 会话 UUID:{' '}
+            <code className={styles.mono}>{session.id}</code> · 所属空间:{' '}
             <Link to={`/spaces/${space.id}`}>{space.name}</Link>
           </p>
         </div>
@@ -298,7 +435,8 @@ export function SessionDetailPage(): React.ReactElement {
 
       {scopedCreated ? (
         <div className={styles.noticeSuccess} role="status" data-testid="task-created-banner">
-          任务已受理排队（服务端确认状态：<strong>{scopedCreated.status}</strong>，执行模式：
+          新提问已受理并在下方实时追踪（初始受理状态：
+          <strong>{scopedCreated.status}</strong>，执行模式：
           <code>{scopedCreated.executionMode}</code>）。{' '}
           <Link to={`/spaces/${space.id}/tasks/${scopedCreated.id}`}>
             进入任务详情并订阅实时 SSE 事件流
@@ -311,10 +449,10 @@ export function SessionDetailPage(): React.ReactElement {
           <div className={styles.pageHeader}>
             <div>
               <h2 id="session-tasks-heading" className={styles.cardTitle}>
-                会话任务历史
+                多轮对话记录
               </h2>
               <p className={styles.pageSubtitle}>
-                仅展示服务端确认状态；进入任务详情可订阅持久 SSE 事件流与查看受控结果引用。
+                按时间顺序展示连续问答与实时回答流；后续提问会自动携带同一会话中的近期问答上下文。
               </p>
             </div>
             <div>
@@ -331,7 +469,7 @@ export function SessionDetailPage(): React.ReactElement {
                   setPage(1);
                 }}
               >
-                <option value="ALL">全部任务状态</option>
+                <option value="ALL">全部轮次状态</option>
                 <option value="QUEUED">QUEUED</option>
                 <option value="DISPATCHED">DISPATCHED</option>
                 <option value="RUNNING">RUNNING</option>
@@ -342,67 +480,138 @@ export function SessionDetailPage(): React.ReactElement {
           </div>
 
           {effectiveTasks.status === 'loading' ? (
-            <LoadingSkeleton label="正在加载会话任务历史..." rows={2} />
+            <LoadingSkeleton label="正在加载会话对话记录..." rows={2} />
           ) : effectiveTasks.status === 'error' && effectiveTasks.error ? (
             <ErrorAlert
               error={effectiveTasks.error}
               onRetry={() => setTasksReloadTick((t) => t + 1)}
             />
-          ) : effectiveTasks.data && effectiveTasks.data.items.length === 0 ? (
+          ) : chronologicalTasks.length === 0 ? (
             <EmptyState
-              title="当前会话暂无任务"
-              description="可在右侧表单选择已授权的 ACTIVE 知识库并提交问答或调查任务。"
+              title="当前会话暂无对话"
+              description="在右侧选择已授权的 ACTIVE 知识库并发送第一个问题，后续可直接在同一页面连续追问。"
             />
-          ) : effectiveTasks.data ? (
+          ) : (
             <>
-              <div className={styles.listStack}>
-                {effectiveTasks.data.items.map((task) => (
-                  <article
-                    key={task.id}
-                    className={styles.itemCard}
-                    data-testid={`task-card-${task.id}`}
-                  >
-                    <div className={styles.itemMain}>
-                      <div className={styles.itemTitleRow}>
-                        <TaskOperationBadge operation={task.operation} />
-                        <TaskStatusBadge status={task.status} />
-                        <ExecutionModeBadge mode={task.executionMode} />
+              <div
+                ref={chatStreamRef}
+                className={styles.chatStream}
+                data-testid="session-chat-stream"
+              >
+                {chronologicalTasks.map((task) => {
+                  const kbLabels = task.knowledgeBaseIds
+                    .map((id) => kbNameMap.get(id) ?? id.slice(0, 8))
+                    .join('、');
+                  return (
+                    <article
+                      key={task.id}
+                      className={styles.chatTurn}
+                      data-testid={`task-card-${task.id}`}
+                    >
+                      <div className={styles.chatUserRow}>
+                        <div className={styles.chatUserBubble}>
+                          <div className={styles.itemTitleRow}>
+                            <TaskOperationBadge operation={task.operation} />
+                            <span
+                              className={styles.itemMeta}
+                              title={kbLabels ? `目标知识库: ${kbLabels}` : undefined}
+                            >
+                              目标知识库 ({task.knowledgeBaseIds.length})
+                            </span>
+                          </div>
+                          <p className={styles.chatUserText}>{task.input.question}</p>
+                        </div>
                       </div>
-                      <h3 className={styles.itemTitle}>
-                        <Link to={`/spaces/${space.id}/tasks/${task.id}`}>
-                          {task.input.question}
-                        </Link>
-                      </h3>
-                      <p className={styles.itemMeta}>
-                        任务 UUID: <code className={styles.mono}>{task.id}</code> · 更新时间:{' '}
-                        {task.updatedAt}
-                      </p>
-                    </div>
-                    <div className={styles.itemActions}>
-                      <Link
-                        to={`/spaces/${space.id}/tasks/${task.id}`}
-                        className={styles.btnPrimary}
-                      >
-                        查看详情 / SSE
-                      </Link>
-                    </div>
-                  </article>
-                ))}
+
+                      <div className={styles.chatAssistantRow}>
+                        <div className={styles.chatAssistantBubble}>
+                          <div className={styles.itemTitleRow}>
+                            <TaskStatusBadge status={task.status} />
+                            <ExecutionModeBadge mode={task.executionMode} />
+                            {task.result ? (
+                              <ResultStatusDetailBadge detail={task.result.statusDetail} />
+                            ) : null}
+                          </div>
+
+                          {task.status === 'SUCCEEDED' && task.result ? (
+                            <>
+                              <p className={styles.chatAnswerBody}>{task.result.summary}</p>
+                              {task.result.unansweredItems.length > 0 ? (
+                                <p className={styles.itemMeta}>
+                                  待核实 / 未覆盖：{task.result.unansweredItems.join('；')}
+                                </p>
+                              ) : null}
+                              {task.result.references.length > 0 ? (
+                                <details
+                                  className={styles.chatRefDetails}
+                                  data-testid={`chat-references-${task.id}`}
+                                >
+                                  <summary className={styles.chatRefSummary}>
+                                    引用证据 ({task.result.references.length}) · 点击展开
+                                  </summary>
+                                  <div className={styles.chatRefList}>
+                                    {task.result.references.map((ref) => (
+                                      <div key={ref.id} className={styles.chatRefItem}>
+                                        <div>
+                                          <strong>{ref.displayLabel}</strong>
+                                          {ref.locatorHint ? (
+                                            <span className={styles.itemMeta}>
+                                              {' '}
+                                              · {ref.locatorHint}
+                                            </span>
+                                          ) : null}
+                                        </div>
+                                        {ref.excerptSummary ? (
+                                          <span>{ref.excerptSummary}</span>
+                                        ) : null}
+                                      </div>
+                                    ))}
+                                  </div>
+                                </details>
+                              ) : null}
+                            </>
+                          ) : task.status === 'FAILED' ? (
+                            <p className={styles.chatAnswerBody}>
+                              执行失败：{task.error?.code ?? 'FAILED'} —{' '}
+                              {task.error?.message ?? '任务执行未成功'}
+                            </p>
+                          ) : (
+                            <p className={styles.itemMeta}>
+                              Agent 正在处理中（当前服务端状态：{task.status}），完成后会自动展示回答与引用...
+                            </p>
+                          )}
+
+                          <div className={styles.chatTurnFooter}>
+                            <span>
+                              更新时间: {task.updatedAt} · 任务{' '}
+                              <code className={styles.mono}>{task.id.slice(0, 8)}</code>
+                            </span>
+                            <Link to={`/spaces/${space.id}/tasks/${task.id}`}>
+                              查看详情 / SSE
+                            </Link>
+                          </div>
+                        </div>
+                      </div>
+                    </article>
+                  );
+                })}
               </div>
 
-              <Pagination
-                page={effectiveTasks.data.page}
-                pageSize={effectiveTasks.data.pageSize}
-                total={effectiveTasks.data.total}
-                onPageChange={setPage}
-                onPageSizeChange={(nextSize) => {
-                  setPageSize(nextSize);
-                  setPage(1);
-                }}
-                ariaLabel="会话任务列表分页"
-              />
+              {effectiveTasks.data ? (
+                <Pagination
+                  page={effectiveTasks.data.page}
+                  pageSize={effectiveTasks.data.pageSize}
+                  total={effectiveTasks.data.total}
+                  onPageChange={setPage}
+                  onPageSizeChange={(nextSize) => {
+                    setPageSize(nextSize);
+                    setPage(1);
+                  }}
+                  ariaLabel="会话任务列表分页"
+                />
+              ) : null}
             </>
-          ) : null}
+          )}
         </section>
 
         <TaskLaunchForm
@@ -411,6 +620,7 @@ export function SessionDetailPage(): React.ReactElement {
           fixedSessionId={session.id}
           onTaskCreated={(task) => {
             setCreatedTaskNotice({ key: headKey, task });
+            setLiveTasks((prev) => ({ ...prev, [task.id]: createTaskViewState(task) }));
             setTasksReloadTick((t) => t + 1);
           }}
         />

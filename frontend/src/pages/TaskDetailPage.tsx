@@ -600,67 +600,77 @@ export function TaskDetailPage(): React.ReactElement {
           ) : null}
 
           <div>
-            <h3 className={styles.label}>
-              受控结果引用 ({activeView.result.references.length})
-            </h3>
             {scopedRefError ? (
               <div data-testid="reference-auth-error">
                 <ErrorAlert error={scopedRefError.error} />
               </div>
             ) : null}
             {activeView.result.references.length === 0 ? (
-              <EmptyState
-                title="暂无受控结果引用"
-                description="当前结果投影未附带资源或证据引用条目。"
-              />
+              <>
+                <h3 className={styles.label}>
+                  受控结果引用 ({activeView.result.references.length})
+                </h3>
+                <EmptyState
+                  title="暂无受控结果引用"
+                  description="当前结果投影未附带资源或证据引用条目。"
+                />
+              </>
             ) : (
-              <div className={styles.listStack}>
-                {activeView.result.references.map((ref) => {
-                  const canOpenResource = Boolean(ref.knowledgeBaseId && ref.resourceId);
-                  return (
-                    <article
-                      key={ref.id}
-                      className={styles.referenceCard}
-                      data-testid={`result-reference-${ref.id}`}
-                    >
-                      <div className={styles.itemTitleRow}>
-                        <strong>{ref.displayLabel}</strong>
-                        <code>{ref.referenceType}</code>
-                        {ref.authorizationRequired ? (
-                          <span className={styles.hint}>
-                            受平台空间权限保护（打开前校验 spaceId 成员权限）
-                          </span>
+              <details
+                className={styles.chatRefDetails}
+                data-testid="task-result-references-details"
+              >
+                <summary className={styles.chatRefSummary}>
+                  受控结果引用 ({activeView.result.references.length}) · 点击展开查看证据详情
+                </summary>
+                <div className={styles.listStack}>
+                  {activeView.result.references.map((ref) => {
+                    const canOpenResource = Boolean(ref.knowledgeBaseId && ref.resourceId);
+                    return (
+                      <article
+                        key={ref.id}
+                        className={styles.referenceCard}
+                        data-testid={`result-reference-${ref.id}`}
+                      >
+                        <div className={styles.itemTitleRow}>
+                          <strong>{ref.displayLabel}</strong>
+                          <code>{ref.referenceType}</code>
+                          {ref.authorizationRequired ? (
+                            <span className={styles.hint}>
+                              受平台空间权限保护（打开前校验 spaceId 成员权限）
+                            </span>
+                          ) : null}
+                        </div>
+                        {ref.excerptSummary ? (
+                          <p className={styles.itemMeta}>{ref.excerptSummary}</p>
                         ) : null}
-                      </div>
-                      {ref.excerptSummary ? (
-                        <p className={styles.itemMeta}>{ref.excerptSummary}</p>
-                      ) : null}
-                      <p className={styles.hint}>
-                        {ref.locatorHint ? `位置提示：${ref.locatorHint} · ` : ''}
-                        {ref.opaqueRef ? `opaqueRef: ${ref.opaqueRef}` : '无外部 opaqueRef'}
-                      </p>
-                      <div className={styles.itemActions}>
-                        {canOpenResource ? (
-                          <button
-                            type="button"
-                            className={styles.btnSecondary}
-                            disabled={checkingRefId === ref.id}
-                            onClick={() => void handleAuthorizedReferenceOpen(ref)}
-                          >
-                            {checkingRefId === ref.id
-                              ? '正在校验空间访问权限...'
-                              : '授权校验并查看关联资源'}
-                          </button>
-                        ) : (
-                          <span className={styles.hint}>
-                            不透明外部占位引用，无平台本地资源跳转页
-                          </span>
-                        )}
-                      </div>
-                    </article>
-                  );
-                })}
-              </div>
+                        <p className={styles.hint}>
+                          {ref.locatorHint ? `位置提示：${ref.locatorHint} · ` : ''}
+                          {ref.opaqueRef ? `opaqueRef: ${ref.opaqueRef}` : '无外部 opaqueRef'}
+                        </p>
+                        <div className={styles.itemActions}>
+                          {canOpenResource ? (
+                            <button
+                              type="button"
+                              className={styles.btnSecondary}
+                              disabled={checkingRefId === ref.id}
+                              onClick={() => void handleAuthorizedReferenceOpen(ref)}
+                            >
+                              {checkingRefId === ref.id
+                                ? '正在校验空间访问权限...'
+                                : '授权校验并查看关联资源'}
+                            </button>
+                          ) : (
+                            <span className={styles.hint}>
+                              不透明外部占位引用，无平台本地资源跳转页
+                            </span>
+                          )}
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              </details>
             )}
           </div>
         </section>

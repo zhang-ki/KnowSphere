@@ -1,9 +1,12 @@
 package com.knowsphere.messaging;
 
 import com.knowsphere.inbox.InboxOutcome;
+import com.knowsphere.session.SessionRepository;
 import com.knowsphere.task.TaskLifecycleService;
+import com.knowsphere.task.TaskRepository;
 import com.knowsphere.task.TaskTransitionOutcome;
 import java.time.Clock;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -12,6 +15,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 /**
@@ -27,14 +31,42 @@ public class AgentEventConsumer {
     private final TaskLifecycleService lifecycle;
     private final KnowSphereMessagingProperties props;
     private final MessagingMetrics metrics;
+    private final TaskRepository taskRepository;
+    private final SessionRepository sessionRepository;
+    private final SessionContextSummaryService sessionContextSummaryService;
     private final Clock clock = Clock.systemUTC();
     private final Map<UUID, DeadLetterRecord> deadLetters = new ConcurrentHashMap<>();
     private final List<ReplayAuditEntry> audit = new CopyOnWriteArrayList<>();
 
     public AgentEventConsumer(TaskLifecycleService lifecycle, KnowSphereMessagingProperties props, MessagingMetrics metrics) {
+        this(lifecycle, props, metrics, null, null, null);
+    }
+
+    public AgentEventConsumer(
+            TaskLifecycleService lifecycle,
+            KnowSphereMessagingProperties props,
+            MessagingMetrics metrics,
+            TaskRepository taskRepository,
+            SessionRepository sessionRepository
+    ) {
+        this(lifecycle, props, metrics, taskRepository, sessionRepository, null);
+    }
+
+    @Autowired
+    public AgentEventConsumer(
+            TaskLifecycleService lifecycle,
+            KnowSphereMessagingProperties props,
+            MessagingMetrics metrics,
+            TaskRepository taskRepository,
+            SessionRepository sessionRepository,
+            SessionContextSummaryService sessionContextSummaryService
+    ) {
         this.lifecycle = lifecycle;
         this.props = props;
         this.metrics = metrics;
+        this.taskRepository = taskRepository;
+        this.sessionRepository = sessionRepository;
+        this.sessionContextSummaryService = sessionContextSummaryService;
     }
 
     /** @param deliveryCount 1-based delivery attempt supplied by the transport. */
@@ -60,6 +92,9 @@ public class AgentEventConsumer {
                         msg.errorMessage(), msg.retryable(), msg.occurredAt());
             };
             InboxOutcome o = out.inboxOutcome();
+            if (o == InboxOutcome.PROCESSED && msg.kind() == InboundAgentMessage.Kind.COMPLETED) {
+                persistCompressedSessionSummary(msg);
+            }
             return switch (o) {
                 case PROCESSED -> InboundDisposition.PROCESSED;
                 case DUPLICATE_IGNORED -> InboundDisposition.DUPLICATE_IGNORED;
@@ -73,6 +108,57 @@ public class AgentEventConsumer {
                 return deadLetter(msg, "transient exhausted: " + ex.getClass().getSimpleName(), deliveryCount);
             }
             return InboundDisposition.REQUEUED_TRANSIENT;
+        }
+    }
+
+    private void persistCompressedSessionSummary(InboundAgentMessage msg) {
+        if (taskRepository == null
+                || (sessionRepository == null && sessionContextSummaryService == null)
+                || msg.conversationSummary() == null
+                || msg.conversationSummary().isBlank()) {
+            return;
+        }
+        try {
+            String normalized = SessionContextCompactor.normalizeSummary(msg.conversationSummary());
+            if (normalized.isEmpty()) {
+                return;
+            }
+            int incomingTurns = msg.summaryCoveredTurns() != null ? Math.max(0, msg.summaryCoveredTurns()) : 0;
+            taskRepository.findById(msg.taskId()).ifPresent(task -> {
+                if (task.getSessionId() == null) {
+                    return;
+                }
+                if (sessionContextSummaryService != null) {
+                    sessionContextSummaryService.persistSummary(
+                            task.getSessionId(),
+                            normalized,
+                            msg.summaryCoveredUntil(),
+                            incomingTurns,
+                            clock.instant()
+                    );
+                } else if (sessionRepository != null) {
+                    sessionRepository.findById(task.getSessionId()).ifPresent(session -> {
+                        Instant existingCovered = session.getSummaryCoveredUntil();
+                        Instant incomingCovered = msg.summaryCoveredUntil();
+                        if (existingCovered != null
+                                && incomingCovered != null
+                                && incomingCovered.isBefore(existingCovered)) {
+                            return;
+                        }
+                        Instant effectiveCovered = incomingCovered != null ? incomingCovered : existingCovered;
+                        int effectiveTurns = Math.max(session.getSummaryCoveredTurns(), incomingTurns);
+                        session.updateContextSummary(
+                                normalized,
+                                effectiveCovered,
+                                effectiveTurns,
+                                clock.instant()
+                        );
+                        sessionRepository.saveAndFlush(session);
+                    });
+                }
+            });
+        } catch (RuntimeException ex) {
+            log.warn("Failed to persist compressed session summary for task {}: {}", msg.taskId(), ex.getMessage());
         }
     }
 

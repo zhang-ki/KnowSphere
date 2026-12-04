@@ -41,10 +41,10 @@ public class ResourceUploadValidator {
                     FormatKind.DOCX
             ),
             "zip", new AllowedFormat("application/zip", Set.of("application/zip", "application/x-zip-compressed"), FormatKind.ZIP),
-            "md", new AllowedFormat("text/markdown", Set.of("text/markdown", "text/x-markdown", "text/plain"), FormatKind.TEXT),
-            "markdown", new AllowedFormat("text/markdown", Set.of("text/markdown", "text/x-markdown", "text/plain"), FormatKind.TEXT),
+            "md", new AllowedFormat("text/markdown", Set.of("text/markdown", "text/x-markdown", "text/plain", "application/octet-stream"), FormatKind.TEXT),
+            "markdown", new AllowedFormat("text/markdown", Set.of("text/markdown", "text/x-markdown", "text/plain", "application/octet-stream"), FormatKind.TEXT),
             "txt", new AllowedFormat("text/plain", Set.of("text/plain"), FormatKind.TEXT),
-            "py", new AllowedFormat("text/x-python", Set.of("text/x-python", "application/x-python-code", "text/plain"), FormatKind.TEXT)
+            "py", new AllowedFormat("text/x-python", Set.of("text/x-python", "text/x-python-script", "application/x-python-code", "text/plain", "application/octet-stream"), FormatKind.TEXT)
     );
 
     private final StorageProperties storageProperties;

@@ -359,6 +359,8 @@ public class ResourceService {
                 )
         );
 
+        enqueueExternalResourceDeleteIfEnabled(lockedResource);
+
         ResourceVersionEntity latestVersion = lockedResource.getLatestVersionId() == null
                 ? null
                 : resourceVersionRepository.findById(lockedResource.getLatestVersionId()).orElse(null);
@@ -685,6 +687,43 @@ public class ResourceService {
                 version.getId(),
                 payloadRef,
                 syncPayload
+        );
+
+        if (outboxRelayService != null && TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    try {
+                        outboxRelayService.runOnce();
+                    } catch (RuntimeException ignored) {
+                        // Scheduled RelayTicker retries PENDING outbox records automatically.
+                    }
+                }
+            });
+        }
+    }
+
+    private void enqueueExternalResourceDeleteIfEnabled(ResourceEntity resource) {
+        if (outboxService == null
+                || agentPort == null
+                || agentPort.isMockMode()
+                || resource.getType() != ResourceType.FILE) {
+            return;
+        }
+        Map<String, Object> deletePayload = new LinkedHashMap<>();
+        deletePayload.put("resourceId", resource.getId().toString());
+        deletePayload.put("knowledgeBaseId", resource.getKnowledgeBaseId().toString());
+        deletePayload.put("spaceId", resource.getSpaceId().toString());
+        deletePayload.put("displayName", resource.getDisplayName());
+
+        outboxService.enqueueInTransaction(
+                "RESOURCE",
+                resource.getId(),
+                resource.getSpaceId(),
+                "RESOURCE_DELETED",
+                UUID.randomUUID(),
+                "",
+                deletePayload
         );
 
         if (outboxRelayService != null && TransactionSynchronizationManager.isSynchronizationActive()) {

@@ -52,9 +52,20 @@ public class MessagingConfiguration {
             KnowSphereMessagingProperties props,
             RabbitTemplate rabbitTemplate,
             ObjectMapper objectMapper,
-            com.knowsphere.task.TaskRepository taskRepository
+            com.knowsphere.task.TaskRepository taskRepository,
+            com.knowsphere.task.TaskResultRepository taskResultRepository,
+            com.knowsphere.session.SessionRepository sessionRepository,
+            SessionContextSummaryService sessionContextSummaryService
     ) {
-        return new RabbitMqOutboxTransport(props, rabbitTemplate, objectMapper, taskRepository);
+        return new RabbitMqOutboxTransport(
+                props,
+                rabbitTemplate,
+                objectMapper,
+                taskRepository,
+                taskResultRepository,
+                sessionRepository,
+                sessionContextSummaryService
+        );
     }
 
     @Bean

@@ -331,6 +331,31 @@ class B03AuthorizationAndValidationTest {
                 .andExpect(status().isUnsupportedMediaType())
                 .andExpect(jsonPath("$.error.code").value("UNSUPPORTED_MEDIA_TYPE"));
 
+        // 6b. Windows browsers often send application/octet-stream for .py; valid UTF-8 Python passes, binary spoof fails 415
+        MockMultipartFile validWinPy = new MockMultipartFile(
+                "file",
+                "functions.py",
+                "application/octet-stream",
+                "class Conv2d:\n    pass\n".getBytes(StandardCharsets.UTF_8)
+        );
+        mockMvc.perform(multipart("/api/v1/knowledge-bases/" + kbId + "/resources/upload")
+                        .file(validWinPy)
+                        .header("X-Dev-User-Subject", ownerSub))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.latestVersion.mediaType").value("text/x-python"));
+
+        MockMultipartFile binarySpoofPy = new MockMultipartFile(
+                "file",
+                "spoof.py",
+                "application/octet-stream",
+                new byte[]{'M', 'Z', 0x00, (byte) 0xFF}
+        );
+        mockMvc.perform(multipart("/api/v1/knowledge-bases/" + kbId + "/resources/upload")
+                        .file(binarySpoofPy)
+                        .header("X-Dev-User-Subject", ownerSub))
+                .andExpect(status().isUnsupportedMediaType())
+                .andExpect(jsonPath("$.error.code").value("UNSUPPORTED_MEDIA_TYPE"));
+
         // 7. Plain ZIP (missing OOXML word/ & [Content_Types].xml) renamed to .docx -> 415
         ByteArrayOutputStream plainZip = new ByteArrayOutputStream();
         try (ZipOutputStream zos = new ZipOutputStream(plainZip)) {
