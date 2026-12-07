@@ -37,10 +37,22 @@ function Read-DotEnvMap {
     return $map
 }
 
+function Test-DockerEngineReady {
+    $prevPref = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        & docker info 2>$null | Out-Null
+        return ($LASTEXITCODE -eq 0)
+    } catch {
+        return $false
+    } finally {
+        $ErrorActionPreference = $prevPref
+    }
+}
+
 function Ensure-DockerReady {
     param([int]$TimeoutSec, [bool]$SkipLaunch)
-    docker info 2>$null | Out-Null
-    if ($LASTEXITCODE -eq 0) {
+    if (Test-DockerEngineReady) {
         Write-Host "[KS] Docker 引擎已就绪。" -ForegroundColor Green
         return
     }
@@ -61,8 +73,7 @@ function Ensure-DockerReady {
     $deadline = (Get-Date).AddSeconds($TimeoutSec)
     while ((Get-Date) -lt $deadline) {
         Start-Sleep -Seconds 3
-        docker info 2>$null | Out-Null
-        if ($LASTEXITCODE -eq 0) {
+        if (Test-DockerEngineReady) {
             Write-Host "[KS] Docker 引擎已就绪。" -ForegroundColor Green
             return
         }
