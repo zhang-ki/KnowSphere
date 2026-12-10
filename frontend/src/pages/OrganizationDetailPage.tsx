@@ -10,7 +10,9 @@ import type { Organization, SpaceListResponse, SpaceStatus } from '../api/types'
 import { Pagination } from '../components/Pagination';
 import { RoleBadge, SpaceTypeBadge, StatusBadge } from '../components/RoleBadge';
 import { EmptyState, ErrorAlert, LoadingSkeleton } from '../components/StatusFeedback';
+import { TechnicalDetails } from '../components/TechnicalDetails';
 import { useAppContext } from '../context/AppContext';
+import { formatFriendlyTime } from '../utils/format';
 import styles from './Pages.module.css';
 
 interface OrgDetailState {
@@ -20,6 +22,12 @@ interface OrgDetailState {
   spaces: SpaceListResponse | null;
   error: PlatformApiError | null;
 }
+
+const INVITE_STATUS_LABELS: Record<string, string> = {
+  PENDING: '等待对方注册加入',
+  ACCEPTED: '已加入',
+  REVOKED: '已撤销',
+};
 
 export function OrganizationDetailPage(): React.ReactElement {
   const { organizationId = '' } = useParams<{ organizationId: string }>();
@@ -85,8 +93,8 @@ export function OrganizationDetailPage(): React.ReactElement {
       setInviteEmail('');
       setInviteMsg(
         created.status === 'ACCEPTED'
-          ? `已直接将 ${created.email} 加入组织`
-          : `已向 ${created.email} 发送组织邀请（对方用该邮箱注册后将自动加入）`
+          ? `已将 ${created.email} 加入组织`
+          : `已向 ${created.email} 发送邀请，对方用该邮箱注册后将自动加入`
       );
       setInvitations((prev) => [created, ...prev]);
     } catch (err) {
@@ -156,7 +164,7 @@ export function OrganizationDetailPage(): React.ReactElement {
       : { key: requestKey, status: 'loading', organization: null, spaces: null, error: null };
 
   if (effective.status === 'loading') {
-    return <LoadingSkeleton label="正在加载组织详情与下属团队空间..." rows={3} />;
+    return <LoadingSkeleton label="正在加载组织详情..." rows={3} />;
   }
 
   if (effective.status === 'error' && effective.error) {
@@ -184,51 +192,27 @@ export function OrganizationDetailPage(): React.ReactElement {
         <div>
           <div className={styles.itemTitleRow}>
             <h1 className={styles.pageTitle}>{org.name}</h1>
-            <StatusBadge status={org.status} />
+            {org.status !== 'ACTIVE' ? <StatusBadge status={org.status} /> : null}
           </div>
           <p className={styles.pageSubtitle}>
-            slug: <code className={styles.mono}>{org.slug}</code> · ID:{' '}
-            <code className={styles.mono}>{org.id}</code>
+            组织标识：{org.slug} · 创建于{' '}
+            <span title={org.createdAt}>{formatFriendlyTime(org.createdAt)}</span>
           </p>
         </div>
         <div className={styles.headerActions}>
+          <Link to={`/spaces?type=TEAM&organizationId=${org.id}`} className={styles.btnPrimary}>
+            新建团队空间
+          </Link>
           <Link to="/organizations" className={styles.btnSecondary}>
             返回组织列表
-          </Link>
-          <Link to={`/spaces?type=TEAM&organizationId=${org.id}`} className={styles.btnPrimary}>
-            在该组织创建团队空间
           </Link>
         </div>
       </div>
 
-      <section className={styles.card} aria-labelledby="org-meta-heading">
-        <h2 id="org-meta-heading" className={styles.cardTitle}>
-          组织元数据
-        </h2>
-        <dl className={styles.metaList}>
-          <div className={styles.metaItem}>
-            <dt>组织 UUID</dt>
-            <dd className={styles.mono}>{org.id}</dd>
-          </div>
-          <div className={styles.metaItem}>
-            <dt>唯一标识 Slug</dt>
-            <dd className={styles.mono}>{org.slug}</dd>
-          </div>
-          <div className={styles.metaItem}>
-            <dt>创建时间</dt>
-            <dd>{org.createdAt}</dd>
-          </div>
-          <div className={styles.metaItem}>
-            <dt>更新时间</dt>
-            <dd>{org.updatedAt}</dd>
-          </div>
-        </dl>
-      </section>
-
       <section className={styles.listStack} aria-labelledby="org-spaces-heading">
         <div className={styles.pageHeader}>
           <h2 id="org-spaces-heading" className={styles.cardTitle}>
-            下属团队空间
+            团队空间（{spaces.total}）
           </h2>
           <div>
             <label htmlFor="org-space-status-filter" className="sr-only">
@@ -244,16 +228,16 @@ export function OrganizationDetailPage(): React.ReactElement {
               }}
             >
               <option value="ALL">全部状态</option>
-              <option value="ACTIVE">ACTIVE</option>
-              <option value="ARCHIVED">ARCHIVED</option>
+              <option value="ACTIVE">使用中</option>
+              <option value="ARCHIVED">已归档</option>
             </select>
           </div>
         </div>
 
         {spaces.items.length === 0 ? (
           <EmptyState
-            title="该组织下暂无可见团队空间"
-            description="目前没有任何团队空间归属于该组织（或当前账号未被授予访问权限）。"
+            title="暂无团队空间"
+            description="为该组织创建一个团队空间，成员即可协作管理知识库与提问。"
             action={
               <Link to={`/spaces?type=TEAM&organizationId=${org.id}`} className={styles.btnPrimary}>
                 创建团队空间
@@ -272,11 +256,8 @@ export function OrganizationDetailPage(): React.ReactElement {
                       </h3>
                       <SpaceTypeBadge type={space.type} />
                       <RoleBadge role={space.role} />
-                      <StatusBadge status={space.status} />
+                      {space.status !== 'ACTIVE' ? <StatusBadge status={space.status} /> : null}
                     </div>
-                    <p className={styles.itemMeta}>
-                      空间 ID: <code className={styles.mono}>{space.id}</code>
-                    </p>
                   </div>
                   <div className={styles.itemActions}>
                     <button
@@ -284,61 +265,74 @@ export function OrganizationDetailPage(): React.ReactElement {
                       className={styles.btnSecondary}
                       onClick={() => selectSpace(space.id)}
                     >
-                      设为当前空间
+                      切换到此空间
                     </button>
-                    <Link to={`/spaces/${space.id}`} className={styles.btnSecondary}>
-                      详情
+                    <Link to={`/spaces/${space.id}`} className={styles.btnPrimary}>
+                      进入空间
                     </Link>
                     <Link to={`/spaces/${space.id}/members`} className={styles.btnSecondary}>
-                      成员管理
+                      成员
                     </Link>
                   </div>
                 </article>
               ))}
             </div>
-            <Pagination
-              page={spaces.page}
-              pageSize={spaces.pageSize}
-              total={spaces.total}
-              onPageChange={setPage}
-              onPageSizeChange={(nextSize) => {
-                setPageSize(nextSize);
-                setPage(1);
-              }}
-              ariaLabel="组织下属空间分页"
-            />
+            {spaces.total > spaces.pageSize ? (
+              <Pagination
+                page={spaces.page}
+                pageSize={spaces.pageSize}
+                total={spaces.total}
+                onPageChange={setPage}
+                onPageSizeChange={(nextSize) => {
+                  setPageSize(nextSize);
+                  setPage(1);
+                }}
+                ariaLabel="组织下属空间分页"
+              />
+            ) : null}
           </>
         )}
       </section>
 
       {mode === 'live' ? (
-        <section className={styles.sectionCard} aria-label="邮箱邀请组织成员">
-          <h2 className={styles.sectionTitle}>通过邮箱邀请成员加入组织与团队空间</h2>
-          <form onSubmit={(e) => void handleSendInvite(e)} className={styles.formStack}>
-            {inviteErr ? <p role="alert">{inviteErr}</p> : null}
-            {inviteMsg ? <p role="status">{inviteMsg}</p> : null}
-            <div className={styles.filterRow}>
+        <section className={styles.card} aria-label="邮箱邀请组织成员">
+          <h2 className={styles.cardTitle}>邀请成员加入</h2>
+          <form onSubmit={(e) => void handleSendInvite(e)} className={styles.form}>
+            {inviteErr ? (
+              <div className={styles.noticeWarning} role="alert">
+                {inviteErr}
+              </div>
+            ) : null}
+            {inviteMsg ? (
+              <div className={styles.noticeSuccess} role="status">
+                {inviteMsg}
+              </div>
+            ) : null}
+            <div className={styles.filterBar}>
               <input
                 type="email"
                 required
-                placeholder="成员 QQ 邮箱，例如 friend@qq.com"
+                className={styles.input}
+                placeholder="输入成员邮箱，例如 friend@qq.com"
                 value={inviteEmail}
                 onChange={(e) => setInviteEmail(e.target.value)}
               />
               <select
                 aria-label="组织角色"
+                className={styles.select}
                 value={inviteOrgRole}
                 onChange={(e) => setInviteOrgRole(e.target.value as 'MEMBER' | 'ADMIN')}
               >
-                <option value="MEMBER">组织成员 (MEMBER)</option>
-                <option value="ADMIN">组织管理员 (ADMIN)</option>
+                <option value="MEMBER">组织成员</option>
+                <option value="ADMIN">组织管理员</option>
               </select>
               <select
                 aria-label="同时加入团队空间"
+                className={styles.select}
                 value={inviteSpaceId}
                 onChange={(e) => setInviteSpaceId(e.target.value)}
               >
-                <option value="">仅加入组织（不指定空间）</option>
+                <option value="">仅加入组织</option>
                 {spaces.items.map((sp) => (
                   <option key={sp.id} value={sp.id}>
                     同时加入：{sp.name}
@@ -348,6 +342,7 @@ export function OrganizationDetailPage(): React.ReactElement {
               {inviteSpaceId ? (
                 <select
                   aria-label="空间角色"
+                  className={styles.select}
                   value={inviteSpaceRole}
                   onChange={(e) =>
                     setInviteSpaceRole(
@@ -355,14 +350,14 @@ export function OrganizationDetailPage(): React.ReactElement {
                     )
                   }
                 >
-                  <option value="CONTRIBUTOR">CONTRIBUTOR</option>
-                  <option value="EDITOR">EDITOR</option>
-                  <option value="VIEWER">VIEWER</option>
-                  <option value="ADMIN">ADMIN</option>
+                  <option value="CONTRIBUTOR">贡献者</option>
+                  <option value="EDITOR">编辑者</option>
+                  <option value="VIEWER">只读成员</option>
+                  <option value="ADMIN">管理员</option>
                 </select>
               ) : null}
               <button type="submit" className={styles.btnPrimary} disabled={inviting}>
-                {inviting ? '邀请中...' : '发送邀请'}
+                {inviting ? '发送中...' : '发送邀请'}
               </button>
             </div>
           </form>
@@ -371,16 +366,30 @@ export function OrganizationDetailPage(): React.ReactElement {
               {invitations.map((inv) => (
                 <article className={styles.itemCard} key={inv.id}>
                   <div className={styles.itemMain}>
-                    <strong>{inv.email}</strong> · 组织角色：<code>{inv.orgRole}</code>
-                    {inv.spaceRole ? ` · 空间角色：${inv.spaceRole}` : ''} · 状态：
-                    <code>{inv.status}</code>
+                    <strong>{inv.email}</strong>
+                    <span className={styles.itemMeta}>
+                      {inv.orgRole === 'ADMIN' ? '组织管理员' : '组织成员'} ·{' '}
+                      {INVITE_STATUS_LABELS[inv.status] ?? inv.status}
+                    </span>
                   </div>
                 </article>
               ))}
             </div>
-          ) : null}
+          ) : (
+            <p className={styles.hint}>暂无邀请记录。</p>
+          )}
         </section>
       ) : null}
+
+      <TechnicalDetails
+        title="技术详情"
+        items={[
+          { label: '组织 ID', value: org.id },
+          { label: '短标识 Slug', value: org.slug },
+          { label: '创建时间', value: org.createdAt, copyable: false },
+          { label: '更新时间', value: org.updatedAt, copyable: false },
+        ]}
+      />
     </div>
   );
 }

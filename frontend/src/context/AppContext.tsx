@@ -136,10 +136,17 @@ export function AppProvider({
       }
       setActorState({ status: 'ready', data: actor, error: null });
       setActiveSpaceId((prevId) => {
-        if (prevId && actor.spaces.some((s) => s.id === prevId)) {
+        const activeSpaces = actor.spaces.filter((s) => s.status === 'ACTIVE');
+        if (prevId && activeSpaces.some((s) => s.id === prevId)) {
           return prevId;
         }
-        return actor.personalSpaceId || actor.spaces[0]?.id || null;
+        if (
+          actor.personalSpaceId &&
+          activeSpaces.some((s) => s.id === actor.personalSpaceId)
+        ) {
+          return actor.personalSpaceId;
+        }
+        return activeSpaces[0]?.id || actor.personalSpaceId || actor.spaces[0]?.id || null;
       });
     } catch (err) {
       if (isAbortError(err) || controller.signal.aborted || seq !== actorSeqRef.current) {

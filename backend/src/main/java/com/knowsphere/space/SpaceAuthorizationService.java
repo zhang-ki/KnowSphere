@@ -65,6 +65,17 @@ public class SpaceAuthorizationService {
     }
 
     @Transactional(readOnly = true)
+    public SpaceAccessContext requireManageSpace(UUID spaceId, UUID userId) {
+        return requireRole(
+                spaceId,
+                userId,
+                EnumSet.of(SpaceRole.OWNER, SpaceRole.ADMIN),
+                "只有空间所有者或管理员可执行空间管理操作",
+                "ROLE_ADMIN_OR_OWNER_REQUIRED"
+        );
+    }
+
+    @Transactional(readOnly = true)
     public SpaceAccessContext requireManageKnowledgeBases(UUID spaceId, UUID userId) {
         return requireRole(
                 spaceId,

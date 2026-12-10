@@ -1,56 +1,25 @@
 import { resolveBaseUrl } from './client';
 import { PlatformApiError } from './errors';
-import type { ErrorCode } from './types';
+import type {
+  AuthSessionResponse,
+  CreateOrganizationInvitationRequest,
+  ErrorCode,
+  LoginWithEmailCodeRequest,
+  LoginWithPasswordRequest,
+  LogoutResponse,
+  OrganizationInvitation,
+  RegisterWithEmailRequest,
+  SendEmailCodeRequest,
+  SendEmailCodeResponse,
+} from './types';
 
-export interface SendCodePayload {
-  email: string;
-  purpose: 'REGISTER' | 'LOGIN';
-}
-
-export interface SendCodeResult {
-  email: string;
-  purpose: string;
-  expiresInSeconds: number;
-  cooldownSeconds: number;
-  message: string;
-}
-
-export interface RegisterPayload {
-  email: string;
-  code: string;
-  password: string;
-  displayName?: string;
-  organizationName?: string;
-}
-
-export interface LoginPasswordPayload {
-  email: string;
-  password: string;
-}
-
-export interface LoginCodePayload {
-  email: string;
-  code: string;
-}
-
-export interface OrgInvitationItem {
-  id: string;
-  organizationId: string;
-  spaceId: string | null;
-  email: string;
-  orgRole: string;
-  spaceRole: string | null;
-  status: string;
-  createdAt: string;
-  acceptedAt: string | null;
-}
-
-export interface CreateOrgInvitationPayload {
-  email: string;
-  orgRole: 'ADMIN' | 'MEMBER';
-  spaceId?: string | null;
-  spaceRole?: 'ADMIN' | 'EDITOR' | 'CONTRIBUTOR' | 'VIEWER' | null;
-}
+export type SendCodePayload = SendEmailCodeRequest;
+export type SendCodeResult = SendEmailCodeResponse;
+export type RegisterPayload = RegisterWithEmailRequest;
+export type LoginPasswordPayload = LoginWithPasswordRequest;
+export type LoginCodePayload = LoginWithEmailCodeRequest;
+export type OrgInvitationItem = OrganizationInvitation;
+export type CreateOrgInvitationPayload = CreateOrganizationInvitationRequest;
 
 async function authRequest<T>(path: string, init: RequestInit): Promise<T> {
   const baseUrl = resolveBaseUrl();
@@ -100,29 +69,29 @@ export function sendEmailCode(payload: SendCodePayload): Promise<SendCodeResult>
   });
 }
 
-export function registerWithEmail(payload: RegisterPayload): Promise<unknown> {
-  return authRequest('/api/v1/auth/register', {
+export function registerWithEmail(payload: RegisterPayload): Promise<AuthSessionResponse> {
+  return authRequest<AuthSessionResponse>('/api/v1/auth/register', {
     method: 'POST',
     body: JSON.stringify(payload),
   });
 }
 
-export function loginWithPassword(payload: LoginPasswordPayload): Promise<unknown> {
-  return authRequest('/api/v1/auth/login', {
+export function loginWithPassword(payload: LoginPasswordPayload): Promise<AuthSessionResponse> {
+  return authRequest<AuthSessionResponse>('/api/v1/auth/login', {
     method: 'POST',
     body: JSON.stringify(payload),
   });
 }
 
-export function loginWithEmailCode(payload: LoginCodePayload): Promise<unknown> {
-  return authRequest('/api/v1/auth/login-code', {
+export function loginWithEmailCode(payload: LoginCodePayload): Promise<AuthSessionResponse> {
+  return authRequest<AuthSessionResponse>('/api/v1/auth/login-code', {
     method: 'POST',
     body: JSON.stringify(payload),
   });
 }
 
-export function logoutSession(): Promise<{ loggedOut: boolean }> {
-  return authRequest<{ loggedOut: boolean }>('/api/v1/auth/logout', {
+export function logoutSession(): Promise<LogoutResponse> {
+  return authRequest<LogoutResponse>('/api/v1/auth/logout', {
     method: 'POST',
   });
 }

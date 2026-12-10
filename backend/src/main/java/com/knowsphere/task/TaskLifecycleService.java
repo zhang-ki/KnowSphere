@@ -7,6 +7,7 @@ import com.knowsphere.inbox.InboxOutcome;
 import com.knowsphere.inbox.InboxReceiptEntity;
 import com.knowsphere.inbox.InboxService;
 import com.knowsphere.knowledgebase.KnowledgeBaseRepository;
+import com.knowsphere.messaging.PlatformMessageEnvelope;
 import com.knowsphere.outbox.OutboxService;
 import com.knowsphere.resource.ResourceEntity;
 import com.knowsphere.resource.ResourceRepository;
@@ -30,6 +31,9 @@ public class TaskLifecycleService {
     public static final String CONSUMER_AGENT_EVENTS = "platform.agent.events";
 
     private static final TypeReference<List<String>> STRING_LIST_TYPE = new TypeReference<>() {};
+    private static final TypeReference<List<ToolTraceItem>> TOOL_TRACE_LIST_TYPE = new TypeReference<>() {};
+    private static final int MAX_TOOL_TRACES_JSON_LENGTH = 60_000;
+    private static final String KW_AGENT_EVENT_PREFIX = "kw-evt:";
 
     private final TaskRepository taskRepository;
     private final TaskEventRepository taskEventRepository;
@@ -81,9 +85,10 @@ public class TaskLifecycleService {
             Instant occurredAt
     ) {
         Instant effectiveTime = occurredAt == null ? Instant.now() : occurredAt;
+        TaskEntity task = taskRepository.findByIdForUpdate(taskId)
+                .orElseThrow(() -> new IllegalArgumentException("Task not found: " + taskId));
         Optional<InboxReceiptEntity> existing = inboxService.findExisting(CONSUMER_BROKER_DISPATCH, messageId);
         if (existing.isPresent()) {
-            TaskEntity task = taskRepository.findById(taskId).orElseThrow();
             inboxService.recordReceiptInTransaction(
                     CONSUMER_BROKER_DISPATCH,
                     messageId + ":dup:" + UUID.randomUUID(),
@@ -96,11 +101,15 @@ public class TaskLifecycleService {
             return new TaskTransitionOutcome(InboxOutcome.DUPLICATE_IGNORED, task.getStatus(), findLatestEventId(taskId));
         }
 
-        TaskEntity task = taskRepository.findByIdForUpdate(taskId)
-                .orElseThrow(() -> new IllegalArgumentException("Task not found: " + taskId));
+        return applyDispatchConfirmation(task, outboxMessageId, messageId, effectiveTime);
+    }
 
+    private TaskTransitionOutcome applyDispatchConfirmation(
+            TaskEntity task, UUID outboxMessageId, String messageId, Instant effectiveTime
+    ) {
+        UUID taskId = task.getId();
         if (outboxMessageId != null) {
-            outboxService.markPublished(outboxMessageId, effectiveTime);
+            outboxService.markPublishedInTransaction(outboxMessageId, effectiveTime);
         }
 
         if (!task.getStatus().canTransitionTo(TaskStatus.DISPATCHED)) {
@@ -163,6 +172,21 @@ public class TaskLifecycleService {
         return new TaskTransitionOutcome(InboxOutcome.PROCESSED, task.getStatus(), eventId);
     }
 
+    private void confirmDispatchFromKwStart(TaskEntity task, String messageId, Instant effectiveTime) {
+        if (task.getStatus() != TaskStatus.QUEUED || task.getExecutionMode() != ExecutionMode.KNOWLEDGEWEAVER
+                || !messageId.startsWith(KW_AGENT_EVENT_PREFIX + "outbox:") || !messageId.endsWith(":running")) {
+            return;
+        }
+        // KW can deliver RUNNING before the publisher-confirm transaction has acquired the task row.
+        // A reply for this task's persisted command is independent evidence of broker delivery.
+        String commandId = messageId.substring(KW_AGENT_EVENT_PREFIX.length(), messageId.length() - ":running".length());
+        outboxService.findByAggregate("TASK", task.getId()).stream()
+                .filter(message -> "PLATFORM_TASK_SUBMITTED".equals(message.getLogicalType()))
+                .filter(message -> commandId.equals(PlatformMessageEnvelope.messageIdFor(message.getId())))
+                .findFirst()
+                .ifPresent(message -> applyDispatchConfirmation(task, message.getId(), commandId, effectiveTime));
+    }
+
     /**
      * Records an agent signal that execution has started (DISPATCHED -> RUNNING).
      */
@@ -173,9 +197,10 @@ public class TaskLifecycleService {
             Instant occurredAt
     ) {
         Instant effectiveTime = occurredAt == null ? Instant.now() : occurredAt;
+        TaskEntity task = taskRepository.findByIdForUpdate(taskId)
+                .orElseThrow(() -> new IllegalArgumentException("Task not found: " + taskId));
         Optional<InboxReceiptEntity> existing = inboxService.findExisting(CONSUMER_AGENT_EVENTS, messageId);
         if (existing.isPresent()) {
-            TaskEntity task = taskRepository.findById(taskId).orElseThrow();
             inboxService.recordReceiptInTransaction(
                     CONSUMER_AGENT_EVENTS,
                     messageId + ":dup:" + UUID.randomUUID(),
@@ -188,9 +213,7 @@ public class TaskLifecycleService {
             return new TaskTransitionOutcome(InboxOutcome.DUPLICATE_IGNORED, task.getStatus(), findLatestEventId(taskId));
         }
 
-        TaskEntity task = taskRepository.findByIdForUpdate(taskId)
-                .orElseThrow(() -> new IllegalArgumentException("Task not found: " + taskId));
-
+        confirmDispatchFromKwStart(task, messageId, effectiveTime);
         if (!task.getStatus().canTransitionTo(TaskStatus.RUNNING)) {
             inboxService.recordReceiptInTransaction(
                     CONSUMER_AGENT_EVENTS,
@@ -253,8 +276,8 @@ public class TaskLifecycleService {
 
     /**
      * Records a progress update for a RUNNING task.
-     * Note: While KnowledgeWeaver external contract is NONE/TBD, stage and percent remain null
-     * unless explicitly confirmed by contract. Never fabricates percentage progress.
+     * Stage and percent are only accepted in KNOWLEDGEWEAVER mode; mock mode keeps them null
+     * and never fabricates percentage progress.
      */
     @Transactional
     public TaskTransitionOutcome recordTaskProgress(
@@ -266,9 +289,11 @@ public class TaskLifecycleService {
             Instant occurredAt
     ) {
         Instant effectiveTime = occurredAt == null ? Instant.now() : occurredAt;
+        TaskEntity task = taskRepository.findByIdForUpdate(taskId)
+                .orElseThrow(() -> new IllegalArgumentException("Task not found: " + taskId));
+
         Optional<InboxReceiptEntity> existing = inboxService.findExisting(CONSUMER_AGENT_EVENTS, messageId);
         if (existing.isPresent()) {
-            TaskEntity task = taskRepository.findById(taskId).orElseThrow();
             inboxService.recordReceiptInTransaction(
                     CONSUMER_AGENT_EVENTS,
                     messageId + ":dup:" + UUID.randomUUID(),
@@ -280,9 +305,6 @@ public class TaskLifecycleService {
             );
             return new TaskTransitionOutcome(InboxOutcome.DUPLICATE_IGNORED, task.getStatus(), findLatestEventId(taskId));
         }
-
-        TaskEntity task = taskRepository.findByIdForUpdate(taskId)
-                .orElseThrow(() -> new IllegalArgumentException("Task not found: " + taskId));
 
         if (task.getStatus() != TaskStatus.RUNNING) {
             inboxService.recordReceiptInTransaction(
@@ -361,9 +383,11 @@ public class TaskLifecycleService {
             Instant occurredAt
     ) {
         Instant effectiveTime = occurredAt == null ? Instant.now() : occurredAt;
+        TaskEntity task = taskRepository.findByIdForUpdate(taskId)
+                .orElseThrow(() -> new IllegalArgumentException("Task not found: " + taskId));
+
         Optional<InboxReceiptEntity> existing = inboxService.findExisting(CONSUMER_AGENT_EVENTS, messageId);
         if (existing.isPresent()) {
-            TaskEntity task = taskRepository.findById(taskId).orElseThrow();
             inboxService.recordReceiptInTransaction(
                     CONSUMER_AGENT_EVENTS,
                     messageId + ":dup:" + UUID.randomUUID(),
@@ -375,9 +399,6 @@ public class TaskLifecycleService {
             );
             return new TaskTransitionOutcome(InboxOutcome.DUPLICATE_IGNORED, task.getStatus(), findLatestEventId(taskId));
         }
-
-        TaskEntity task = taskRepository.findByIdForUpdate(taskId)
-                .orElseThrow(() -> new IllegalArgumentException("Task not found: " + taskId));
 
         if (!task.getStatus().canTransitionTo(TaskStatus.SUCCEEDED)) {
             inboxService.recordReceiptInTransaction(
@@ -456,9 +477,11 @@ public class TaskLifecycleService {
             Instant occurredAt
     ) {
         Instant effectiveTime = occurredAt == null ? Instant.now() : occurredAt;
+        TaskEntity task = taskRepository.findByIdForUpdate(taskId)
+                .orElseThrow(() -> new IllegalArgumentException("Task not found: " + taskId));
+
         Optional<InboxReceiptEntity> existing = inboxService.findExisting(CONSUMER_AGENT_EVENTS, messageId);
         if (existing.isPresent()) {
-            TaskEntity task = taskRepository.findById(taskId).orElseThrow();
             inboxService.recordReceiptInTransaction(
                     CONSUMER_AGENT_EVENTS,
                     messageId + ":dup:" + UUID.randomUUID(),
@@ -470,9 +493,6 @@ public class TaskLifecycleService {
             );
             return new TaskTransitionOutcome(InboxOutcome.DUPLICATE_IGNORED, task.getStatus(), findLatestEventId(taskId));
         }
-
-        TaskEntity task = taskRepository.findByIdForUpdate(taskId)
-                .orElseThrow(() -> new IllegalArgumentException("Task not found: " + taskId));
 
         if (!task.getStatus().canTransitionTo(TaskStatus.FAILED)) {
             inboxService.recordReceiptInTransaction(
@@ -550,9 +570,16 @@ public class TaskLifecycleService {
         Instant resultTime = draft.createdAt() != null ? draft.createdAt() : defaultTime;
         List<String> unanswered = draft.unansweredItems() == null ? List.of() : List.copyOf(draft.unansweredItems());
         String unansweredJson = writeJson(unanswered);
+        List<ToolTraceItem> toolTraces = draft.toolTraces() == null ? null : List.copyOf(draft.toolTraces());
+        String toolTracesJson = serializeToolTracesSafely(toolTraces);
+        ExecutionMode effectiveExecutionMode = draft.executionMode() != null
+                ? draft.executionMode()
+                : task.getExecutionMode();
         String storageRef = draft.storageRef() != null
                 ? draft.storageRef()
-                : "proj_mock_" + resultId;
+                : (draft.isMockResult() || effectiveExecutionMode == ExecutionMode.FAKE_AGENT_MOCK
+                        ? "proj_mock_" + resultId
+                        : null);
 
         TaskResultEntity resultEntity = new TaskResultEntity(
                 resultId,
@@ -564,10 +591,11 @@ public class TaskLifecycleService {
                 draft.statusDetail(),
                 unansweredJson,
                 storageRef,
-                draft.executionMode() != null ? draft.executionMode() : task.getExecutionMode(),
+                effectiveExecutionMode,
                 draft.isMockResult(),
                 draft.agentContractVersion() != null ? draft.agentContractVersion() : "NONE/TBD",
-                resultTime
+                resultTime,
+                toolTracesJson
         );
         taskResultRepository.saveAndFlush(resultEntity);
 
@@ -592,6 +620,9 @@ public class TaskLifecycleService {
                     refDraft.locatorHint(),
                     refDraft.opaqueRef(),
                     true,
+                    refDraft.isHistorical(),
+                    truncateOptional(refDraft.sourceRevisionId(), 128),
+                    truncateOptional(refDraft.commitSha(), 64),
                     resultTime
             );
             resultReferenceRepository.saveAndFlush(refEntity);
@@ -607,7 +638,8 @@ public class TaskLifecycleService {
                 unanswered,
                 refItems,
                 resultEntity.getStorageRef(),
-                resultEntity.getCreatedAt()
+                resultEntity.getCreatedAt(),
+                toolTraces
         );
     }
 
@@ -653,6 +685,7 @@ public class TaskLifecycleService {
         List<ResultReferenceItem> items = refs == null
                 ? List.of()
                 : refs.stream().map(ResultReferenceItem::from).toList();
+        List<ToolTraceItem> toolTraces = deserializeToolTraces(resultEntity.getToolTracesJson());
         return new TaskResultProjection(
                 resultEntity.getId(),
                 resultEntity.getResultType(),
@@ -662,8 +695,55 @@ public class TaskLifecycleService {
                 unanswered,
                 items,
                 resultEntity.getStorageRef(),
-                resultEntity.getCreatedAt()
+                resultEntity.getCreatedAt(),
+                toolTraces
         );
+    }
+
+    private String serializeToolTracesSafely(List<ToolTraceItem> traces) {
+        if (traces == null) {
+            return null;
+        }
+        String serialized = writeJson(traces);
+        if (serialized.length() <= MAX_TOOL_TRACES_JSON_LENGTH) {
+            return serialized;
+        }
+        List<ToolTraceItem> compacted = traces.stream()
+                .map(t -> new ToolTraceItem(
+                        t.step(),
+                        t.turn(),
+                        t.toolName(),
+                        null,
+                        t.hitCount(),
+                        t.offeredEvidenceIds() == null ? null
+                                : t.offeredEvidenceIds().stream().limit(20).toList(),
+                        t.newEvidenceCount(),
+                        t.elapsedMs(),
+                        t.errorCode(),
+                        t.stopReason()
+                ))
+                .toList();
+        String compactJson = writeJson(compacted);
+        return compactJson.length() <= MAX_TOOL_TRACES_JSON_LENGTH ? compactJson : "[]";
+    }
+
+    private List<ToolTraceItem> deserializeToolTraces(String json) {
+        if (json == null || json.isBlank()) {
+            return null;
+        }
+        try {
+            return objectMapper.readValue(json, TOOL_TRACE_LIST_TYPE);
+        } catch (JsonProcessingException ex) {
+            return List.of();
+        }
+    }
+
+    private static String truncateOptional(String value, int maxLen) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        String trimmed = value.trim();
+        return trimmed.length() <= maxLen ? trimmed : trimmed.substring(0, maxLen);
     }
 
     private String findLatestEventId(UUID taskId) {

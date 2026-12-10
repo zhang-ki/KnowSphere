@@ -32,6 +32,9 @@ public class ResourceUploadValidator {
     private static final int MAX_FILENAME_LENGTH = 255;
     private static final int HEADER_CAPTURE_BYTES = 64;
     private static final int MAX_ZIP_ENTRIES = 10_000;
+    private static final long MAX_ZIP_UNCOMPRESSED_BYTES = 100L * 1024 * 1024;
+    private static final long MAX_ZIP_COMPRESSION_RATIO = 100L;
+    private static final long MIN_ZIP_RATIO_FLOOR_BYTES = 4L * 1024 * 1024;
 
     private static final Map<String, AllowedFormat> ALLOWED_FORMATS = Map.of(
             "pdf", new AllowedFormat("application/pdf", Set.of("application/pdf"), FormatKind.PDF),
@@ -44,6 +47,7 @@ public class ResourceUploadValidator {
             "md", new AllowedFormat("text/markdown", Set.of("text/markdown", "text/x-markdown", "text/plain", "application/octet-stream"), FormatKind.TEXT),
             "markdown", new AllowedFormat("text/markdown", Set.of("text/markdown", "text/x-markdown", "text/plain", "application/octet-stream"), FormatKind.TEXT),
             "txt", new AllowedFormat("text/plain", Set.of("text/plain"), FormatKind.TEXT),
+            "html", new AllowedFormat("text/html", Set.of("text/html", "application/xhtml+xml", "text/plain", "application/octet-stream"), FormatKind.TEXT),
             "py", new AllowedFormat("text/x-python", Set.of("text/x-python", "text/x-python-script", "application/x-python-code", "text/plain", "application/octet-stream"), FormatKind.TEXT)
     );
 
@@ -51,6 +55,14 @@ public class ResourceUploadValidator {
 
     public ResourceUploadValidator(StorageProperties storageProperties) {
         this.storageProperties = storageProperties;
+    }
+
+    String checksum(byte[] bytes) {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+        } catch (NoSuchAlgorithmException ex) {
+            throw new IllegalStateException("SHA-256 is unavailable", ex);
+        }
     }
 
     public ValidatedUpload validate(MultipartFile file) {
@@ -78,7 +90,7 @@ public class ResourceUploadValidator {
         String extension = extractExtension(sanitizedFileName);
         AllowedFormat format = extension == null ? null : ALLOWED_FORMATS.get(extension);
         if (format == null) {
-            throw unsupportedMediaType("不支持的文件扩展名，仅允许 PDF、DOCX、Markdown、TXT、ZIP 或 Python 文件");
+            throw unsupportedMediaType("不支持的文件扩展名，仅允许 PDF、DOCX、Markdown、TXT、HTML、ZIP 或 Python 文件");
         }
 
         String normalizedContentType = normalizeContentType(file.getContentType());
@@ -214,8 +226,15 @@ public class ResourceUploadValidator {
                 || header[3] != 0x04) {
             throw unsupportedMediaType(requireDocxOoxml ? "文件内容签名与 DOCX 格式不符" : "文件内容签名与 ZIP 格式不符");
         }
+        long archiveSize = Math.max(1L, file.getSize());
+        long maxAllowedUncompressedBytes = Math.min(
+                MAX_ZIP_UNCOMPRESSED_BYTES,
+                Math.max(MIN_ZIP_RATIO_FLOOR_BYTES, archiveSize * MAX_ZIP_COMPRESSION_RATIO)
+        );
         try (ZipInputStream zis = new ZipInputStream(file.getInputStream(), StandardCharsets.UTF_8)) {
             int entryCount = 0;
+            long totalUncompressedBytes = 0L;
+            byte[] drainBuf = new byte[8192];
             boolean hasContentTypes = false;
             boolean hasWordDocument = false;
             ZipEntry entry;
@@ -225,10 +244,23 @@ public class ResourceUploadValidator {
                     throw unsupportedMediaType("压缩包条目数超出平台校验上限");
                 }
                 String name = entry.getName();
+                validateZipEntryName(name);
                 if ("[Content_Types].xml".equals(name)) {
                     hasContentTypes = true;
                 } else if (name.startsWith("word/") && name.length() > "word/".length()) {
                     hasWordDocument = true;
+                }
+                long declaredSize = entry.getSize();
+                if (declaredSize > maxAllowedUncompressedBytes
+                        || (declaredSize > 0 && totalUncompressedBytes + declaredSize > maxAllowedUncompressedBytes)) {
+                    throw unsupportedMediaType("压缩包解压体积或压缩比超出平台安全限制");
+                }
+                int read;
+                while ((read = zis.read(drainBuf)) != -1) {
+                    totalUncompressedBytes += read;
+                    if (totalUncompressedBytes > maxAllowedUncompressedBytes) {
+                        throw unsupportedMediaType("压缩包解压体积或压缩比超出平台安全限制");
+                    }
                 }
                 zis.closeEntry();
             }
@@ -244,6 +276,27 @@ public class ResourceUploadValidator {
             throw ex;
         } catch (IOException | IllegalArgumentException ex) {
             throw unsupportedMediaType("读取或解析归档文件签名失败");
+        }
+    }
+
+    private void validateZipEntryName(String rawName) {
+        if (rawName == null || rawName.isBlank()) {
+            throw unsupportedMediaType("压缩包包含空文件名条目");
+        }
+        if (rawName.startsWith("/") || rawName.startsWith("\\") || rawName.contains(":")) {
+            throw unsupportedMediaType("压缩包包含不安全的绝对路径条目");
+        }
+        for (int i = 0; i < rawName.length(); i++) {
+            char ch = rawName.charAt(i);
+            if (ch == '\0' || ch < 0x20 || ch == 0x7F) {
+                throw unsupportedMediaType("压缩包条目名称包含非法控制字符");
+            }
+        }
+        String normalized = rawName.replace('\\', '/');
+        for (String segment : normalized.split("/")) {
+            if ("..".equals(segment)) {
+                throw unsupportedMediaType("压缩包包含路径穿越条目");
+            }
         }
     }
 
@@ -348,6 +401,32 @@ public class ResourceUploadValidator {
         );
     }
 
+    public String resolveVersionFormatFamily(String fileName, String mediaType) {
+        String ext = fileName == null ? null : extractExtension(fileName.trim());
+        if (ext != null) {
+            return switch (ext) {
+                case "pdf" -> "pdf";
+                case "docx" -> "docx";
+                case "zip" -> "zip";
+                case "py" -> "python_repo";
+                case "md", "markdown", "txt", "html" -> "markdown";
+                default -> null;
+            };
+        }
+        String normalizedMedia = normalizeContentType(mediaType);
+        if (normalizedMedia == null) {
+            return null;
+        }
+        return switch (normalizedMedia) {
+            case "application/pdf" -> "pdf";
+            case "application/vnd.openxmlformats-officedocument.wordprocessingml.document" -> "docx";
+            case "application/zip", "application/x-zip-compressed" -> "zip";
+            case "text/x-python", "text/x-python-script", "application/x-python-code" -> "python_repo";
+            case "text/markdown", "text/x-markdown", "text/plain", "text/html", "application/xhtml+xml" -> "markdown";
+            default -> null;
+        };
+    }
+
     private ApiException unsupportedMediaType(String message) {
         return new ApiException(
                 ErrorCode.UNSUPPORTED_MEDIA_TYPE,
@@ -356,7 +435,7 @@ public class ResourceUploadValidator {
                         "file",
                         "MEDIA_TYPE_OR_SIGNATURE_REJECTED",
                         "ALLOWED_PDF_DOCX_MD",
-                        "仅允许受控白名单文档类型（PDF、DOCX、Markdown、纯文本、ZIP、Python 源码）"
+                        "仅允许受控白名单文档类型（PDF、DOCX、Markdown、纯文本、HTML、ZIP、Python 源码）"
                 ))
         );
     }

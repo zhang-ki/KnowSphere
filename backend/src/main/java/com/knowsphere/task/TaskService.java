@@ -345,7 +345,7 @@ public class TaskService {
                 locked.getCancelRequestedAt(),
                 false,
                 "NOT_SUPPORTED_BY_AGENT_CONTRACT",
-                "平台已记录本地取消请求意图；当前 KnowledgeWeaver 外部契约（NONE/TBD）未定义远程取消，故不保证远端中断且未将任务伪标为已取消。"
+                "平台已记录本地取消请求意图；当前 KnowledgeWeaver 外部契约（kw-external-v1）未定义远程取消，故不保证远端中断且未将任务伪标为已取消。"
         );
     }
 
@@ -371,53 +371,55 @@ public class TaskService {
         }
 
         try {
-            if (resolvedAfterSeq == null) {
-                // Initial connection (or unknown Last-Event-ID): send task.snapshot first
-                String latestEventId = allEvents.isEmpty()
-                        ? TaskEventEntity.formatEventId(1L)
-                        : allEvents.get(allEvents.size() - 1).getEventId();
-                String snapshotFrameId = allEvents.isEmpty()
-                        ? TaskEventEntity.formatEventId(1L)
-                        : allEvents.get(0).getEventId();
+            synchronized (emitter) {
+                if (resolvedAfterSeq == null) {
+                    // Initial connection (or unknown Last-Event-ID): send task.snapshot first
+                    String latestEventId = allEvents.isEmpty()
+                            ? TaskEventEntity.formatEventId(1L)
+                            : allEvents.get(allEvents.size() - 1).getEventId();
+                    String snapshotFrameId = allEvents.isEmpty()
+                            ? TaskEventEntity.formatEventId(1L)
+                            : allEvents.get(0).getEventId();
 
-                TaskSnapshotEventPayload snapshot = new TaskSnapshotEventPayload(
-                        task.getId(),
-                        task.getStatus(),
-                        task.getExecutionMode(),
-                        latestEventId,
-                        currentView.result(),
-                        currentView.error(),
-                        task.getUpdatedAt()
-                );
-                emitter.send(SseEmitter.event()
-                        .id(snapshotFrameId)
-                        .name("task.snapshot")
-                        .data(writeJson(snapshot)));
+                    TaskSnapshotEventPayload snapshot = new TaskSnapshotEventPayload(
+                            task.getId(),
+                            task.getStatus(),
+                            task.getExecutionMode(),
+                            latestEventId,
+                            currentView.result(),
+                            currentView.error(),
+                            task.getUpdatedAt()
+                    );
+                    emitter.send(SseEmitter.event()
+                            .id(snapshotFrameId)
+                            .name("task.snapshot")
+                            .data(writeJson(snapshot)));
 
-                // Replay subsequent durable incremental events (seq > 1)
-                for (TaskEventEntity evt : allEvents) {
-                    if (evt.getEventSeq() > 1L) {
-                        emitter.send(SseEmitter.event()
-                                .id(evt.getEventId())
-                                .name(evt.getSseEventType())
-                                .data(evt.getPayloadJson()));
+                    // Replay subsequent durable incremental events (seq > 1)
+                    for (TaskEventEntity evt : allEvents) {
+                        if (evt.getEventSeq() > 1L) {
+                            emitter.send(SseEmitter.event()
+                                    .id(evt.getEventId())
+                                    .name(evt.getSseEventType())
+                                    .data(evt.getPayloadJson()));
+                        }
+                    }
+                } else {
+                    // Reconnect with valid Last-Event-ID / afterSeq: replay events strictly after resolvedAfterSeq
+                    for (TaskEventEntity evt : allEvents) {
+                        if (evt.getEventSeq() > resolvedAfterSeq) {
+                            emitter.send(SseEmitter.event()
+                                    .id(evt.getEventId())
+                                    .name(evt.getSseEventType())
+                                    .data(evt.getPayloadJson()));
+                        }
                     }
                 }
-            } else {
-                // Reconnect with valid Last-Event-ID / afterSeq: replay events strictly after resolvedAfterSeq
-                for (TaskEventEntity evt : allEvents) {
-                    if (evt.getEventSeq() > resolvedAfterSeq) {
-                        emitter.send(SseEmitter.event()
-                                .id(evt.getEventId())
-                                .name(evt.getSseEventType())
-                                .data(evt.getPayloadJson()));
-                    }
-                }
-            }
 
-            if (task.getStatus().isTerminal()) {
-                emitter.complete();
-                sseBroadcaster.remove(taskId, emitter);
+                if (task.getStatus().isTerminal()) {
+                    emitter.complete();
+                    sseBroadcaster.remove(taskId, emitter);
+                }
             }
         } catch (IOException ex) {
             sseBroadcaster.remove(taskId, emitter);
@@ -552,6 +554,7 @@ public class TaskService {
                         "spaceId", spaceId.toString(),
                         "operation", validated.operation().name(),
                         "knowledgeBaseCount", validated.knowledgeBaseIds().size(),
+                        "requireActiveResourceScope", true,
                         "executionMode", executionMode.name(),
                         "agentContractStatus", executionMode == ExecutionMode.KNOWLEDGEWEAVER ? "CONFIRMED_BOTH" : "NONE/TBD"
                 )
@@ -726,10 +729,14 @@ public class TaskService {
         }
         Matcher matcher = EVENT_ID_PATTERN.matcher(trimmed);
         if (matcher.matches()) {
-            long parsed = Long.parseLong(matcher.group(1));
-            long maxSeq = allEvents.isEmpty() ? 0L : allEvents.get(allEvents.size() - 1).getEventSeq();
-            if (parsed >= 1L && parsed <= maxSeq) {
-                return parsed;
+            try {
+                long parsed = Long.parseLong(matcher.group(1));
+                long maxSeq = allEvents.isEmpty() ? 0L : allEvents.get(allEvents.size() - 1).getEventSeq();
+                if (parsed >= 1L && parsed <= maxSeq) {
+                    return parsed;
+                }
+            } catch (NumberFormatException ignored) {
+                return null;
             }
         }
         // Per OpenAPI: when specified Last-Event-ID cannot be replayed, fall back to sending initial task.snapshot

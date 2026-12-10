@@ -4,16 +4,15 @@ import java.time.Duration;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 /**
- * Platform-side messaging seam configuration. Disabled by default; when disabled or
- * unconfigured nothing leaves the process. No KnowledgeWeaver routes are hardcoded:
- * exchange/queue/routing values come only from configuration and are KnowSphere-internal
- * placeholders (contractStatus NONE/TBD).
+ * Platform-side messaging configuration. Disabled by default; when disabled or
+ * unconfigured nothing leaves the process. Exchange/queue/routing values come
+ * from configuration (see contracts/knowledgeweaver/kw-external-v1.md).
  */
 @ConfigurationProperties(prefix = "knowsphere.messaging")
 public class KnowSphereMessagingProperties {
 
     private boolean enabled = false;
-    /** none | in-memory | amqp (amqp adapter is reserved; no AMQP client dependency is shipped in B07). */
+    /** none | in-memory | amqp */
     private String transport = "none";
     private String exchange = "";
     private String routingKey = "";

@@ -7,6 +7,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.knowsphere.auth.AuthProperties;
 import com.knowsphere.identity.DevActorAuthenticationFilter;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -33,9 +34,13 @@ class SecurityProdProfileTest {
     @Autowired
     private MockMvc mockMvc;
 
+    @Autowired
+    private AuthProperties authProperties;
+
     @Test
     void devActorAuthenticationFilterIsNotRegisteredInProdProfile() {
         assertThat(applicationContext.getBeansOfType(DevActorAuthenticationFilter.class)).isEmpty();
+        assertThat(authProperties.isCookieSecure()).isTrue();
     }
 
     @Test
@@ -62,6 +67,16 @@ class SecurityProdProfileTest {
                 .andExpect(jsonPath("$.error.code").value("UNAUTHENTICATED"));
 
         mockMvc.perform(get("/actuator/health"))
-                .andExpect(status().isOk());
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("UP"))
+                .andExpect(jsonPath("$.components.messaging.status").value("UP"))
+                .andExpect(jsonPath("$.components.messaging.details").doesNotExist())
+                .andExpect(jsonPath("$.components.db.details").doesNotExist())
+                .andExpect(jsonPath("$.details").doesNotExist());
+
+        mockMvc.perform(get("/actuator/health/messaging"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("UP"))
+                .andExpect(jsonPath("$.details").doesNotExist());
     }
 }

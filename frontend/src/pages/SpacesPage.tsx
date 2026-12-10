@@ -6,11 +6,11 @@ import {
   PlatformApiError,
   toPlatformApiError,
 } from '../api/errors';
-import type { SpaceListResponse, SpaceStatus, SpaceType } from '../api/types';
+import type { Space, SpaceListResponse, SpaceStatus, SpaceType } from '../api/types';
 import { Pagination } from '../components/Pagination';
 import { RoleBadge, SpaceTypeBadge, StatusBadge } from '../components/RoleBadge';
 import { EmptyState, ErrorAlert, LoadingSkeleton } from '../components/StatusFeedback';
-import { useAppContext } from '../context/AppContext';
+import { canManageSpaceMembers, useAppContext } from '../context/AppContext';
 import styles from './Pages.module.css';
 
 interface SpacesQueryState {
@@ -36,7 +36,6 @@ export function SpacesPage(): React.ReactElement {
   const [pageSize, setPageSize] = useState(10);
   const [reloadTick, setReloadTick] = useState(0);
 
-  // Create Space form state
   const [spaceName, setSpaceName] = useState('');
   const [spaceType, setSpaceType] = useState<SpaceType>(
     typeParam === 'PERSONAL' ? 'PERSONAL' : 'TEAM'
@@ -48,6 +47,9 @@ export function SpacesPage(): React.ReactElement {
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<PlatformApiError | null>(null);
   const [createdBanner, setCreatedBanner] = useState<string | null>(null);
+  const [mutatingSpaceId, setMutatingSpaceId] = useState<string | null>(null);
+  const [spaceActionNotice, setSpaceActionNotice] = useState<string | null>(null);
+  const [spaceActionError, setSpaceActionError] = useState<PlatformApiError | null>(null);
 
   useEffect(() => {
     const nextTypeFilter: 'ALL' | SpaceType =
@@ -173,13 +175,43 @@ export function SpacesPage(): React.ReactElement {
     [api, spaceName, spaceType, selectedOrgId, idempotencyKey, refreshActor, selectSpace]
   );
 
+  const handleToggleSpaceStatus = useCallback(
+    async (space: Space) => {
+      if (mutatingSpaceId || space.type !== 'TEAM') {
+        return;
+      }
+      const nextStatus: SpaceStatus = space.status === 'ACTIVE' ? 'ARCHIVED' : 'ACTIVE';
+      setMutatingSpaceId(space.id);
+      setSpaceActionError(null);
+      setSpaceActionNotice(null);
+
+      try {
+        const updated = await api.updateSpace(space.id, { status: nextStatus });
+        setSpaceActionNotice(
+          updated.status === 'ARCHIVED'
+            ? `已归档团队空间「${updated.name}」，可切换状态筛选为「已归档」查看或恢复。`
+            : `已恢复团队空间「${updated.name}」。`
+        );
+        setReloadTick((t) => t + 1);
+        await refreshActor();
+      } catch (err) {
+        if (!isAbortError(err)) {
+          setSpaceActionError(toPlatformApiError(err));
+        }
+      } finally {
+        setMutatingSpaceId(null);
+      }
+    },
+    [api, mutatingSpaceId, refreshActor]
+  );
+
   return (
     <div className={styles.page}>
       <div className={styles.pageHeader}>
         <div>
-          <h1 className={styles.pageTitle}>空间与成员入口</h1>
+          <h1 className={styles.pageTitle}>所有空间</h1>
           <p className={styles.pageSubtitle}>
-            按类型、组织与状态浏览个人或团队空间，切换当前工作空间上下文并创建新空间。
+            管理你的个人与团队知识空间，不同空间之间的知识库和问答相互隔离。
           </p>
         </div>
       </div>
@@ -187,13 +219,13 @@ export function SpacesPage(): React.ReactElement {
       <div className={styles.gridTwo}>
         <section className={styles.listStack} aria-labelledby="space-list-heading">
           <h2 id="space-list-heading" className={styles.cardTitle}>
-            可见空间列表
+            空间列表
           </h2>
 
           <div className={styles.filterBar} role="search" aria-label="空间列表筛选">
             <div className={styles.field}>
               <label htmlFor="filter-space-type" className={styles.label}>
-                空间类型
+                类型
               </label>
               <select
                 id="filter-space-type"
@@ -205,8 +237,8 @@ export function SpacesPage(): React.ReactElement {
                 }}
               >
                 <option value="ALL">全部类型</option>
-                <option value="PERSONAL">个人空间 (PERSONAL)</option>
-                <option value="TEAM">团队空间 (TEAM)</option>
+                <option value="PERSONAL">个人空间</option>
+                <option value="TEAM">团队空间</option>
               </select>
             </div>
 
@@ -226,7 +258,7 @@ export function SpacesPage(): React.ReactElement {
                 <option value="">全部组织</option>
                 {organizations.map((org) => (
                   <option key={org.id} value={org.id}>
-                    {org.name} ({org.slug})
+                    {org.name}
                   </option>
                 ))}
               </select>
@@ -246,11 +278,19 @@ export function SpacesPage(): React.ReactElement {
                 }}
               >
                 <option value="ALL">全部状态</option>
-                <option value="ACTIVE">ACTIVE</option>
-                <option value="ARCHIVED">ARCHIVED</option>
+                <option value="ACTIVE">使用中</option>
+                <option value="ARCHIVED">已归档</option>
               </select>
             </div>
           </div>
+
+          {spaceActionNotice ? (
+            <div className={styles.noticeSuccess} role="status" data-testid="space-action-notice">
+              {spaceActionNotice}
+            </div>
+          ) : null}
+
+          {spaceActionError ? <ErrorAlert error={spaceActionError} /> : null}
 
           {effectiveState.status === 'loading' ? (
             <LoadingSkeleton label="正在加载空间列表..." rows={3} />
@@ -262,7 +302,7 @@ export function SpacesPage(): React.ReactElement {
           ) : effectiveState.data && effectiveState.data.items.length === 0 ? (
             <EmptyState
               title="没有符合条件的空间"
-              description="当前筛选条件下未找到可见空间，可调整筛选条件或通过右侧表单创建新空间。"
+              description="调整上方筛选条件，或在右侧创建一个新空间。"
             />
           ) : effectiveState.data ? (
             <>
@@ -270,7 +310,7 @@ export function SpacesPage(): React.ReactElement {
                 {effectiveState.data.items.map((space) => {
                   const isActive = space.id === activeSpaceId;
                   const orgLabel = space.organizationId
-                    ? orgNameMap.get(space.organizationId) ?? space.organizationId
+                    ? orgNameMap.get(space.organizationId) ?? '团队组织'
                     : '个人独立空间';
 
                   return (
@@ -288,44 +328,69 @@ export function SpacesPage(): React.ReactElement {
                           </h3>
                           <SpaceTypeBadge type={space.type} />
                           <RoleBadge role={space.role} />
-                          <StatusBadge status={space.status} />
+                          {space.status !== 'ACTIVE' ? (
+                            <StatusBadge status={space.status} />
+                          ) : null}
                         </div>
-                        <p className={styles.itemMeta}>
-                          归属：{orgLabel} · ID: <code className={styles.mono}>{space.id}</code>
-                        </p>
+                        <p className={styles.itemMeta}>归属：{orgLabel}</p>
                       </div>
                       <div className={styles.itemActions}>
-                        <button
-                          type="button"
-                          className={styles.btnSecondary}
-                          aria-pressed={isActive}
-                          onClick={() => selectSpace(space.id)}
-                        >
-                          {isActive ? '当前已选中' : '设为当前空间'}
-                        </button>
-                        <Link to={`/spaces/${space.id}`} className={styles.btnSecondary}>
-                          查看详情
+                        {space.status === 'ACTIVE' ? (
+                          <button
+                            type="button"
+                            className={styles.btnSecondary}
+                            aria-pressed={isActive}
+                            onClick={() => selectSpace(space.id)}
+                          >
+                            {isActive ? '当前空间' : '切换到此空间'}
+                          </button>
+                        ) : null}
+                        <Link to={`/spaces/${space.id}`} className={styles.btnPrimary}>
+                          进入空间
                         </Link>
                         <Link to={`/spaces/${space.id}/members`} className={styles.btnSecondary}>
-                          成员管理
+                          成员
                         </Link>
+                        {space.type === 'TEAM' && canManageSpaceMembers(space.role) ? (
+                          <button
+                            type="button"
+                            className={
+                              space.status === 'ACTIVE' ? styles.btnDanger : styles.btnSecondary
+                            }
+                            disabled={mutatingSpaceId === space.id}
+                            data-testid={
+                              space.status === 'ACTIVE'
+                                ? `archive-space-${space.id}`
+                                : `restore-space-${space.id}`
+                            }
+                            onClick={() => void handleToggleSpaceStatus(space)}
+                          >
+                            {mutatingSpaceId === space.id
+                              ? '处理中...'
+                              : space.status === 'ACTIVE'
+                                ? '归档'
+                                : '恢复'}
+                          </button>
+                        ) : null}
                       </div>
                     </article>
                   );
                 })}
               </div>
 
-              <Pagination
-                page={effectiveState.data.page}
-                pageSize={effectiveState.data.pageSize}
-                total={effectiveState.data.total}
-                onPageChange={setPage}
-                onPageSizeChange={(nextSize) => {
-                  setPageSize(nextSize);
-                  setPage(1);
-                }}
-                ariaLabel="空间列表分页"
-              />
+              {effectiveState.data.total > effectiveState.data.pageSize ? (
+                <Pagination
+                  page={effectiveState.data.page}
+                  pageSize={effectiveState.data.pageSize}
+                  total={effectiveState.data.total}
+                  onPageChange={setPage}
+                  onPageSizeChange={(nextSize) => {
+                    setPageSize(nextSize);
+                    setPage(1);
+                  }}
+                  ariaLabel="空间列表分页"
+                />
+              ) : null}
             </>
           ) : null}
         </section>
@@ -354,7 +419,7 @@ export function SpacesPage(): React.ReactElement {
                       setSubmitError(null);
                     }}
                   >
-                    生成新 Idempotency-Key
+                    重试创建
                   </button>
                 ) : undefined
               }
@@ -373,7 +438,7 @@ export function SpacesPage(): React.ReactElement {
                 required
                 maxLength={120}
                 className={styles.input}
-                placeholder="例如：行业研究专题组"
+                placeholder="例如：课程笔记、研发架构文档"
                 value={spaceName}
                 onChange={(e) => setSpaceName(e.target.value)}
               />
@@ -390,15 +455,15 @@ export function SpacesPage(): React.ReactElement {
                 value={spaceType}
                 onChange={(e) => setSpaceType(e.target.value as SpaceType)}
               >
-                <option value="TEAM">团队空间 (TEAM)</option>
-                <option value="PERSONAL">个人空间 (PERSONAL)</option>
+                <option value="TEAM">团队空间</option>
+                <option value="PERSONAL">个人空间</option>
               </select>
             </div>
 
             {spaceType === 'TEAM' ? (
               <div className={styles.field}>
                 <label htmlFor="space-organization" className={styles.label}>
-                  所属组织（TEAM 必填）
+                  所属组织
                 </label>
                 <select
                   id="space-organization"
@@ -411,7 +476,7 @@ export function SpacesPage(): React.ReactElement {
                   <option value="">请选择组织...</option>
                   {organizations.map((org) => (
                     <option key={org.id} value={org.id}>
-                      {org.name} ({org.slug})
+                      {org.name}
                     </option>
                   ))}
                 </select>
@@ -422,34 +487,37 @@ export function SpacesPage(): React.ReactElement {
                 ) : null}
               </div>
             ) : (
-              <p className={styles.hint}>
-                个人空间不归属任何组织（请求将发送 <code>organizationId: null</code>）。
-              </p>
+              <p className={styles.hint}>个人空间仅归属你本人，不关联任何组织。</p>
             )}
 
-            <div className={styles.field}>
-              <label htmlFor="space-idempotency-key" className={styles.label}>
-                Idempotency-Key（幂等键）
-              </label>
-              <div className={styles.inlineInputRow}>
-                <input
-                  id="space-idempotency-key"
-                  name="idempotencyKey"
-                  type="text"
-                  maxLength={128}
-                  className={`${styles.input} ${styles.mono}`}
-                  value={idempotencyKey}
-                  onChange={(e) => setIdempotencyKey(e.target.value)}
-                />
-                <button
-                  type="button"
-                  className={styles.btnSecondary}
-                  onClick={() => setIdempotencyKey(generateIdempotencyKey())}
-                >
-                  生成新 Key
-                </button>
+            <details className={styles.advancedOptions}>
+              <summary className={styles.linkBtn}>高级选项</summary>
+              <div className={styles.advancedBody}>
+                <div className={styles.field}>
+                  <label htmlFor="space-idempotency-key" className={styles.label}>
+                    请求幂等键（Idempotency-Key）
+                  </label>
+                  <div className={styles.inlineInputRow}>
+                    <input
+                      id="space-idempotency-key"
+                      name="idempotencyKey"
+                      type="text"
+                      maxLength={128}
+                      className={`${styles.input} ${styles.mono}`}
+                      value={idempotencyKey}
+                      onChange={(e) => setIdempotencyKey(e.target.value)}
+                    />
+                    <button
+                      type="button"
+                      className={styles.btnSecondary}
+                      onClick={() => setIdempotencyKey(generateIdempotencyKey())}
+                    >
+                      重新生成
+                    </button>
+                  </div>
+                </div>
               </div>
-            </div>
+            </details>
 
             <button
               type="submit"

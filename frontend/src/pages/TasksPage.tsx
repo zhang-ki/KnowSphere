@@ -1,5 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Link, useParams } from 'react-router';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useParams, useSearchParams } from 'react-router';
 import { isAbortError, PlatformApiError, toPlatformApiError } from '../api/errors';
 import type {
   KnowledgeBase,
@@ -13,15 +13,14 @@ import type {
 import { Pagination } from '../components/Pagination';
 import {
   ExecutionModeBadge,
-  RoleBadge,
-  SpaceTypeBadge,
-  StatusBadge,
   TaskOperationBadge,
   TaskStatusBadge,
 } from '../components/RoleBadge';
 import { EmptyState, ErrorAlert, LoadingSkeleton } from '../components/StatusFeedback';
 import { TaskLaunchForm } from '../components/TaskLaunchForm';
+import { TechnicalDetails } from '../components/TechnicalDetails';
 import { useAppContext } from '../context/AppContext';
+import { formatFriendlyTime } from '../utils/format';
 import styles from './Pages.module.css';
 
 interface SpaceResourcesState {
@@ -42,6 +41,7 @@ interface TasksQueryState {
 
 export function TasksPage(): React.ReactElement {
   const { spaceId = '' } = useParams<{ spaceId: string }>();
+  const [searchParams] = useSearchParams();
   const { api, persona, selectSpace } = useAppContext();
 
   const [headReloadTick, setHeadReloadTick] = useState(0);
@@ -52,6 +52,13 @@ export function TasksPage(): React.ReactElement {
   const [listReloadTick, setListReloadTick] = useState(0);
   const [createdTaskNotice, setCreatedTaskNotice] = useState<{ key: string; task: Task } | null>(
     null
+  );
+
+  const prefillQuestion = searchParams.get('prefill')?.trim() ?? '';
+  const preselectKbId = searchParams.get('kbId')?.trim() ?? '';
+  const initialSelectedKbIds = useMemo(
+    () => (preselectKbId ? [preselectKbId] : undefined),
+    [preselectKbId]
   );
 
   const headKey = `${persona}:${spaceId}:${headReloadTick}`;
@@ -208,8 +215,16 @@ export function TasksPage(): React.ReactElement {
       ? listState
       : { key: listKey, status: 'loading', data: null, error: null };
 
+  const kbNameMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const kb of effectiveHead.knowledgeBases) {
+      map.set(kb.id, kb.name);
+    }
+    return map;
+  }, [effectiveHead.knowledgeBases]);
+
   if (effectiveHead.status === 'loading') {
-    return <LoadingSkeleton label="正在加载空间任务中心..." rows={3} />;
+    return <LoadingSkeleton label="正在加载提问记录..." rows={3} />;
   }
 
   if (effectiveHead.status === 'error' && effectiveHead.error) {
@@ -218,7 +233,7 @@ export function TasksPage(): React.ReactElement {
         <ErrorAlert error={effectiveHead.error} onRetry={() => setHeadReloadTick((t) => t + 1)} />
         <div>
           <Link to="/spaces" className={styles.btnSecondary}>
-            返回空间列表
+            返回所有空间
           </Link>
         </div>
       </div>
@@ -237,33 +252,27 @@ export function TasksPage(): React.ReactElement {
     <div className={styles.page} data-testid={`space-tasks-${space.id}`}>
       <div className={styles.pageHeader}>
         <div>
-          <div className={styles.itemTitleRow}>
-            <h1 className={styles.pageTitle}>{space.name} — 任务列表与问答/调查发起</h1>
-            <SpaceTypeBadge type={space.type} />
-            <RoleBadge role={space.role} />
-            <StatusBadge status={space.status} />
-          </div>
+          <h1 className={styles.pageTitle}>提问记录</h1>
           <p className={styles.pageSubtitle}>
-            空间 UUID: <code className={styles.mono}>{space.id}</code>
+            {space.name} · 查看所有问答与深度调查结果，也可直接发起新提问。
           </p>
         </div>
 
         <div className={styles.headerActions}>
-          <Link to={`/spaces/${space.id}`} className={styles.btnSecondary}>
-            返回空间详情
-          </Link>
           <Link to={`/spaces/${space.id}/sessions`} className={styles.btnPrimary}>
-            会话工作台
+            前往问答会话
+          </Link>
+          <Link to={`/spaces/${space.id}`} className={styles.btnSecondary}>
+            管理知识库
           </Link>
         </div>
       </div>
 
       {scopedCreated ? (
         <div className={styles.noticeSuccess} role="status" data-testid="task-created-banner">
-          任务已受理排队（服务端确认状态：<strong>{scopedCreated.status}</strong>，执行模式：
-          <code>{scopedCreated.executionMode}</code>）。{' '}
+          提问已提交，正在后台检索与分析。{' '}
           <Link to={`/spaces/${space.id}/tasks/${scopedCreated.id}`}>
-            进入任务详情并订阅实时 SSE 事件流
+            立即查看实时进度与回答 →
           </Link>
         </div>
       ) : null}
@@ -273,7 +282,7 @@ export function TasksPage(): React.ReactElement {
           <div className={styles.filterBar}>
             <div className={styles.field}>
               <label htmlFor="filter-task-operation" className={styles.label}>
-                任务类型 (operation)
+                提问方式
               </label>
               <select
                 id="filter-task-operation"
@@ -284,15 +293,15 @@ export function TasksPage(): React.ReactElement {
                   setPage(1);
                 }}
               >
-                <option value="ALL">全部类型</option>
-                <option value="QNA">QNA · 知识问答</option>
-                <option value="INVESTIGATION">INVESTIGATION · 深度调查</option>
+                <option value="ALL">全部方式</option>
+                <option value="QNA">知识问答</option>
+                <option value="INVESTIGATION">深度调查</option>
               </select>
             </div>
 
             <div className={styles.field}>
               <label htmlFor="filter-task-status" className={styles.label}>
-                服务端状态 (status)
+                状态
               </label>
               <select
                 id="filter-task-status"
@@ -304,21 +313,21 @@ export function TasksPage(): React.ReactElement {
                 }}
               >
                 <option value="ALL">全部状态</option>
-                <option value="QUEUED">QUEUED</option>
-                <option value="DISPATCHED">DISPATCHED</option>
-                <option value="RUNNING">RUNNING</option>
-                <option value="SUCCEEDED">SUCCEEDED</option>
-                <option value="FAILED">FAILED</option>
+                <option value="SUCCEEDED">已完成</option>
+                <option value="RUNNING">检索与分析中</option>
+                <option value="QUEUED">排队中</option>
+                <option value="DISPATCHED">准备中</option>
+                <option value="FAILED">执行失败</option>
               </select>
             </div>
           </div>
 
           <h2 id="tasks-list-heading" className="sr-only">
-            空间任务列表
+            提问记录列表
           </h2>
 
           {effectiveList.status === 'loading' ? (
-            <LoadingSkeleton label="正在加载空间任务列表..." rows={2} />
+            <LoadingSkeleton label="正在加载提问记录..." rows={2} />
           ) : effectiveList.status === 'error' && effectiveList.error ? (
             <ErrorAlert
               error={effectiveList.error}
@@ -326,57 +335,64 @@ export function TasksPage(): React.ReactElement {
             />
           ) : effectiveList.data && effectiveList.data.items.length === 0 ? (
             <EmptyState
-              title="当前空间暂无任务"
-              description="可在右侧表单选择 ACTIVE 知识库发起问答或深度调查任务。"
+              title="还没有提问记录"
+              description="在右侧选择知识库并输入问题，即可获取带原文出处的回答。"
             />
           ) : effectiveList.data ? (
             <>
               <div className={styles.listStack}>
-                {effectiveList.data.items.map((task) => (
-                  <article
-                    key={task.id}
-                    className={styles.itemCard}
-                    data-testid={`task-card-${task.id}`}
-                  >
-                    <div className={styles.itemMain}>
-                      <div className={styles.itemTitleRow}>
-                        <TaskOperationBadge operation={task.operation} />
-                        <TaskStatusBadge status={task.status} />
-                        <ExecutionModeBadge mode={task.executionMode} />
+                {effectiveList.data.items.map((task) => {
+                  const kbLabels = task.knowledgeBaseIds.map((id) => kbNameMap.get(id) ?? '知识库');
+                  return (
+                    <article
+                      key={task.id}
+                      className={styles.itemCard}
+                      data-testid={`task-card-${task.id}`}
+                    >
+                      <div className={styles.itemMain}>
+                        <div className={styles.itemTitleRow}>
+                          <TaskOperationBadge operation={task.operation} />
+                          <TaskStatusBadge status={task.status} />
+                          {task.executionMode === 'FAKE_AGENT_MOCK' ? (
+                            <ExecutionModeBadge mode="FAKE_AGENT_MOCK" />
+                          ) : null}
+                        </div>
+                        <h3 className={styles.itemTitle}>
+                          <Link to={`/spaces/${space.id}/tasks/${task.id}`}>
+                            {task.input.question}
+                          </Link>
+                        </h3>
+                        <p className={styles.itemMeta}>
+                          搜索范围：{kbLabels.join('、')} ·{' '}
+                          <span title={task.updatedAt}>{formatFriendlyTime(task.updatedAt)}</span>
+                        </p>
                       </div>
-                      <h3 className={styles.itemTitle}>
-                        <Link to={`/spaces/${space.id}/tasks/${task.id}`}>
-                          {task.input.question}
+                      <div className={styles.itemActions}>
+                        <Link
+                          to={`/spaces/${space.id}/tasks/${task.id}`}
+                          className={styles.btnPrimary}
+                        >
+                          查看回答
                         </Link>
-                      </h3>
-                      <p className={styles.itemMeta}>
-                        任务 UUID: <code className={styles.mono}>{task.id}</code> · 关联知识库数:{' '}
-                        {task.knowledgeBaseIds.length} · 更新时间: {task.updatedAt}
-                      </p>
-                    </div>
-                    <div className={styles.itemActions}>
-                      <Link
-                        to={`/spaces/${space.id}/tasks/${task.id}`}
-                        className={styles.btnPrimary}
-                      >
-                        查看详情 / SSE
-                      </Link>
-                    </div>
-                  </article>
-                ))}
+                      </div>
+                    </article>
+                  );
+                })}
               </div>
 
-              <Pagination
-                page={effectiveList.data.page}
-                pageSize={effectiveList.data.pageSize}
-                total={effectiveList.data.total}
-                onPageChange={setPage}
-                onPageSizeChange={(nextSize) => {
-                  setPageSize(nextSize);
-                  setPage(1);
-                }}
-                ariaLabel="任务列表分页"
-              />
+              {effectiveList.data.total > effectiveList.data.pageSize ? (
+                <Pagination
+                  page={effectiveList.data.page}
+                  pageSize={effectiveList.data.pageSize}
+                  total={effectiveList.data.total}
+                  onPageChange={setPage}
+                  onPageSizeChange={(nextSize) => {
+                    setPageSize(nextSize);
+                    setPage(1);
+                  }}
+                  ariaLabel="提问记录分页"
+                />
+              ) : null}
             </>
           ) : null}
         </section>
@@ -385,12 +401,19 @@ export function TasksPage(): React.ReactElement {
           space={space}
           knowledgeBases={knowledgeBases}
           sessions={sessions}
+          initialQuestion={prefillQuestion}
+          initialSelectedKbIds={initialSelectedKbIds}
           onTaskCreated={(task) => {
             setCreatedTaskNotice({ key: headKey, task });
             setListReloadTick((t) => t + 1);
           }}
         />
       </div>
+
+      <TechnicalDetails
+        title="技术详情"
+        items={[{ label: '当前空间 ID', value: space.id }]}
+      />
     </div>
   );
 }

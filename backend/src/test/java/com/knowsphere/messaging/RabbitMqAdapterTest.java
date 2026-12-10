@@ -391,4 +391,538 @@ class RabbitMqAdapterTest {
         assertEquals(PublishResult.Outcome.ACK, res.outcome());
         verify(template).send(eq("knowsphere.agent.exchange"), eq("kw.command.resource.sync"), any(Message.class), any(CorrelationData.class));
     }
+
+    @Test
+    void outboxTransportRoutesGitSyncAndRefreshToResourceSyncKeyAndEnrichesMappedKwSourcesOnTasks() throws Exception {
+        KnowSphereMessagingProperties props = new KnowSphereMessagingProperties();
+        props.setEnabled(true);
+        props.setTransport("amqp");
+        props.setExchange("knowsphere.agent.exchange");
+        props.setRoutingKey("kw.command.task.dispatch");
+
+        RabbitTemplate template = mock(RabbitTemplate.class);
+        org.mockito.ArgumentCaptor<Message> messageCaptor = org.mockito.ArgumentCaptor.forClass(Message.class);
+        org.mockito.ArgumentCaptor<String> routingKeyCaptor = org.mockito.ArgumentCaptor.forClass(String.class);
+        org.mockito.Mockito.doAnswer(inv -> {
+            CorrelationData cd = inv.getArgument(3);
+            cd.getFuture().complete(new CorrelationData.Confirm(true, null));
+            return null;
+        }).when(template).send(eq("knowsphere.agent.exchange"), routingKeyCaptor.capture(), messageCaptor.capture(), any(CorrelationData.class));
+
+        UUID spaceId = UUID.randomUUID();
+        UUID kbId = UUID.randomUUID();
+        UUID taskId = UUID.randomUUID();
+        UUID resId = UUID.randomUUID();
+        String kwSourceId = "kw-src-" + UUID.randomUUID();
+
+        com.knowsphere.task.TaskEntity task = mock(com.knowsphere.task.TaskEntity.class);
+        when(task.getId()).thenReturn(taskId);
+        when(task.getSpaceId()).thenReturn(spaceId);
+        when(task.getInputQuestion()).thenReturn("比较最近两个版本的变化");
+        when(task.getKnowledgeBaseIdsJson()).thenReturn("[\"" + kbId + "\"]");
+
+        com.knowsphere.resource.ResourceEntity mappedGitRes = mock(com.knowsphere.resource.ResourceEntity.class);
+        when(mappedGitRes.getId()).thenReturn(resId);
+        when(mappedGitRes.getKnowledgeBaseId()).thenReturn(kbId);
+        when(mappedGitRes.getDisplayName()).thenReturn("demo-repo");
+        when(mappedGitRes.getExternalSourceId()).thenReturn(kwSourceId);
+
+        com.knowsphere.task.TaskRepository taskRepo = mock(com.knowsphere.task.TaskRepository.class);
+        when(taskRepo.findById(taskId)).thenReturn(java.util.Optional.of(task));
+        com.knowsphere.resource.ResourceRepository resRepo = mock(com.knowsphere.resource.ResourceRepository.class);
+        when(resRepo.findBySpaceIdAndKnowledgeBaseIdInAndStatusNotIn(
+                eq(spaceId),
+                eq(java.util.List.of(kbId)),
+                eq(java.util.List.of(com.knowsphere.resource.ResourceStatus.DELETED, com.knowsphere.resource.ResourceStatus.ARCHIVED))
+        )).thenReturn(java.util.List.of(mappedGitRes));
+
+        RabbitMqOutboxTransport transport = new RabbitMqOutboxTransport(
+                props, template, objectMapper, taskRepo, null, null, null, resRepo
+        );
+
+        // 1. GIT_REPOSITORY_SYNC and GIT_REPOSITORY_REFRESH route to kw.command.resource.sync
+        for (String logicalType : java.util.List.of("GIT_REPOSITORY_SYNC", "GIT_REPOSITORY_REFRESH")) {
+            PlatformMessageEnvelope gitEnv = new PlatformMessageEnvelope(
+                    "ks-platform-msg-v1", "CONFIRMED_BOTH", "outbox:" + logicalType,
+                    UUID.randomUUID(), resId, spaceId, logicalType,
+                    "trace-git", UUID.randomUUID(), "", "{\"resourceId\":\"" + resId + "\"}", Instant.now()
+            );
+            assertEquals(PublishResult.Outcome.ACK, transport.publish(gitEnv).outcome());
+        }
+
+        // 2. Task dispatch enriches kwSourceIds & sourceMetadataByKwId alongside knowledgeBaseIdsJson
+        PlatformMessageEnvelope taskEnv = new PlatformMessageEnvelope(
+                "ks-platform-msg-v1", "CONFIRMED_BOTH", "outbox:task-kw-map",
+                UUID.randomUUID(), taskId, spaceId, "PLATFORM_TASK_SUBMITTED",
+                "trace-task", UUID.randomUUID(), "task:" + taskId, "{}", Instant.now()
+        );
+        assertEquals(PublishResult.Outcome.ACK, transport.publish(taskEnv).outcome());
+
+        assertEquals(java.util.List.of("kw.command.resource.sync", "kw.command.resource.sync", "kw.command.task.dispatch"),
+                routingKeyCaptor.getAllValues());
+        var wire = objectMapper.readTree(messageCaptor.getAllValues().get(2).getBody());
+        var opaque = objectMapper.readTree(wire.path("opaquePayloadJson").asText());
+        assertEquals(1, opaque.path("kwSourceIds").size());
+        assertEquals(kwSourceId, opaque.path("kwSourceIds").get(0).asText());
+        assertEquals(resId.toString(), opaque.path("sourceMetadataByKwId").path(kwSourceId).path("resourceId").asText());
+        assertEquals(kbId.toString(), opaque.path("sourceMetadataByKwId").path(kwSourceId).path("knowledgeBaseId").asText());
+    }
+
+    @Test
+    void inboundAgentMessageDeserializes13ToolTraceHistoricalCitationsAndResourceSyncEvents() throws Exception {
+        String completedJson = """
+                {
+                  "messageId": "kw-evt:123:completed",
+                  "taskId": "11111111-1111-4111-8111-111111111111",
+                  "kind": "COMPLETED",
+                  "traceId": "trc-13tools",
+                  "resultDraft": {
+                    "id": "22222222-2222-4222-8222-222222222222",
+                    "resultType": "ANSWER_SUMMARY",
+                    "title": "KnowledgeWeaver Investigation",
+                    "summary": "verify_token added strict: bool parameter in v2.",
+                    "statusDetail": "ANSWERED",
+                    "unansweredItems": [],
+                    "references": [
+                      {
+                        "id": "33333333-3333-4333-8333-333333333333",
+                        "referenceType": "EVIDENCE_SUMMARY",
+                        "knowledgeBaseId": "44444444-4444-4444-8444-444444444444",
+                        "resourceId": "55555555-5555-4555-8555-555555555555",
+                        "resourceVersionId": null,
+                        "displayLabel": "demo-repo",
+                        "excerptSummary": "def verify_token(token: str) -> bool:",
+                        "locatorHint": "app/auth.py#L10-L15@abc1234",
+                        "opaqueRef": "kw:evidence:gen1:ev1",
+                        "authorizationRequired": true,
+                        "isHistorical": true,
+                        "sourceRevisionId": "rev-v1",
+                        "commitSha": "abc1234567890abcdef1234567890abcdef12345"
+                      }
+                    ],
+                    "toolTraces": [
+                      {
+                        "step": 1,
+                        "turn": 1,
+                        "toolName": "list_source_revisions",
+                        "arguments": {"source_id": "src-1"},
+                        "hitCount": 2,
+                        "offeredEvidenceIds": [],
+                        "newEvidenceCount": 0,
+                        "elapsedMs": 42,
+                        "errorCode": null,
+                        "stopReason": null
+                      },
+                      {
+                        "step": 2,
+                        "turn": 2,
+                        "toolName": "diff_versions",
+                        "arguments": {"source_id": "src-1", "detail_level": "full"},
+                        "hitCount": 4,
+                        "offeredEvidenceIds": ["ev1", "ev2"],
+                        "newEvidenceCount": 2,
+                        "elapsedMs": 180,
+                        "errorCode": null,
+                        "stopReason": null
+                      }
+                    ],
+                    "storageRef": null,
+                    "executionMode": "KNOWLEDGEWEAVER",
+                    "isMockResult": false,
+                    "agentContractVersion": "kw-external-v1",
+                    "createdAt": "2026-12-08T03:00:00Z"
+                  },
+                  "errorCode": null,
+                  "errorMessage": null,
+                  "retryable": false,
+                  "occurredAt": "2026-12-08T03:00:00Z"
+                }
+                """;
+        InboundAgentMessage completed = objectMapper.readValue(completedJson, InboundAgentMessage.class);
+        assertEquals(InboundAgentMessage.Kind.COMPLETED, completed.kind());
+        assertEquals(2, completed.resultDraft().toolTraces().size());
+        assertEquals("diff_versions", completed.resultDraft().toolTraces().get(1).toolName());
+        assertTrue(Boolean.TRUE.equals(completed.resultDraft().references().get(0).isHistorical()));
+        assertEquals("rev-v1", completed.resultDraft().references().get(0).sourceRevisionId());
+        assertEquals("abc1234567890abcdef1234567890abcdef12345", completed.resultDraft().references().get(0).commitSha());
+
+        String syncJson = """
+                {
+                  "messageId": "kw-evt:sync-1:resource_synced",
+                  "taskId": null,
+                  "kind": "RESOURCE_SYNCED",
+                  "traceId": "trc-sync",
+                  "resourceId": "55555555-5555-4555-8555-555555555555",
+                  "spaceId": "66666666-6666-4666-8666-666666666666",
+                  "kwSourceId": "77777777-7777-4777-8777-777777777777",
+                  "commitSha": "def987654321",
+                  "revisionId": "rev-v2",
+                  "errorCode": null,
+                  "errorMessage": null,
+                  "retryable": false,
+                  "occurredAt": "2026-12-08T03:05:00Z"
+                }
+                """;
+        InboundAgentMessage syncEvt = objectMapper.readValue(syncJson, InboundAgentMessage.class);
+        assertEquals(InboundAgentMessage.Kind.RESOURCE_SYNCED, syncEvt.kind());
+        assertEquals(UUID.fromString("55555555-5555-4555-8555-555555555555"), syncEvt.resourceId());
+        assertEquals("77777777-7777-4777-8777-777777777777", syncEvt.kwSourceId());
+        assertEquals("def987654321", syncEvt.commitSha());
+    }
+
+    @Test
+    void rabbitMqOutboxTransportAlwaysEmitsAuthoritativeActiveResourceAndKwSourceScope() throws Exception {
+        KnowSphereMessagingProperties props = new KnowSphereMessagingProperties();
+        props.setEnabled(true);
+        props.setTransport("amqp");
+        props.setExchange("knowsphere.agent.exchange");
+        props.setRoutingKey("kw.command.task.dispatch");
+
+        RabbitTemplate template = mock(RabbitTemplate.class);
+        org.mockito.ArgumentCaptor<Message> messageCaptor = org.mockito.ArgumentCaptor.forClass(Message.class);
+        org.mockito.Mockito.doAnswer(inv -> {
+            CorrelationData cd = inv.getArgument(3);
+            cd.getFuture().complete(new CorrelationData.Confirm(true, null));
+            return null;
+        }).when(template).send(eq("knowsphere.agent.exchange"), eq("kw.command.task.dispatch"), messageCaptor.capture(), any(CorrelationData.class));
+
+        UUID spaceId = UUID.randomUUID();
+        UUID kbId = UUID.randomUUID();
+        UUID taskId = UUID.randomUUID();
+        UUID activeResId = UUID.randomUUID();
+
+        com.knowsphere.task.TaskRepository taskRepo = mock(com.knowsphere.task.TaskRepository.class);
+        com.knowsphere.task.TaskEntity taskEntity = mock(com.knowsphere.task.TaskEntity.class);
+        when(taskEntity.getId()).thenReturn(taskId);
+        when(taskEntity.getSpaceId()).thenReturn(spaceId);
+        when(taskEntity.getSessionId()).thenReturn(null);
+        when(taskEntity.getKnowledgeBaseIdsJson()).thenReturn("[\"" + kbId + "\"]");
+        when(taskRepo.findById(taskId)).thenReturn(java.util.Optional.of(taskEntity));
+
+        com.knowsphere.resource.ResourceRepository resourceRepo = mock(com.knowsphere.resource.ResourceRepository.class);
+        // Case 1: all resources in KB are archived -> repository returns empty active list
+        when(resourceRepo.findBySpaceIdAndKnowledgeBaseIdInAndStatusNotIn(
+                eq(spaceId),
+                eq(java.util.List.of(kbId)),
+                eq(java.util.List.of(com.knowsphere.resource.ResourceStatus.DELETED, com.knowsphere.resource.ResourceStatus.ARCHIVED))
+        )).thenReturn(java.util.List.of());
+
+        RabbitMqOutboxTransport transport = new RabbitMqOutboxTransport(
+                props, template, objectMapper, taskRepo, null, null, null, resourceRepo
+        );
+
+        PlatformMessageEnvelope env = new PlatformMessageEnvelope(
+                "ks-platform-msg-v1",
+                PlatformMessageEnvelope.CONTRACT_STATUS,
+                "outbox:archive-empty",
+                UUID.randomUUID(),
+                taskId,
+                spaceId,
+                "PLATFORM_TASK_SUBMITTED",
+                "trace-arch-1",
+                UUID.randomUUID(),
+                "task:" + taskId,
+                "{\"question\":\"archived check\",\"knowledgeBaseIdsJson\":\"[\\\"" + kbId + "\\\"]\"}",
+                Instant.now()
+        );
+        assertEquals(PublishResult.Outcome.ACK, transport.publish(env).outcome());
+
+        var emptyPayload = objectMapper.readTree(
+                objectMapper.readTree(messageCaptor.getValue().getBody()).path("opaquePayloadJson").asText()
+        );
+        assertTrue(emptyPayload.has("activeResourceIds"));
+        assertTrue(emptyPayload.path("activeResourceIds").isArray());
+        assertEquals(0, emptyPayload.path("activeResourceIds").size());
+        assertTrue(emptyPayload.has("kwSourceIds"));
+        assertEquals(0, emptyPayload.path("kwSourceIds").size());
+
+        // Case 2: active synced resource + bookmark (NOT_APPLICABLE) -> only active searchable resource emitted
+        com.knowsphere.resource.ResourceEntity activeRes = mock(com.knowsphere.resource.ResourceEntity.class);
+        when(activeRes.getId()).thenReturn(activeResId);
+        when(activeRes.getKnowledgeBaseId()).thenReturn(kbId);
+        when(activeRes.getDisplayName()).thenReturn("Active Doc.pdf");
+        when(activeRes.getExternalSourceId()).thenReturn("kw-src-1");
+        when(activeRes.getAgentSyncStatus()).thenReturn(com.knowsphere.resource.AgentSyncStatus.SYNCED);
+
+        com.knowsphere.resource.ResourceEntity bookmarkRes = mock(com.knowsphere.resource.ResourceEntity.class);
+        when(bookmarkRes.getAgentSyncStatus()).thenReturn(com.knowsphere.resource.AgentSyncStatus.NOT_APPLICABLE);
+
+        when(resourceRepo.findBySpaceIdAndKnowledgeBaseIdInAndStatusNotIn(
+                eq(spaceId),
+                eq(java.util.List.of(kbId)),
+                eq(java.util.List.of(com.knowsphere.resource.ResourceStatus.DELETED, com.knowsphere.resource.ResourceStatus.ARCHIVED))
+        )).thenReturn(java.util.List.of(activeRes, bookmarkRes));
+
+        assertEquals(PublishResult.Outcome.ACK, transport.publish(env).outcome());
+        var activePayload = objectMapper.readTree(
+                objectMapper.readTree(messageCaptor.getValue().getBody()).path("opaquePayloadJson").asText()
+        );
+        assertEquals(1, activePayload.path("activeResourceIds").size());
+        assertEquals(activeResId.toString(), activePayload.path("activeResourceIds").get(0).asText());
+        assertEquals(1, activePayload.path("kwSourceIds").size());
+        assertEquals("kw-src-1", activePayload.path("kwSourceIds").get(0).asText());
+    }
+
+    @Test
+    void rabbitMqOutboxTransportFailsClosedOnScopeLookupErrorAndRetriesWithFreshActiveResources() throws Exception {
+        KnowSphereMessagingProperties props = new KnowSphereMessagingProperties();
+        props.setEnabled(true);
+        props.setTransport("amqp");
+        props.setExchange("knowsphere.agent.exchange");
+        props.setRoutingKey("kw.command.task.dispatch");
+
+        RabbitTemplate template = mock(RabbitTemplate.class);
+        org.mockito.ArgumentCaptor<Message> messageCaptor = org.mockito.ArgumentCaptor.forClass(Message.class);
+        org.mockito.Mockito.doAnswer(inv -> {
+            CorrelationData cd = inv.getArgument(3);
+            cd.getFuture().complete(new CorrelationData.Confirm(true, null));
+            return null;
+        }).when(template).send(eq("knowsphere.agent.exchange"), eq("kw.command.task.dispatch"), messageCaptor.capture(), any(CorrelationData.class));
+
+        UUID spaceId = UUID.randomUUID();
+        UUID kbId = UUID.randomUUID();
+        UUID taskId = UUID.randomUUID();
+        UUID keptResId = UUID.randomUUID();
+
+        com.knowsphere.task.TaskRepository taskRepo = mock(com.knowsphere.task.TaskRepository.class);
+        com.knowsphere.task.TaskEntity taskEntity = mock(com.knowsphere.task.TaskEntity.class);
+        when(taskEntity.getId()).thenReturn(taskId);
+        when(taskEntity.getSpaceId()).thenReturn(spaceId);
+        when(taskEntity.getSessionId()).thenReturn(null);
+        when(taskEntity.getKnowledgeBaseIdsJson()).thenReturn("[\"" + kbId + "\"]");
+        when(taskRepo.findById(taskId)).thenReturn(java.util.Optional.of(taskEntity));
+
+        com.knowsphere.resource.ResourceRepository resourceRepo = mock(com.knowsphere.resource.ResourceRepository.class);
+        when(resourceRepo.findBySpaceIdAndKnowledgeBaseIdInAndStatusNotIn(
+                eq(spaceId),
+                eq(java.util.List.of(kbId)),
+                eq(java.util.List.of(com.knowsphere.resource.ResourceStatus.DELETED, com.knowsphere.resource.ResourceStatus.ARCHIVED))
+        )).thenThrow(new RuntimeException("Simulated transient DB outage"));
+
+        RabbitMqOutboxTransport transport = new RabbitMqOutboxTransport(
+                props, template, objectMapper, taskRepo, null, null, null, resourceRepo
+        );
+
+        PlatformMessageEnvelope env = new PlatformMessageEnvelope(
+                "ks-platform-msg-v1",
+                PlatformMessageEnvelope.CONTRACT_STATUS,
+                "outbox:scope-retry",
+                UUID.randomUUID(),
+                taskId,
+                spaceId,
+                "PLATFORM_TASK_SUBMITTED",
+                "trace-scope-retry",
+                UUID.randomUUID(),
+                "task:" + taskId,
+                "{\"requireActiveResourceScope\":true,\"question\":\"retry check\"}",
+                Instant.now()
+        );
+
+        // Attempt 1: DB outage during active scope lookup -> NACK (retryable), broker NEVER receives message
+        PublishResult failedAttempt = transport.publish(env);
+        assertEquals(PublishResult.Outcome.NACK, failedAttempt.outcome());
+        assertTrue(failedAttempt.detail().contains("SCOPE_RESOLUTION_FAILED"));
+        org.mockito.Mockito.verify(template, org.mockito.Mockito.never()).send(any(), any(), any(), any());
+
+        // Attempt 2: DB recovers with only keptResId still active -> publishes with fresh activeResourceIds
+        com.knowsphere.resource.ResourceEntity keptRes = mock(com.knowsphere.resource.ResourceEntity.class);
+        when(keptRes.getId()).thenReturn(keptResId);
+        when(keptRes.getKnowledgeBaseId()).thenReturn(kbId);
+        when(keptRes.getDisplayName()).thenReturn("Kept Doc.md");
+        when(keptRes.getExternalSourceId()).thenReturn("kw-src-kept");
+        when(keptRes.getAgentSyncStatus()).thenReturn(com.knowsphere.resource.AgentSyncStatus.SYNCED);
+
+        org.mockito.Mockito.reset(resourceRepo);
+        when(resourceRepo.findBySpaceIdAndKnowledgeBaseIdInAndStatusNotIn(
+                eq(spaceId),
+                eq(java.util.List.of(kbId)),
+                eq(java.util.List.of(com.knowsphere.resource.ResourceStatus.DELETED, com.knowsphere.resource.ResourceStatus.ARCHIVED))
+        )).thenReturn(java.util.List.of(keptRes));
+
+        PublishResult retryAttempt = transport.publish(env);
+        assertEquals(PublishResult.Outcome.ACK, retryAttempt.outcome());
+        org.mockito.Mockito.verify(template, org.mockito.Mockito.times(1))
+                .send(eq("knowsphere.agent.exchange"), eq("kw.command.task.dispatch"), any(Message.class), any(CorrelationData.class));
+        var wirePayload = objectMapper.readTree(
+                objectMapper.readTree(messageCaptor.getValue().getBody()).path("opaquePayloadJson").asText()
+        );
+        assertEquals(1, wirePayload.path("activeResourceIds").size());
+        assertEquals(keptResId.toString(), wirePayload.path("activeResourceIds").get(0).asText());
+        assertEquals("kw-src-kept", wirePayload.path("kwSourceIds").get(0).asText());
+    }
+
+    @Test
+    void rabbitMqOutboxTransportFlagsScopeChangedWhenSessionSwitchesKnowledgeBases() throws Exception {
+        KnowSphereMessagingProperties props = new KnowSphereMessagingProperties();
+        props.setEnabled(true);
+        props.setTransport("amqp");
+        props.setExchange("knowsphere.agent.exchange");
+        props.setRoutingKey("kw.command.task.dispatch");
+
+        RabbitTemplate template = mock(RabbitTemplate.class);
+        org.mockito.ArgumentCaptor<Message> messageCaptor = org.mockito.ArgumentCaptor.forClass(Message.class);
+        org.mockito.Mockito.doAnswer(inv -> {
+            CorrelationData cd = inv.getArgument(3);
+            cd.getFuture().complete(new CorrelationData.Confirm(true, null));
+            return null;
+        }).when(template).send(eq("knowsphere.agent.exchange"), eq("kw.command.task.dispatch"), messageCaptor.capture(), any(CorrelationData.class));
+
+        UUID spaceId = UUID.randomUUID();
+        UUID sessionId = UUID.randomUUID();
+        UUID kbA = UUID.randomUUID();
+        UUID kbB = UUID.randomUUID();
+        UUID priorTaskId = UUID.randomUUID();
+        UUID currentTaskId = UUID.randomUUID();
+
+        com.knowsphere.task.TaskRepository taskRepo = mock(com.knowsphere.task.TaskRepository.class);
+        com.knowsphere.task.TaskResultRepository resultRepo = mock(com.knowsphere.task.TaskResultRepository.class);
+        com.knowsphere.resource.ResourceRepository resourceRepo = mock(com.knowsphere.resource.ResourceRepository.class);
+
+        com.knowsphere.task.TaskEntity priorTask = mock(com.knowsphere.task.TaskEntity.class);
+        when(priorTask.getId()).thenReturn(priorTaskId);
+        when(priorTask.getCreatedAt()).thenReturn(Instant.parse("2026-12-10T00:00:00Z"));
+        when(priorTask.getInputQuestion()).thenReturn("A 库里的端口是多少？");
+        when(priorTask.getKnowledgeBaseIdsJson()).thenReturn("[\"" + kbA + "\"]");
+
+        com.knowsphere.task.TaskResultEntity priorResult = mock(com.knowsphere.task.TaskResultEntity.class);
+        when(priorResult.getStatusDetail()).thenReturn(com.knowsphere.task.ResultStatusDetail.ANSWERED);
+        when(priorResult.getSummary()).thenReturn("A 库里记录的端口是 9443。");
+        when(resultRepo.findByTaskId(priorTaskId)).thenReturn(java.util.Optional.of(priorResult));
+
+        com.knowsphere.task.TaskEntity currentTask = mock(com.knowsphere.task.TaskEntity.class);
+        when(currentTask.getId()).thenReturn(currentTaskId);
+        when(currentTask.getSpaceId()).thenReturn(spaceId);
+        when(currentTask.getSessionId()).thenReturn(sessionId);
+        when(currentTask.getCreatedAt()).thenReturn(Instant.parse("2026-12-10T00:01:00Z"));
+        when(currentTask.getInputQuestion()).thenReturn("第一轮说的那个端口在这里怎么配置的？");
+        when(currentTask.getKnowledgeBaseIdsJson()).thenReturn("[\"" + kbB + "\"]");
+        when(taskRepo.findById(currentTaskId)).thenReturn(java.util.Optional.of(currentTask));
+        when(taskRepo.findRecentSessionTasksByStatus(
+                eq(spaceId), eq(sessionId), eq(com.knowsphere.task.TaskStatus.SUCCEEDED),
+                eq(currentTaskId), any(), any()
+        )).thenReturn(java.util.List.of(priorTask));
+
+        when(resourceRepo.findBySpaceIdAndKnowledgeBaseIdInAndStatusNotIn(
+                eq(spaceId), eq(java.util.List.of(kbB)), any()
+        )).thenReturn(java.util.List.of());
+
+        RabbitMqOutboxTransport transport = new RabbitMqOutboxTransport(
+                props, template, objectMapper, taskRepo, resultRepo, null, null, resourceRepo
+        );
+        PlatformMessageEnvelope env = new PlatformMessageEnvelope(
+                "ks-platform-msg-v1",
+                PlatformMessageEnvelope.CONTRACT_STATUS,
+                "outbox:kb-switch",
+                UUID.randomUUID(),
+                currentTaskId,
+                spaceId,
+                "PLATFORM_TASK_SUBMITTED",
+                "trace-kb-switch",
+                UUID.randomUUID(),
+                "task:" + currentTaskId,
+                "{\"requireActiveResourceScope\":true}",
+                Instant.now()
+        );
+        assertEquals(PublishResult.Outcome.ACK, transport.publish(env).outcome());
+        var wirePayload = objectMapper.readTree(
+                objectMapper.readTree(messageCaptor.getValue().getBody()).path("opaquePayloadJson").asText()
+        );
+        assertTrue(wirePayload.path("scopeChanged").asBoolean(false));
+        assertEquals(2, wirePayload.path("conversationHistory").size());
+    }
+
+    @Test
+    void rabbitMqOutboxTransportFlagsScopeChangedWhenPreviouslyCitedResourceIsArchivedInSameKb() throws Exception {
+        KnowSphereMessagingProperties props = new KnowSphereMessagingProperties();
+        props.setEnabled(true);
+        props.setTransport("amqp");
+        props.setExchange("knowsphere.agent.exchange");
+        props.setRoutingKey("kw.command.task.dispatch");
+
+        RabbitTemplate template = mock(RabbitTemplate.class);
+        org.mockito.ArgumentCaptor<Message> messageCaptor = org.mockito.ArgumentCaptor.forClass(Message.class);
+        org.mockito.Mockito.doAnswer(inv -> {
+            CorrelationData cd = inv.getArgument(3);
+            cd.getFuture().complete(new CorrelationData.Confirm(true, null));
+            return null;
+        }).when(template).send(eq("knowsphere.agent.exchange"), eq("kw.command.task.dispatch"), messageCaptor.capture(), any(CorrelationData.class));
+
+        UUID spaceId = UUID.randomUUID();
+        UUID sessionId = UUID.randomUUID();
+        UUID kbId = UUID.randomUUID();
+        UUID archivedPdfId = UUID.randomUUID();
+        UUID remainingActiveId = UUID.randomUUID();
+        UUID priorTaskId = UUID.randomUUID();
+        UUID currentTaskId = UUID.randomUUID();
+
+        com.knowsphere.task.TaskRepository taskRepo = mock(com.knowsphere.task.TaskRepository.class);
+        com.knowsphere.task.TaskResultRepository resultRepo = mock(com.knowsphere.task.TaskResultRepository.class);
+        com.knowsphere.resource.ResourceRepository resourceRepo = mock(com.knowsphere.resource.ResourceRepository.class);
+        com.knowsphere.task.ResultReferenceRepository refRepo = mock(com.knowsphere.task.ResultReferenceRepository.class);
+
+        com.knowsphere.task.TaskEntity priorTask = mock(com.knowsphere.task.TaskEntity.class);
+        when(priorTask.getId()).thenReturn(priorTaskId);
+        when(priorTask.getCreatedAt()).thenReturn(Instant.parse("2026-12-10T00:00:00Z"));
+        when(priorTask.getInputQuestion()).thenReturn("PDF 里的压力截止值是多少？");
+        when(priorTask.getKnowledgeBaseIdsJson()).thenReturn("[\"" + kbId + "\"]");
+
+        com.knowsphere.task.TaskResultEntity priorResult = mock(com.knowsphere.task.TaskResultEntity.class);
+        when(priorResult.getStatusDetail()).thenReturn(com.knowsphere.task.ResultStatusDetail.ANSWERED);
+        when(priorResult.getSummary()).thenReturn("压力截止值为 47 kPa（第 2 页）。");
+        when(resultRepo.findByTaskId(priorTaskId)).thenReturn(java.util.Optional.of(priorResult));
+
+        com.knowsphere.task.ResultReferenceEntity priorPdfRef = mock(com.knowsphere.task.ResultReferenceEntity.class);
+        when(priorPdfRef.getResourceId()).thenReturn(archivedPdfId);
+        when(refRepo.findByTaskIdInOrderByTaskIdAscOrdinalAsc(eq(java.util.List.of(priorTaskId))))
+                .thenReturn(java.util.List.of(priorPdfRef));
+
+        com.knowsphere.task.TaskEntity currentTask = mock(com.knowsphere.task.TaskEntity.class);
+        when(currentTask.getId()).thenReturn(currentTaskId);
+        when(currentTask.getSpaceId()).thenReturn(spaceId);
+        when(currentTask.getSessionId()).thenReturn(sessionId);
+        when(currentTask.getCreatedAt()).thenReturn(Instant.parse("2026-12-10T00:01:00Z"));
+        when(currentTask.getInputQuestion()).thenReturn("第一轮说的压力截止值是多少？");
+        when(currentTask.getKnowledgeBaseIdsJson()).thenReturn("[\"" + kbId + "\"]");
+        when(taskRepo.findById(currentTaskId)).thenReturn(java.util.Optional.of(currentTask));
+        when(taskRepo.findRecentSessionTasksByStatus(
+                eq(spaceId), eq(sessionId), eq(com.knowsphere.task.TaskStatus.SUCCEEDED),
+                eq(currentTaskId), any(), any()
+        )).thenReturn(java.util.List.of(priorTask));
+
+        // Only remainingActiveId is active in kbId; archivedPdfId was archived
+        com.knowsphere.resource.ResourceEntity remaining = mock(com.knowsphere.resource.ResourceEntity.class);
+        when(remaining.getId()).thenReturn(remainingActiveId);
+        when(remaining.getKnowledgeBaseId()).thenReturn(kbId);
+        when(remaining.getDisplayName()).thenReturn("other.md");
+        when(remaining.getExternalSourceId()).thenReturn("kw-src-other");
+        when(remaining.getAgentSyncStatus()).thenReturn(com.knowsphere.resource.AgentSyncStatus.SYNCED);
+        when(resourceRepo.findBySpaceIdAndKnowledgeBaseIdInAndStatusNotIn(
+                eq(spaceId), eq(java.util.List.of(kbId)), any()
+        )).thenReturn(java.util.List.of(remaining));
+
+        RabbitMqOutboxTransport transport = new RabbitMqOutboxTransport(
+                props, template, objectMapper, taskRepo, resultRepo, null, null, resourceRepo, refRepo
+        );
+        PlatformMessageEnvelope env = new PlatformMessageEnvelope(
+                "ks-platform-msg-v1",
+                PlatformMessageEnvelope.CONTRACT_STATUS,
+                "outbox:same-kb-archived",
+                UUID.randomUUID(),
+                currentTaskId,
+                spaceId,
+                "PLATFORM_TASK_SUBMITTED",
+                "trace-same-kb-archived",
+                UUID.randomUUID(),
+                "task:" + currentTaskId,
+                "{\"requireActiveResourceScope\":true}",
+                Instant.now()
+        );
+        assertEquals(PublishResult.Outcome.ACK, transport.publish(env).outcome());
+        var wirePayload = objectMapper.readTree(
+                objectMapper.readTree(messageCaptor.getValue().getBody()).path("opaquePayloadJson").asText()
+        );
+        assertTrue(wirePayload.path("scopeChanged").asBoolean(false));
+        assertEquals(1, wirePayload.path("activeResourceIds").size());
+        assertEquals(remainingActiveId.toString(), wirePayload.path("activeResourceIds").get(0).asText());
+    }
 }

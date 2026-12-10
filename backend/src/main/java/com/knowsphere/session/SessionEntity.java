@@ -70,6 +70,16 @@ public class SessionEntity {
         this.updatedAt = now;
     }
 
+    public void updateMetadata(String newTitle, SessionStatus newStatus, Instant now) {
+        if (newTitle != null) {
+            this.title = newTitle;
+        }
+        if (newStatus != null) {
+            this.status = newStatus;
+        }
+        this.updatedAt = now == null ? Instant.now() : now;
+    }
+
     public void updateContextSummary(String summary, Instant coveredUntil, int coveredTurns, Instant now) {
         this.contextSummary = summary;
         this.summaryCoveredUntil = coveredUntil;

@@ -6,9 +6,9 @@ import {
   PlatformApiError,
   toPlatformApiError,
 } from '../api/errors';
-import { ALLOWED_UPLOAD_EXTENSIONS, MAX_UPLOAD_SIZE_BYTES } from '../api/mockServer';
 import type { UploadTransferProgress } from '../api/platformApi';
 import type {
+  GitRefKind,
   KnowledgeBase,
   KnowledgeBaseStatus,
   RegisterableResourceType,
@@ -19,20 +19,18 @@ import type {
   ResourceType,
   Space,
 } from '../api/types';
+import { Modal } from '../components/Modal';
 import { Pagination } from '../components/Pagination';
-import {
-  AgentSyncBadge,
-  ResourceTypeBadge,
-  RoleBadge,
-  SpaceTypeBadge,
-  StatusBadge,
-} from '../components/RoleBadge';
+import { AgentSyncBadge, ResourceTypeBadge, StatusBadge } from '../components/RoleBadge';
 import { EmptyState, ErrorAlert, LoadingSkeleton } from '../components/StatusFeedback';
+import { TechnicalDetails } from '../components/TechnicalDetails';
 import {
   canEditOrArchiveKnowledgeBase,
   canWriteSpaceContent,
   useAppContext,
 } from '../context/AppContext';
+import { formatBytes, formatFriendlyTime, shortSha } from '../utils/format';
+import { ALLOWED_UPLOAD_EXTENSIONS } from '../utils/uploadConstants';
 import styles from './Pages.module.css';
 
 interface KbHeadState {
@@ -48,19 +46,6 @@ interface ResourcesQueryState {
   status: 'loading' | 'ready' | 'error';
   data: ResourceListResponse | null;
   error: PlatformApiError | null;
-}
-
-function formatBytes(bytes: number | null | undefined): string {
-  if (bytes === null || bytes === undefined || !Number.isFinite(bytes)) {
-    return '—';
-  }
-  if (bytes < 1024) {
-    return `${bytes} B`;
-  }
-  if (bytes < 1024 * 1024) {
-    return `${(bytes / 1024).toFixed(1)} KiB (${bytes} B)`;
-  }
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MiB (${bytes} B)`;
 }
 
 export function KnowledgeBaseDetailPage(): React.ReactElement {
@@ -82,6 +67,11 @@ export function KnowledgeBaseDetailPage(): React.ReactElement {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
 
+  // Modals
+  const [uploadModalOpen, setUploadModalOpen] = useState(false);
+  const [registerModalOpen, setRegisterModalOpen] = useState(false);
+  const [settingsModalOpen, setSettingsModalOpen] = useState(false);
+
   // KnowledgeBase edit state
   const [editKbName, setEditKbName] = useState('');
   const [editKbDesc, setEditKbDesc] = useState('');
@@ -89,14 +79,15 @@ export function KnowledgeBaseDetailPage(): React.ReactElement {
   const [savingKb, setSavingKb] = useState(false);
 
   // Register WEB_PAGE / GIT_REPOSITORY form state
-  const [regType, setRegType] = useState<RegisterableResourceType>('WEB_PAGE');
+  const [regType, setRegType] = useState<RegisterableResourceType | 'WEB_IMPORT'>('GIT_REPOSITORY');
   const [regDisplayName, setRegDisplayName] = useState('');
   const [regWebUrl, setRegWebUrl] = useState('');
   const [regRepoUrl, setRegRepoUrl] = useState('');
-  const [regBranch, setRegBranch] = useState('');
-  const [regRevisionHint, setRegRevisionHint] = useState('');
+  const [regRefKind, setRegRefKind] = useState<GitRefKind>('branch');
+  const [regRefName, setRegRefName] = useState('');
   const [regIdempotencyKey, setRegIdempotencyKey] = useState(() => generateIdempotencyKey());
   const [registering, setRegistering] = useState(false);
+  const [registerModalError, setRegisterModalError] = useState<PlatformApiError | null>(null);
 
   // File upload form state
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -105,11 +96,9 @@ export function KnowledgeBaseDetailPage(): React.ReactElement {
   const [uploadSourceRevision, setUploadSourceRevision] = useState('');
   const [uploadIdempotencyKey, setUploadIdempotencyKey] = useState(() => generateIdempotencyKey());
   const [uploading, setUploading] = useState(false);
+  const [uploadingFileName, setUploadingFileName] = useState<string | null>(null);
   const [uploadProgress, setUploadProgress] = useState<UploadTransferProgress | null>(null);
-  const [lastUploadedResource, setLastUploadedResource] = useState<{
-    key: string;
-    resource: Resource;
-  } | null>(null);
+  const [uploadModalError, setUploadModalError] = useState<PlatformApiError | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Row action state
@@ -151,14 +140,20 @@ export function KnowledgeBaseDetailPage(): React.ReactElement {
     setPage(1);
     setSelectedFile(null);
     setUploadProgress(null);
+    setUploadingFileName(null);
     setUploadDisplayName('');
     setUploadResourceId('');
     setUploadSourceRevision('');
+    setUploadModalOpen(false);
+    setRegisterModalOpen(false);
+    setSettingsModalOpen(false);
+    setUploadModalError(null);
+    setRegisterModalError(null);
     setRegDisplayName('');
     setRegWebUrl('');
     setRegRepoUrl('');
-    setRegBranch('');
-    setRegRevisionHint('');
+    setRegRefKind('branch');
+    setRegRefName('');
   }, [spaceId, knowledgeBaseId, persona]);
 
   useEffect(() => {
@@ -199,7 +194,7 @@ export function KnowledgeBaseDetailPage(): React.ReactElement {
             kb: null,
             error: new PlatformApiError(404, {
               code: 'NOT_FOUND',
-              message: '请求的知识库不属于当前空间上下文',
+              message: '请求的知识库不属于当前空间',
               requestId: 'client-space-kb-mismatch',
               details: [],
             }),
@@ -315,12 +310,98 @@ export function KnowledgeBaseDetailPage(): React.ReactElement {
       ? resourcesState
       : { key: resourcesKey, status: 'loading', data: null, error: null };
 
+  const hasPendingSyncResources = Boolean(
+    effectiveResources.status === 'ready' &&
+      effectiveResources.data?.items.some(
+        (item) =>
+          item.status !== 'DELETED' &&
+          item.agentSyncStatus === 'SYNC_PENDING'
+      )
+  );
+
+  // Auto-poll resources while any item is indexing
+  useEffect(() => {
+    if (!hasPendingSyncResources) {
+      return;
+    }
+    const keySnapshot = resourcesKey;
+    const controller = new AbortController();
+    let timerId: ReturnType<typeof setTimeout> | null = null;
+    let attempts = 0;
+    const maxAttempts = 60;
+
+    const scheduleNext = () => {
+      if (controller.signal.aborted || attempts >= maxAttempts) {
+        return;
+      }
+      timerId = setTimeout(() => {
+        attempts += 1;
+        api
+          .listResources(
+            knowledgeBaseId,
+            {
+              type: typeFilter === 'ALL' ? undefined : typeFilter,
+              status: statusFilter === 'ALL' ? undefined : statusFilter,
+              includeArchived,
+              q: keyword.trim() || undefined,
+              page,
+              pageSize,
+            },
+            controller.signal
+          )
+          .then((polled) => {
+            if (controller.signal.aborted || currentResourcesKeyRef.current !== keySnapshot) {
+              return;
+            }
+            setResourcesState({
+              key: keySnapshot,
+              status: 'ready',
+              data: polled,
+              error: null,
+            });
+            const stillPending = polled.items.some(
+              (item) =>
+                item.status !== 'DELETED' &&
+                item.agentSyncStatus === 'SYNC_PENDING'
+            );
+            if (stillPending) {
+              scheduleNext();
+            } else {
+              setHeadRefreshTick((t) => t + 1);
+            }
+          })
+          .catch((err) => {
+            if (isAbortError(err) || controller.signal.aborted) {
+              return;
+            }
+            scheduleNext();
+          });
+      }, 2000);
+    };
+
+    scheduleNext();
+
+    return () => {
+      controller.abort();
+      if (timerId !== null) {
+        clearTimeout(timerId);
+      }
+    };
+  }, [
+    api,
+    knowledgeBaseId,
+    typeFilter,
+    statusFilter,
+    includeArchived,
+    keyword,
+    page,
+    pageSize,
+    resourcesKey,
+    hasPendingSyncResources,
+  ]);
+
   const scopedError = actionError && actionError.key === headKey ? actionError.error : null;
   const scopedNotice = actionNotice && actionNotice.key === headKey ? actionNotice.text : null;
-  const scopedUploadSummary =
-    lastUploadedResource && lastUploadedResource.key === headKey
-      ? lastUploadedResource.resource
-      : null;
 
   const handleUpdateKb = useCallback(
     async (e: React.FormEvent<HTMLFormElement>) => {
@@ -344,8 +425,9 @@ export function KnowledgeBaseDetailPage(): React.ReactElement {
         }
         setActionNotice({
           key: keySnapshot,
-          text: `已更新知识库「${updated.name}」（状态：${updated.status}）`,
+          text: `已保存知识库「${updated.name}」的设置。`,
         });
+        setSettingsModalOpen(false);
         setHeadRefreshTick((t) => t + 1);
       } catch (err) {
         if (!isAbortError(err) && currentHeadKeyRef.current === keySnapshot) {
@@ -368,10 +450,13 @@ export function KnowledgeBaseDetailPage(): React.ReactElement {
       }
       const keySnapshot = headKey;
       setRegistering(true);
+      setRegisterModalError(null);
       setActionError(null);
       setActionNotice(null);
 
       try {
+        const idempotencyKey = regIdempotencyKey.trim() || generateIdempotencyKey();
+        const trimmedRefName = regRefName.trim() || null;
         const source =
           regType === 'WEB_PAGE'
             ? {
@@ -383,38 +468,48 @@ export function KnowledgeBaseDetailPage(): React.ReactElement {
             : {
                 url: null,
                 repositoryUrl: regRepoUrl.trim(),
-                branch: regBranch.trim() || null,
-                revisionHint: regRevisionHint.trim() || null,
+                refKind: regRefKind,
+                refName: trimmedRefName,
+                isPrivate: false,
+                branch: regRefKind === 'branch' ? trimmedRefName : null,
+                revisionHint: regRefKind !== 'branch' ? trimmedRefName : null,
               };
 
-        const created = await api.registerResource(
-          knowledgeBaseId,
-          {
-            type: regType,
-            displayName: regDisplayName.trim(),
-            source,
-          },
-          regIdempotencyKey.trim() || undefined
-        );
+        const created = regType === 'WEB_IMPORT'
+          ? await api.importWebPage(knowledgeBaseId, {
+              url: regWebUrl.trim(),
+              displayName: regDisplayName.trim() || undefined,
+            }, idempotencyKey)
+          : await api.registerResource(knowledgeBaseId, {
+              type: regType,
+              displayName: regDisplayName.trim(),
+              source,
+            }, idempotencyKey);
 
         if (currentHeadKeyRef.current !== keySnapshot) {
           return;
         }
         setActionNotice({
           key: keySnapshot,
-          text: `已登记 ${created.type === 'WEB_PAGE' ? '网页' : 'Git 仓库'}来源「${created.displayName}」（状态：${created.status}，仅保存元数据）`,
+          text:
+            regType === 'WEB_IMPORT'
+              ? `已导入网页「${created.displayName}」，正在建立索引，完成后即可提问。`
+              : created.type === 'WEB_PAGE'
+              ? `已保存网页链接「${created.displayName}」。`
+              : `已导入代码仓库「${created.displayName}」，正在建立索引，完成后即可提问。`,
         });
         setRegDisplayName('');
         setRegWebUrl('');
         setRegRepoUrl('');
-        setRegBranch('');
-        setRegRevisionHint('');
+        setRegRefKind('branch');
+        setRegRefName('');
         setRegIdempotencyKey(generateIdempotencyKey());
+        setRegisterModalOpen(false);
         setResourcesReloadTick((t) => t + 1);
         setHeadRefreshTick((t) => t + 1);
       } catch (err) {
         if (!isAbortError(err) && currentHeadKeyRef.current === keySnapshot) {
-          setActionError({ key: keySnapshot, error: toPlatformApiError(err) });
+          setRegisterModalError(toPlatformApiError(err));
         }
       } finally {
         if (currentHeadKeyRef.current === keySnapshot) {
@@ -430,8 +525,8 @@ export function KnowledgeBaseDetailPage(): React.ReactElement {
       regDisplayName,
       regWebUrl,
       regRepoUrl,
-      regBranch,
-      regRevisionHint,
+      regRefKind,
+      regRefName,
       regIdempotencyKey,
       registering,
     ]
@@ -445,7 +540,9 @@ export function KnowledgeBaseDetailPage(): React.ReactElement {
       }
       const keySnapshot = headKey;
       setUploading(true);
+      setUploadingFileName(uploadDisplayName.trim() || selectedFile.name);
       setUploadProgress(null);
+      setUploadModalError(null);
       setActionError(null);
       setActionNotice(null);
 
@@ -466,12 +563,12 @@ export function KnowledgeBaseDetailPage(): React.ReactElement {
         if (currentHeadKeyRef.current !== keySnapshot) {
           return;
         }
-        setLastUploadedResource({ key: keySnapshot, resource: uploaded });
         setActionNotice({
           key: keySnapshot,
-          text: `文件上传完成：「${uploaded.displayName}」已写入平台受控对象存储（版本 v${uploaded.latestVersion?.versionNo ?? 1}，状态：${uploaded.status}）`,
+          text: `「${uploaded.displayName}」上传完成，正在建立索引，完成后即可在会话中提问。`,
         });
         setSelectedFile(null);
+        setUploadProgress(null);
         setUploadDisplayName('');
         setUploadResourceId('');
         setUploadSourceRevision('');
@@ -479,16 +576,18 @@ export function KnowledgeBaseDetailPage(): React.ReactElement {
         if (fileInputRef.current) {
           fileInputRef.current.value = '';
         }
+        setUploadModalOpen(false);
         setResourcesReloadTick((t) => t + 1);
         setHeadRefreshTick((t) => t + 1);
       } catch (err) {
         if (!isAbortError(err) && currentHeadKeyRef.current === keySnapshot) {
-          setActionError({ key: keySnapshot, error: toPlatformApiError(err) });
+          setUploadModalError(toPlatformApiError(err));
           setUploadProgress(null);
         }
       } finally {
         if (currentHeadKeyRef.current === keySnapshot) {
           setUploading(false);
+          setUploadingFileName(null);
         }
       }
     },
@@ -524,10 +623,135 @@ export function KnowledgeBaseDetailPage(): React.ReactElement {
           key: keySnapshot,
           text:
             updated.status === 'ARCHIVED'
-              ? `已归档资源「${updated.displayName}」（status: ARCHIVED）`
-              : `已恢复资源「${updated.displayName}」（status: ${updated.status}）`,
+              ? `已归档资料「${updated.displayName}」。`
+              : `已恢复资料「${updated.displayName}」。`,
         });
         setResourcesReloadTick((t) => t + 1);
+        setHeadRefreshTick((t) => t + 1);
+      } catch (err) {
+        if (!isAbortError(err) && currentHeadKeyRef.current === keySnapshot) {
+          setActionError({ key: keySnapshot, error: toPlatformApiError(err) });
+          setResourcesReloadTick((t) => t + 1);
+          setHeadRefreshTick((t) => t + 1);
+        }
+      } finally {
+        if (currentHeadKeyRef.current === keySnapshot) {
+          setMutatingResourceId(null);
+        }
+      }
+    },
+    [api, headKey, mutatingResourceId]
+  );
+
+  const handleRefreshGitResource = useCallback(
+    async (resource: Resource) => {
+      if (mutatingResourceId) {
+        return;
+      }
+      const keySnapshot = headKey;
+      setMutatingResourceId(resource.id);
+      setActionError(null);
+      setActionNotice(null);
+
+      try {
+        const refreshed = await api.refreshResource(
+          resource.id,
+          resource.agentSyncStatus === 'SYNC_FAILED' ? { retryFailed: true } : undefined
+        );
+        if (currentHeadKeyRef.current !== keySnapshot) {
+          return;
+        }
+        setActionNotice({
+          key: keySnapshot,
+          text:
+            refreshed.syncStatus === 'SYNC_PENDING'
+              ? `已开始重新同步「${resource.displayName}」，正在建立索引...`
+              : `仓库「${resource.displayName}」已是最新状态。`,
+        });
+        setResourcesReloadTick((t) => t + 1);
+        setHeadRefreshTick((t) => t + 1);
+      } catch (err) {
+        if (!isAbortError(err) && currentHeadKeyRef.current === keySnapshot) {
+          setActionError({ key: keySnapshot, error: toPlatformApiError(err) });
+          setResourcesReloadTick((t) => t + 1);
+          setHeadRefreshTick((t) => t + 1);
+        }
+      } finally {
+        if (currentHeadKeyRef.current === keySnapshot) {
+          setMutatingResourceId(null);
+        }
+      }
+    },
+    [api, headKey, mutatingResourceId]
+  );
+
+  const handleReimportWebResource = useCallback(
+    async (resource: Resource) => {
+      if (mutatingResourceId) {
+        return;
+      }
+      const keySnapshot = headKey;
+      setMutatingResourceId(resource.id);
+      setActionError(null);
+      setActionNotice(null);
+
+      try {
+        const updated = await api.importWebPage(
+          knowledgeBaseId,
+          { resourceId: resource.id },
+          generateIdempotencyKey()
+        );
+        if (currentHeadKeyRef.current !== keySnapshot) {
+          return;
+        }
+        setActionNotice({
+          key: keySnapshot,
+          text:
+            updated.agentSyncStatus === 'SYNCED'
+              ? `网页「${resource.displayName}」正文未变化，已保留当前版本。`
+              : `已保存「${resource.displayName}」最新正文，正在重新建立索引...`,
+        });
+        setResourcesReloadTick((t) => t + 1);
+        setHeadRefreshTick((t) => t + 1);
+      } catch (err) {
+        if (!isAbortError(err) && currentHeadKeyRef.current === keySnapshot) {
+          setActionError({ key: keySnapshot, error: toPlatformApiError(err) });
+          setResourcesReloadTick((t) => t + 1);
+          setHeadRefreshTick((t) => t + 1);
+        }
+      } finally {
+        if (currentHeadKeyRef.current === keySnapshot) {
+          setMutatingResourceId(null);
+        }
+      }
+    },
+    [api, headKey, knowledgeBaseId, mutatingResourceId]
+  );
+
+  const handleSyncFileResource = useCallback(
+    async (resource: Resource) => {
+      if (mutatingResourceId) {
+        return;
+      }
+      const keySnapshot = headKey;
+      setMutatingResourceId(resource.id);
+      setActionError(null);
+      setActionNotice(null);
+
+      try {
+        const refreshed = await api.refreshResource(resource.id);
+        if (currentHeadKeyRef.current !== keySnapshot) {
+          return;
+        }
+        setActionNotice({
+          key: keySnapshot,
+          text:
+            refreshed.syncStatus === 'SYNCED'
+              ? `文件「${resource.displayName}」已完成索引同步，现在可以提问。`
+              : `已为「${resource.displayName}」发起索引补同步，正在建立索引...`,
+        });
+        setResourcesReloadTick((t) => t + 1);
+        setHeadRefreshTick((t) => t + 1);
       } catch (err) {
         if (!isAbortError(err) && currentHeadKeyRef.current === keySnapshot) {
           setActionError({ key: keySnapshot, error: toPlatformApiError(err) });
@@ -558,7 +782,7 @@ export function KnowledgeBaseDetailPage(): React.ReactElement {
         }
         setActionNotice({
           key: keySnapshot,
-          text: `已执行平台侧逻辑删除：「${deleted.displayName}」（status: ${deleted.status}，deletedAt: ${deleted.deletedAt ?? '已记录'}）`,
+          text: `已删除资料「${deleted.displayName}」。`,
         });
         setResourcesReloadTick((t) => t + 1);
         setHeadRefreshTick((t) => t + 1);
@@ -576,7 +800,7 @@ export function KnowledgeBaseDetailPage(): React.ReactElement {
   );
 
   if (effectiveHead.status === 'loading') {
-    return <LoadingSkeleton label="正在加载知识库详情与资源列表..." rows={3} />;
+    return <LoadingSkeleton label="正在加载知识库..." rows={3} />;
   }
 
   if (effectiveHead.status === 'error' && effectiveHead.error) {
@@ -588,10 +812,7 @@ export function KnowledgeBaseDetailPage(): React.ReactElement {
         />
         <div className={styles.itemActions}>
           <Link to={`/spaces/${spaceId}`} className={styles.btnSecondary}>
-            返回当前空间
-          </Link>
-          <Link to="/spaces" className={styles.btnSecondary}>
-            所有空间列表
+            返回空间
           </Link>
         </div>
       </div>
@@ -609,34 +830,102 @@ export function KnowledgeBaseDetailPage(): React.ReactElement {
   const isKbArchived = kb.status === 'ARCHIVED';
   const canMutateResources = canWrite && !isKbArchived;
 
+  const readyCount =
+    typeof kb.searchableResourceCount === 'number'
+      ? kb.searchableResourceCount
+      : (effectiveResources.data?.items ?? []).filter(
+          (r) =>
+            r.status !== 'DELETED' &&
+            r.status !== 'ARCHIVED' &&
+            (r.agentSyncStatus === 'SYNCED' ||
+              (Boolean(r.sourceMetadata?.lastSyncedAt && r.sourceMetadata?.kwSourceId) &&
+                (r.agentSyncStatus === 'SYNC_PENDING' ||
+                  r.agentSyncStatus === 'SYNC_FAILED')))
+        ).length;
+  const indexingCount = kb.indexingResourceCount ?? 0;
+  const failedCount = kb.failedResourceCount ?? 0;
+  const pendingLegacyCount =
+    typeof kb.searchableResourceCount === 'number'
+      ? Math.max(
+          0,
+          kb.resourceCount -
+            (kb.searchableResourceCount ?? 0) -
+            (kb.indexingResourceCount ?? 0) -
+            (kb.failedResourceCount ?? 0) -
+            (kb.bookmarkResourceCount ?? 0) -
+            (kb.archivedResourceCount ?? 0)
+        )
+      : (effectiveResources.data?.items ?? []).filter(
+          (r) =>
+            r.status !== 'DELETED' &&
+            r.status !== 'ARCHIVED' &&
+            r.agentSyncStatus === 'SYNC_PENDING_CONTRACT'
+        ).length;
+
   return (
     <div
       className={styles.page}
       data-testid={`kb-detail-${kb.id}`}
       data-space-id={space.id}
     >
+      {/* Clean Page Header */}
       <div className={styles.pageHeader}>
         <div>
           <div className={styles.itemTitleRow}>
             <h1 className={styles.pageTitle}>{kb.name}</h1>
-            <StatusBadge status={kb.status} />
-            <SpaceTypeBadge type={space.type} />
-            <RoleBadge role={space.role} />
+            {isKbArchived ? <StatusBadge status={kb.status} /> : null}
           </div>
           <p className={styles.pageSubtitle}>
-            所属空间：<Link to={`/spaces/${space.id}`}>{space.name}</Link> · 知识库 UUID:{' '}
-            <code className={styles.mono}>{kb.id}</code> · 资源总数：<strong>{kb.resourceCount}</strong>
+            <Link to={`/spaces/${space.id}`}>{space.name}</Link> · 共 {kb.resourceCount} 份资料
+            {readyCount > 0 ? ` · ${readyCount} 份可提问` : ''}
+            {indexingCount > 0 ? ` · ${indexingCount} 份索引中` : ''}
+            {pendingLegacyCount > 0 ? ` · ${pendingLegacyCount} 份待同步` : ''}
+            {failedCount > 0 ? ` · ${failedCount} 份失败` : ''}
+            {kb.description ? ` · ${kb.description}` : ''}
           </p>
-          {kb.description ? <p className={styles.pageSubtitle}>{kb.description}</p> : null}
         </div>
 
         <div className={styles.headerActions}>
-          <Link to={`/spaces/${space.id}`} className={styles.btnSecondary}>
-            返回空间详情（{space.name}）
+          {canMutateResources ? (
+            <>
+              <button
+                type="button"
+                className={styles.btnPrimary}
+                data-testid="open-upload-file-modal-btn"
+                onClick={() => {
+                  setUploadResourceId('');
+                  setUploadModalError(null);
+                  setUploadModalOpen(true);
+                }}
+              >
+                上传文件
+              </button>
+              <button
+                type="button"
+                className={styles.btnSecondary}
+                data-testid="open-register-source-modal-btn"
+                onClick={() => {
+                  setRegisterModalError(null);
+                  setRegisterModalOpen(true);
+                }}
+              >
+                导入仓库 / 网页
+              </button>
+            </>
+          ) : null}
+          <Link to={`/spaces/${space.id}/sessions?kbId=${encodeURIComponent(kb.id)}`} className={styles.btnSecondary}>
+            去提问
           </Link>
-          <Link to={`/spaces/${space.id}/members`} className={styles.btnSecondary}>
-            空间成员与角色
-          </Link>
+          {canEditKb ? (
+            <button
+              type="button"
+              className={styles.btnSecondary}
+              data-testid="open-kb-settings-modal-btn"
+              onClick={() => setSettingsModalOpen(true)}
+            >
+              知识库设置
+            </button>
+          ) : null}
         </div>
       </div>
 
@@ -646,16 +935,13 @@ export function KnowledgeBaseDetailPage(): React.ReactElement {
           role="status"
           data-testid="resource-permission-readonly-notice"
         >
-          当前您在此空间的角色为 <strong>{space.role}</strong>（只读权限）。您可浏览知识库资源列表、版本历史与详情，但不可上传文件、登记网页/仓库或归档/删除资源（受服务端{' '}
-          <code>403 FORBIDDEN</code> 保护）。
+          你是当前空间的只读成员，可以浏览资料和查看版本，但不能上传或修改资料。
         </div>
       ) : null}
 
       {isKbArchived ? (
         <div className={styles.noticeWarning} role="status" data-testid="kb-archived-notice">
-          当前知识库处于 <strong>ARCHIVED（已归档）</strong> 状态。依据平台业务规则（
-          <code>422 INVALID_STATE</code>），已归档知识库禁止新增文件上传或来源登记；如需写入，请先在下方将知识库状态恢复为{' '}
-          <code>ACTIVE</code>。
+          当前知识库已归档，无法上传新文件或导入仓库。如需继续使用，请在「知识库设置」中恢复。
         </div>
       ) : null}
 
@@ -665,106 +951,59 @@ export function KnowledgeBaseDetailPage(): React.ReactElement {
         </div>
       ) : null}
 
-      {scopedError ? (
-        <ErrorAlert
-          error={scopedError}
-          extraAction={
-            scopedError.code === 'CONFLICT' ? (
-              <button
-                type="button"
-                className={styles.btnSecondary}
-                onClick={() => {
-                  setRegIdempotencyKey(generateIdempotencyKey());
-                  setUploadIdempotencyKey(generateIdempotencyKey());
-                  setActionError(null);
-                }}
-              >
-                生成新 Idempotency-Key
-              </button>
-            ) : undefined
-          }
-        />
-      ) : null}
+      {scopedError ? <ErrorAlert error={scopedError} /> : null}
 
-      {scopedUploadSummary && scopedUploadSummary.latestVersion ? (
-        <section
-          className={styles.card}
-          aria-labelledby="upload-summary-heading"
-          data-testid="upload-success-summary"
+      {/* Live Uploading Banner */}
+      {uploading && uploadingFileName ? (
+        <div
+          className={styles.liveProgressBox}
+          role="status"
+          aria-live="polite"
+          data-testid="kb-uploading-banner"
         >
-          <div className={styles.pageHeader}>
-            <div className={styles.itemTitleRow}>
-              <h2 id="upload-summary-heading" className={styles.cardTitle}>
-                最近一次文件上传成功摘要
-              </h2>
-              <ResourceTypeBadge type={scopedUploadSummary.type} />
-              <StatusBadge status={scopedUploadSummary.status} />
-              <AgentSyncBadge status={scopedUploadSummary.agentSyncStatus} />
-            </div>
-            <Link
-              to={`/spaces/${space.id}/knowledge-bases/${kb.id}/resources/${scopedUploadSummary.id}`}
-              className={styles.btnSecondary}
-            >
-              查看资源版本历史详情
-            </Link>
+          <div className={styles.itemTitleRow}>
+            <AgentSyncBadge status="SYNC_PENDING" uploading />
+            <strong>{uploadingFileName}</strong>
+            <span>
+              {uploadProgress && uploadProgress.percent !== null
+                ? `已上传 ${uploadProgress.percent}%`
+                : '正在上传至知识库...'}
+            </span>
           </div>
-
-          <div className={styles.noticeInfo} role="note">
-            <strong>重要说明（边界提示）</strong>：文件上传完成（<code>status: STORED</code>）仅代表原始字节已安全写入 KnowSphere 平台私有对象存储并生成版本校验摘要，
-            <strong>不代表</strong> KnowledgeWeaver 已完成文档解析、分块或索引（当前{' '}
-            <code>agentSyncStatus: {scopedUploadSummary.agentSyncStatus}</code>，外部协议{' '}
-            <code>NONE/TBD</code>）。平台不返回私有对象键（objectKey）或公开下载直链。
-          </div>
-
-          <dl className={styles.metaList}>
-            <div className={styles.metaItem}>
-              <dt>资源名称</dt>
-              <dd>{scopedUploadSummary.displayName}</dd>
+          {uploadProgress && uploadProgress.percent !== null ? (
+            <div className={styles.progressBarTrack}>
+              <div
+                className={styles.progressBarFill}
+                style={{ width: `${uploadProgress.percent}%` }}
+              />
             </div>
-            <div className={styles.metaItem}>
-              <dt>资源 UUID</dt>
-              <dd className={styles.mono}>{scopedUploadSummary.id}</dd>
-            </div>
-            <div className={styles.metaItem}>
-              <dt>最新版本号</dt>
-              <dd>v{scopedUploadSummary.latestVersion.versionNo}</dd>
-            </div>
-            <div className={styles.metaItem}>
-              <dt>原始文件名</dt>
-              <dd>{scopedUploadSummary.latestVersion.fileName ?? '—'}</dd>
-            </div>
-            <div className={styles.metaItem}>
-              <dt>媒体类型 (mediaType)</dt>
-              <dd className={styles.mono}>{scopedUploadSummary.latestVersion.mediaType ?? '—'}</dd>
-            </div>
-            <div className={styles.metaItem}>
-              <dt>文件大小 (sizeBytes)</dt>
-              <dd>{formatBytes(scopedUploadSummary.latestVersion.sizeBytes)}</dd>
-            </div>
-            <div className={styles.metaItem}>
-              <dt>SHA-256 校验值 (checksumSha256)</dt>
-              <dd className={styles.mono}>
-                {scopedUploadSummary.latestVersion.checksumSha256 ?? '—'}
-              </dd>
-            </div>
-            <div className={styles.metaItem}>
-              <dt>来源修订标识 (sourceRevision)</dt>
-              <dd className={styles.mono}>
-                {scopedUploadSummary.latestVersion.sourceRevision ?? '无'}
-              </dd>
-            </div>
-          </dl>
-        </section>
+          ) : null}
+        </div>
       ) : null}
 
-      <section
-        className={styles.filterBar}
-        role="search"
-        aria-label="资源目录筛选"
-      >
+      {/* Clean Filter Bar */}
+      <section className={styles.filterBar} role="search" aria-label="资料筛选">
+        <div className={styles.field}>
+          <label htmlFor="filter-resource-keyword" className={styles.label}>
+            搜索资料
+          </label>
+          <input
+            id="filter-resource-keyword"
+            type="search"
+            maxLength={120}
+            className={styles.input}
+            placeholder="按文件名或名称搜索..."
+            value={keyword}
+            onChange={(e) => {
+              setKeyword(e.target.value);
+              setPage(1);
+            }}
+          />
+        </div>
+
         <div className={styles.field}>
           <label htmlFor="filter-resource-type" className={styles.label}>
-            来源类型 (type)
+            类型
           </label>
           <select
             id="filter-resource-type"
@@ -775,16 +1014,16 @@ export function KnowledgeBaseDetailPage(): React.ReactElement {
               setPage(1);
             }}
           >
-            <option value="ALL">全部来源类型</option>
-            <option value="FILE">FILE（受控上传文档）</option>
-            <option value="WEB_PAGE">WEB_PAGE（公开网页登记）</option>
-            <option value="GIT_REPOSITORY">GIT_REPOSITORY（Git 仓库登记）</option>
+            <option value="ALL">全部类型</option>
+            <option value="FILE">文档文件</option>
+            <option value="GIT_REPOSITORY">Git 仓库</option>
+            <option value="WEB_PAGE">网页链接</option>
           </select>
         </div>
 
         <div className={styles.field}>
           <label htmlFor="filter-resource-status" className={styles.label}>
-            资源状态 (status)
+            状态
           </label>
           <select
             id="filter-resource-status"
@@ -795,66 +1034,44 @@ export function KnowledgeBaseDetailPage(): React.ReactElement {
               setPage(1);
             }}
           >
-            <option value="ALL">全部活跃状态</option>
-            <option value="STORED">STORED（已存储文件）</option>
-            <option value="REGISTERED">REGISTERED（已登记元数据）</option>
-            <option value="ARCHIVED">ARCHIVED（已归档）</option>
-            <option value="DELETED">DELETED（已逻辑删除）</option>
+            <option value="ALL">使用中</option>
+            <option value="ARCHIVED">已归档</option>
+            <option value="DELETED">已删除</option>
           </select>
         </div>
 
-        <div className={styles.field}>
-          <label htmlFor="filter-resource-keyword" className={styles.label}>
-            名称关键字 (q)
-          </label>
+        <label
+          htmlFor="filter-include-archived"
+          style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '8px 0' }}
+        >
           <input
-            id="filter-resource-keyword"
-            type="search"
-            maxLength={120}
-            className={styles.input}
-            placeholder="按资源展示名称搜索..."
-            value={keyword}
+            id="filter-include-archived"
+            type="checkbox"
+            checked={includeArchived}
             onChange={(e) => {
-              setKeyword(e.target.value);
+              setIncludeArchived(e.target.checked);
               setPage(1);
             }}
           />
-        </div>
-
-        <div className={styles.field}>
-          <label htmlFor="filter-include-archived" className={styles.label}>
-            包含已归档资源
-          </label>
-          <label
-            htmlFor="filter-include-archived"
-            style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '8px 0' }}
-          >
-            <input
-              id="filter-include-archived"
-              type="checkbox"
-              checked={includeArchived}
-              onChange={(e) => {
-                setIncludeArchived(e.target.checked);
-                setPage(1);
-              }}
-            />
-            <span>显示 ARCHIVED 资源</span>
-          </label>
-        </div>
+          <span className={styles.label}>包含已归档</span>
+        </label>
       </section>
 
+      {/* Resource List */}
       <section className={styles.listStack} aria-labelledby="resource-directory-heading">
         <div className={styles.pageHeader}>
           <h2 id="resource-directory-heading" className={styles.cardTitle}>
-            资源目录列表
+            资料列表
           </h2>
-          <span className={styles.hint}>
-            多元知识来源：文档文件（PDF / DOCX / Markdown / TXT / Python）、网页 URL 与 Git 仓库元数据。
-          </span>
+          {hasPendingSyncResources ? (
+            <span className={styles.hint} data-testid="kb-indexing-hint">
+              有资料正在建立索引，状态将自动更新为「可以提问」...
+            </span>
+          ) : null}
         </div>
 
         {effectiveResources.status === 'loading' ? (
-          <LoadingSkeleton label="正在加载知识库资源列表..." rows={3} />
+          <LoadingSkeleton label="正在加载资料列表..." rows={3} />
         ) : effectiveResources.status === 'error' && effectiveResources.error ? (
           <ErrorAlert
             error={effectiveResources.error}
@@ -862,26 +1079,65 @@ export function KnowledgeBaseDetailPage(): React.ReactElement {
           />
         ) : effectiveResources.data && effectiveResources.data.items.length === 0 ? (
           <EmptyState
-            title="当前知识库暂无匹配资源"
-            description="可调整上方类型/状态筛选条件，或使用下方表单上传文档文件、登记公开网页与 Git 仓库来源元数据。"
+            title="还没有资料"
+            description="点击右上角「上传文件」或「导入仓库 / 网页」，等状态变为「可以提问」后即可在会话中发问。"
+            action={
+              canMutateResources ? (
+                <button
+                  type="button"
+                  className={styles.btnPrimary}
+                  onClick={() => {
+                    setUploadResourceId('');
+                    setUploadModalError(null);
+                    setUploadModalOpen(true);
+                  }}
+                >
+                  上传第一份文档
+                </button>
+              ) : undefined
+            }
           />
         ) : effectiveResources.data ? (
           <>
             <div className={styles.tableWrap}>
-              <table className={styles.table} aria-label="知识库资源目录">
+              <table className={styles.table} aria-label="知识库资料列表">
                 <thead>
                   <tr>
-                    <th scope="col">资源名称与标识</th>
-                    <th scope="col">来源类型</th>
-                    <th scope="col">状态与 Agent 同步</th>
-                    <th scope="col">最新版本 / 来源元数据摘要</th>
+                    <th scope="col">资料名称</th>
+                    <th scope="col">类型</th>
+                    <th scope="col">状态</th>
+                    <th scope="col">版本</th>
+                    <th scope="col">更新时间</th>
                     <th scope="col">操作</th>
                   </tr>
                 </thead>
                 <tbody>
+                  {uploading && uploadingFileName ? (
+                    <tr className={styles.uploadingRow} data-testid="uploading-resource-row">
+                      <td>
+                        <strong>{uploadingFileName}</strong>
+                      </td>
+                      <td>
+                        <ResourceTypeBadge type="FILE" />
+                      </td>
+                      <td>
+                        <AgentSyncBadge status="SYNC_PENDING" uploading />
+                      </td>
+                      <td>—</td>
+                      <td>刚刚</td>
+                      <td>
+                        <span className={styles.hint}>传输中...</span>
+                      </td>
+                    </tr>
+                  ) : null}
+
                   {effectiveResources.data.items.map((res) => {
                     const isDeleted = res.status === 'DELETED';
                     const isArchived = res.status === 'ARCHIVED';
+                    const isFailed = res.agentSyncStatus === 'SYNC_FAILED';
+                    const hasPreviousSynced = Boolean(
+                      res.sourceMetadata?.lastSyncedAt && res.sourceMetadata?.kwSourceId
+                    );
                     const rowBusy = mutatingResourceId === res.id;
 
                     return (
@@ -894,105 +1150,190 @@ export function KnowledgeBaseDetailPage(): React.ReactElement {
                               <strong>{res.displayName}</strong>
                             </Link>
                           </div>
-                          <div className={`${styles.hint} ${styles.mono}`}>{res.id}</div>
-                          <div className={styles.hint}>更新于 {res.updatedAt}</div>
-                        </td>
-                        <td>
-                          <ResourceTypeBadge type={res.type} />
-                        </td>
-                        <td>
-                          <div className={styles.listStack} style={{ gap: 6 }}>
-                            <div>
-                              <StatusBadge status={res.status} />
+                          {res.latestVersion ? (
+                            <div className={styles.hint}>
+                              {res.latestVersion.fileName ?? ''}
+                              {res.latestVersion.sizeBytes
+                                ? ` · ${formatBytes(res.latestVersion.sizeBytes)}`
+                                : ''}
                             </div>
-                            <div>
-                              <AgentSyncBadge status={res.agentSyncStatus} />
+                          ) : res.sourceMetadata?.repositoryUrl ? (
+                            <div className={styles.hint}>{res.sourceMetadata.repositoryUrl}</div>
+                          ) : res.sourceMetadata?.url ? (
+                            <div className={styles.hint}>{res.sourceMetadata.url}</div>
+                          ) : null}
+                        </td>
+
+                        <td>
+                          <ResourceTypeBadge type={res.type} indexedWebPage={res.sourceMetadata?.registrationMode === 'KW_SYNCED'} />
+                        </td>
+
+                        <td>
+                          <div className={styles.listStack} style={{ gap: 4 }}>
+                            <div className={styles.itemTitleRow}>
+                              <AgentSyncBadge
+                                status={res.agentSyncStatus}
+                                syncStage={res.syncStage}
+                                hasPreviousSyncedVersion={hasPreviousSynced}
+                              />
+                              {isArchived || isDeleted ? <StatusBadge status={res.status} /> : null}
                             </div>
+                            {isFailed ? (
+                              <p
+                                className={styles.errorSnippet}
+                                data-testid={`resource-error-${res.id}`}
+                              >
+                                {res.lastSyncError || '建立索引失败，请检查内容后重试。'}
+                              </p>
+                            ) : res.agentSyncStatus === 'SYNC_PENDING' && !isArchived && !isDeleted ? (
+                              <p className={styles.hint} data-testid={`resource-sync-stage-hint-${res.id}`}>
+                                {res.syncStage === 'QUEUED'
+                                  ? '排队等待处理，前序任务完成后自动开始索引'
+                                  : '正在索引，完成后自动更新状态'}
+                              </p>
+                            ) : res.agentSyncStatus === 'SYNC_PENDING_CONTRACT' && !isArchived && !isDeleted ? (
+                              <p className={styles.hint} data-testid={`resource-legacy-hint-${res.id}`}>
+                                旧版上传，点击「立即同步」可补建索引
+                              </p>
+                            ) : null}
                           </div>
                         </td>
+
                         <td>
                           {res.latestVersion ? (
-                            <div className={styles.listStack} style={{ gap: 2 }}>
-                              <div>
-                                <strong>v{res.latestVersion.versionNo}</strong> ·{' '}
-                                {res.latestVersion.fileName ?? '未命名文件'}
-                              </div>
-                              <div className={styles.hint}>
-                                {res.latestVersion.mediaType ?? '—'} ·{' '}
-                                {formatBytes(res.latestVersion.sizeBytes)}
-                              </div>
-                              {res.latestVersion.checksumSha256 ? (
-                                <div className={`${styles.hint} ${styles.mono}`}>
-                                  SHA-256: {res.latestVersion.checksumSha256.slice(0, 16)}...
-                                </div>
-                              ) : null}
-                            </div>
-                          ) : res.sourceMetadata ? (
-                            <div className={styles.listStack} style={{ gap: 2 }}>
-                              <div className={styles.mono}>
-                                {res.sourceMetadata.url ??
-                                  res.sourceMetadata.repositoryUrl ??
-                                  res.sourceUri ??
-                                  '—'}
-                              </div>
-                              <div className={styles.hint}>
-                                模式：{res.sourceMetadata.registrationMode}（不抓取/不 clone）
-                                {res.sourceMetadata.branch
-                                  ? ` · 分支：${res.sourceMetadata.branch}`
-                                  : ''}
-                                {res.sourceMetadata.revisionHint
-                                  ? ` · 修订提示：${res.sourceMetadata.revisionHint}`
-                                  : ''}
-                              </div>
-                            </div>
+                            <span className={styles.versionPill}>
+                              v{res.latestVersion.versionNo}
+                            </span>
+                          ) : res.sourceMetadata?.latestCommitSha ? (
+                            <span
+                              className={styles.versionPill}
+                              title={res.sourceMetadata.latestCommitSha}
+                            >
+                              @{shortSha(res.sourceMetadata.latestCommitSha, 7)}
+                            </span>
                           ) : (
-                            <span className={styles.hint}>无版本或来源附加元数据</span>
+                            <span className={styles.hint}>—</span>
                           )}
                         </td>
+
+                        <td title={res.updatedAt}>{formatFriendlyTime(res.updatedAt)}</td>
+
                         <td>
                           <div className={styles.rowActions}>
                             <Link
                               to={`/spaces/${space.id}/knowledge-bases/${kb.id}/resources/${res.id}`}
                               className={styles.btnSecondary}
                             >
-                              详情与版本
+                              查看
                             </Link>
 
-                            {!isDeleted ? (
+                            {res.type === 'FILE' &&
+                            res.agentSyncStatus === 'SYNC_PENDING_CONTRACT' &&
+                            canMutateResources &&
+                            !isDeleted &&
+                            !isArchived ? (
+                              <button
+                                type="button"
+                                className={styles.btnPrimary}
+                                disabled={rowBusy}
+                                data-testid={`sync-file-btn-${res.id}`}
+                                onClick={() => void handleSyncFileResource(res)}
+                              >
+                                {rowBusy ? '同步中...' : '立即同步'}
+                              </button>
+                            ) : null}
+
+                            {isFailed && res.type === 'FILE' && canMutateResources && !isDeleted && !isArchived ? (
+                              <>
+                                <button
+                                  type="button"
+                                  className={styles.btnPrimary}
+                                  disabled={rowBusy}
+                                  data-testid={`sync-file-btn-${res.id}`}
+                                  onClick={() => void handleSyncFileResource(res)}
+                                >
+                                  {rowBusy ? '同步中...' : '重试同步'}
+                                </button>
+                                <button
+                                  type="button"
+                                  className={styles.btnSecondary}
+                                  onClick={() => {
+                                    setUploadResourceId(res.id);
+                                    setUploadModalError(null);
+                                    setUploadModalOpen(true);
+                                  }}
+                                >
+                                  重新上传
+                                </button>
+                              </>
+                            ) : null}
+
+                            {res.type === 'GIT_REPOSITORY' && !isDeleted && !isArchived ? (
+                              <button
+                                type="button"
+                                className={isFailed ? styles.btnPrimary : styles.btnSecondary}
+                                disabled={!canMutateResources || rowBusy}
+                                data-testid={`refresh-git-btn-${res.id}`}
+                                onClick={() => void handleRefreshGitResource(res)}
+                              >
+                                {rowBusy ? '同步中...' : isFailed ? '重新同步' : '刷新'}
+                              </button>
+                            ) : null}
+
+                            {res.type === 'WEB_PAGE' &&
+                            res.sourceMetadata?.registrationMode === 'KW_SYNCED' &&
+                            !isDeleted &&
+                            !isArchived ? (
+                              <button
+                                type="button"
+                                className={isFailed ? styles.btnPrimary : styles.btnSecondary}
+                                disabled={
+                                  !canMutateResources ||
+                                  rowBusy ||
+                                  res.agentSyncStatus === 'SYNC_PENDING'
+                                }
+                                data-testid={`reimport-web-btn-${res.id}`}
+                                onClick={() => void handleReimportWebResource(res)}
+                              >
+                                {rowBusy ? '导入中...' : '重新导入'}
+                              </button>
+                            ) : null}
+
+                            {!isDeleted && canWrite ? (
                               isArchived ? (
                                 <button
                                   type="button"
                                   className={styles.btnSecondary}
-                                  disabled={!canWrite || rowBusy}
+                                  disabled={rowBusy}
                                   onClick={() =>
                                     void handlePatchResourceStatus(
                                       res,
-                                      res.type === 'FILE' ? 'STORED' : 'REGISTERED'
+                                      res.latestVersion ? 'STORED' : 'REGISTERED'
                                     )
                                   }
                                 >
-                                  恢复资源
+                                  恢复
                                 </button>
                               ) : (
                                 <button
                                   type="button"
                                   className={styles.btnSecondary}
-                                  disabled={!canWrite || rowBusy}
+                                  disabled={rowBusy}
                                   onClick={() => void handlePatchResourceStatus(res, 'ARCHIVED')}
                                 >
-                                  归档资源
+                                  归档
                                 </button>
                               )
                             ) : null}
 
-                            {!isDeleted ? (
+                            {!isDeleted && canWrite ? (
                               <button
                                 type="button"
                                 className={styles.btnDanger}
-                                disabled={!canWrite || rowBusy}
+                                disabled={rowBusy}
                                 onClick={() => void handleSoftDeleteResource(res)}
                               >
-                                逻辑删除
+                                删除
                               </button>
                             ) : null}
                           </div>
@@ -1004,89 +1345,119 @@ export function KnowledgeBaseDetailPage(): React.ReactElement {
               </table>
             </div>
 
-            <Pagination
-              page={effectiveResources.data.page}
-              pageSize={effectiveResources.data.pageSize}
-              total={effectiveResources.data.total}
-              onPageChange={setPage}
-              onPageSizeChange={(nextSize) => {
-                setPageSize(nextSize);
-                setPage(1);
-              }}
-              ariaLabel="资源目录列表分页"
-            />
+            {effectiveResources.data.total > effectiveResources.data.pageSize ? (
+              <Pagination
+                page={effectiveResources.data.page}
+                pageSize={effectiveResources.data.pageSize}
+                total={effectiveResources.data.total}
+                onPageChange={setPage}
+                onPageSizeChange={(nextSize) => {
+                  setPageSize(nextSize);
+                  setPage(1);
+                }}
+                ariaLabel="资料列表分页"
+              />
+            ) : null}
           </>
         ) : null}
       </section>
 
-      <div className={styles.gridTwo}>
-        <section className={styles.card} aria-labelledby="upload-file-heading">
-          <h2 id="upload-file-heading" className={styles.cardTitle}>
-            受控文件上传（FILE 资源 / 追加新版本）
-          </h2>
+      <TechnicalDetails
+        title="技术详情"
+        testId="kb-technical-details"
+        items={[
+          { label: '知识库 ID', value: kb.id },
+          { label: '所属空间 ID', value: space.id },
+          { label: '状态码', value: kb.status, copyable: false },
+          { label: '创建时间', value: kb.createdAt, copyable: false },
+          { label: '更新时间', value: kb.updatedAt, copyable: false },
+        ]}
+      />
 
-          <div className={styles.noticeInfo} role="note" data-testid="upload-constraints-banner">
-            <div>
-              <strong>允许的文件扩展名白名单</strong>：<code>{ALLOWED_UPLOAD_EXTENSIONS.join(', ')}</code>
-              （PDF、DOCX、Markdown、纯文本、Python 源码）
-            </div>
-            <div>
-              <strong>平台单文件体积上限</strong>：<code>100 MiB</code>（
-              <code>{MAX_UPLOAD_SIZE_BYTES.toLocaleString()} bytes</code>），以服务端校验返回为准（超限返回{' '}
-              <code>413 PAYLOAD_TOO_LARGE</code>，不支持类型返回{' '}
-              <code>415 UNSUPPORTED_MEDIA_TYPE</code>）。
-            </div>
-            <div>
-              <strong>传输进度说明</strong>：下方进度仅在浏览器存在真实可测的字节传输状态时展示，仅代表平台上传传输，不代表 KnowledgeWeaver 解析或索引进度。
-            </div>
+      {/* Upload File Modal */}
+      <Modal
+        open={uploadModalOpen}
+        title={uploadResourceId ? '重新上传 / 追加新版本' : '上传文件'}
+        onClose={() => {
+          if (!uploading) {
+            setUploadModalOpen(false);
+          }
+        }}
+        testId="upload-file-modal"
+      >
+        <div className={styles.noticeInfo} role="note" data-testid="upload-constraints-banner">
+          支持 PDF、DOCX、Markdown、TXT、HTML、ZIP、Python 文件（单文件上限 100 MiB）。上传完成后会自动建立索引，状态变为「可以提问」后即可在会话中检索。
+        </div>
+
+        {uploadModalError ? (
+          <ErrorAlert
+            error={uploadModalError}
+            extraAction={
+              uploadModalError.code === 'CONFLICT' ? (
+                <button
+                  type="button"
+                  className={styles.btnSecondary}
+                  onClick={() => {
+                    setUploadIdempotencyKey(generateIdempotencyKey());
+                    setUploadModalError(null);
+                  }}
+                >
+                  重试上传
+                </button>
+              ) : undefined
+            }
+          />
+        ) : null}
+
+        <form className={styles.form} onSubmit={handleUploadFile}>
+          <div className={styles.field}>
+            <label htmlFor="upload-file-input" className={styles.label}>
+              选择文件
+            </label>
+            <input
+              ref={fileInputRef}
+              id="upload-file-input"
+              name="file"
+              type="file"
+              required
+              accept={ALLOWED_UPLOAD_EXTENSIONS.join(',')}
+              className={styles.input}
+              disabled={!canMutateResources || uploading}
+              onChange={(e) => {
+                setUploadModalError(null);
+                setSelectedFile(e.target.files?.[0] ?? null);
+              }}
+            />
+            {selectedFile ? (
+              <p className={styles.hint} data-testid="selected-file-preview">
+                已选择：<strong>{selectedFile.name}</strong>（{formatBytes(selectedFile.size)}）
+              </p>
+            ) : null}
           </div>
 
-          <form className={styles.form} onSubmit={handleUploadFile}>
-            <div className={styles.field}>
-              <label htmlFor="upload-file-input" className={styles.label}>
-                选择上传文件 (file)
-              </label>
-              <input
-                ref={fileInputRef}
-                id="upload-file-input"
-                name="file"
-                type="file"
-                required
-                accept={ALLOWED_UPLOAD_EXTENSIONS.join(',')}
-                className={styles.input}
-                disabled={!canMutateResources || uploading}
-                onChange={(e) => {
-                  const file = e.target.files?.[0] ?? null;
-                  setSelectedFile(file);
-                }}
-              />
-              {selectedFile ? (
-                <p className={styles.hint} data-testid="selected-file-preview">
-                  已选文件：<strong>{selectedFile.name}</strong>（{formatBytes(selectedFile.size)}）
-                </p>
-              ) : null}
-            </div>
+          <div className={styles.field}>
+            <label htmlFor="upload-display-name" className={styles.label}>
+              展示名称（可选，默认使用文件名）
+            </label>
+            <input
+              id="upload-display-name"
+              name="displayName"
+              type="text"
+              maxLength={200}
+              className={styles.input}
+              placeholder="例如：计网笔记.pdf"
+              value={uploadDisplayName}
+              disabled={!canMutateResources || uploading}
+              onChange={(e) => setUploadDisplayName(e.target.value)}
+            />
+          </div>
 
-            <div className={styles.field}>
-              <label htmlFor="upload-display-name" className={styles.label}>
-                资源展示名称（displayName，可选，默认取文件名）
-              </label>
-              <input
-                id="upload-display-name"
-                name="displayName"
-                type="text"
-                maxLength={200}
-                className={styles.input}
-                placeholder="例如：2026 市场研究报告"
-                value={uploadDisplayName}
-                disabled={!canMutateResources || uploading}
-                onChange={(e) => setUploadDisplayName(e.target.value)}
-              />
-            </div>
-
+          {(effectiveResources.data?.items ?? []).some(
+            (r) => r.type === 'FILE' && r.status === 'STORED'
+          ) ? (
             <div className={styles.field}>
               <label htmlFor="upload-target-resource-id" className={styles.label}>
-                追加到既有 FILE 资源（resourceId，可选，留空则新建资源）
+                上传方式
               </label>
               <select
                 id="upload-target-resource-id"
@@ -1096,315 +1467,402 @@ export function KnowledgeBaseDetailPage(): React.ReactElement {
                 disabled={!canMutateResources || uploading}
                 onChange={(e) => setUploadResourceId(e.target.value)}
               >
-                <option value="">新建独立 FILE 资源（versionNo = 1）</option>
+                <option value="">作为新资料上传</option>
                 {(effectiveResources.data?.items ?? [])
                   .filter((r) => r.type === 'FILE' && r.status === 'STORED')
                   .map((r) => (
                     <option key={r.id} value={r.id}>
-                      追加新版本至：{r.displayName} (当前 v{r.latestVersion?.versionNo ?? 1} · {r.id})
+                      追加新版本到：{r.displayName}（当前 v{r.latestVersion?.versionNo ?? 1}）
                     </option>
                   ))}
               </select>
             </div>
+          ) : null}
 
-            <div className={styles.field}>
-              <label htmlFor="upload-source-revision" className={styles.label}>
-                来源版本/修订标识（sourceRevision，可选）
-              </label>
-              <input
-                id="upload-source-revision"
-                name="sourceRevision"
-                type="text"
-                maxLength={128}
-                className={`${styles.input} ${styles.mono}`}
-                placeholder="例如：rev-2026-11 或 commit/tag 标记"
-                value={uploadSourceRevision}
-                disabled={!canMutateResources || uploading}
-                onChange={(e) => setUploadSourceRevision(e.target.value)}
-              />
-            </div>
-
-            <div className={styles.field}>
-              <label htmlFor="upload-idempotency-key" className={styles.label}>
-                上传 Idempotency-Key（幂等键）
-              </label>
-              <div className={styles.inlineInputRow}>
+          <details className={styles.advancedOptions}>
+            <summary className={styles.linkBtn}>高级选项</summary>
+            <div className={styles.advancedBody}>
+              <div className={styles.field}>
+                <label htmlFor="upload-source-revision" className={styles.label}>
+                  版本备注（可选）
+                </label>
                 <input
-                  id="upload-idempotency-key"
-                  name="idempotencyKey"
+                  id="upload-source-revision"
+                  name="sourceRevision"
                   type="text"
                   maxLength={128}
-                  className={`${styles.input} ${styles.mono}`}
-                  value={uploadIdempotencyKey}
+                  className={styles.input}
+                  placeholder="例如：2026 年修订版"
+                  value={uploadSourceRevision}
                   disabled={!canMutateResources || uploading}
-                  onChange={(e) => setUploadIdempotencyKey(e.target.value)}
+                  onChange={(e) => setUploadSourceRevision(e.target.value)}
                 />
-                <button
-                  type="button"
-                  className={styles.btnSecondary}
-                  disabled={!canMutateResources || uploading}
-                  onClick={() => setUploadIdempotencyKey(generateIdempotencyKey())}
-                >
-                  生成新 Key
-                </button>
+              </div>
+              <div className={styles.field}>
+                <label htmlFor="upload-idempotency-key" className={styles.label}>
+                  请求幂等键（Idempotency-Key）
+                </label>
+                <div className={styles.inlineInputRow}>
+                  <input
+                    id="upload-idempotency-key"
+                    name="idempotencyKey"
+                    type="text"
+                    maxLength={128}
+                    className={`${styles.input} ${styles.mono}`}
+                    value={uploadIdempotencyKey}
+                    disabled={!canMutateResources || uploading}
+                    onChange={(e) => setUploadIdempotencyKey(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className={styles.btnSecondary}
+                    disabled={!canMutateResources || uploading}
+                    onClick={() => setUploadIdempotencyKey(generateIdempotencyKey())}
+                  >
+                    重新生成
+                  </button>
+                </div>
               </div>
             </div>
+          </details>
 
-            {uploading || uploadProgress ? (
-              <div
-                className={styles.noticeInfo}
-                role="status"
-                aria-live="polite"
-                data-testid="upload-transfer-status"
-              >
-                {uploadProgress && uploadProgress.percent !== null ? (
-                  <span>
-                    可测字节传输进度：<strong>{uploadProgress.percent}%</strong>（
-                    {formatBytes(uploadProgress.loadedBytes)} /{' '}
-                    {formatBytes(uploadProgress.totalBytes)}）— 仅代表文件上传传输，不代表知识解析进度。
-                  </span>
-                ) : (
-                  <span>正在传输文件至平台受控对象存储（未提供虚构百分比进度）...</span>
-                )}
-              </div>
-            ) : null}
+          {uploading || uploadProgress ? (
+            <div
+              className={styles.liveProgressBox}
+              role="status"
+              aria-live="polite"
+              data-testid="upload-transfer-status"
+            >
+              <span>
+                {uploadProgress && uploadProgress.percent !== null
+                  ? `上传中 · ${uploadProgress.percent}%（${formatBytes(uploadProgress.loadedBytes)} / ${formatBytes(uploadProgress.totalBytes)}）`
+                  : '正在上传文件...'}
+              </span>
+            </div>
+          ) : null}
 
+          <div className={styles.rowActions} style={{ justifyContent: 'flex-end' }}>
+            <button
+              type="button"
+              className={styles.btnSecondary}
+              disabled={uploading}
+              onClick={() => setUploadModalOpen(false)}
+            >
+              取消
+            </button>
             <button
               type="submit"
               className={styles.btnPrimary}
               disabled={!canMutateResources || uploading || !selectedFile}
             >
-              {uploading ? '正在上传...' : '上传文件并记录版本'}
+              {uploading ? '上传中...' : '开始上传'}
             </button>
-          </form>
-        </section>
-
-        <section className={styles.card} aria-labelledby="register-source-heading">
-          <h2 id="register-source-heading" className={styles.cardTitle}>
-            登记网页或 Git 仓库来源元数据（METADATA_ONLY）
-          </h2>
-
-          <div className={styles.noticeInfo} role="note">
-            <strong>元数据登记边界</strong>：平台仅记录网页 URL 或 Git 仓库地址、分支与版本提示（
-            <code>registrationMode: METADATA_ONLY</code>），<strong>不抓取网页、不执行 git clone、不托管私有仓库密码/Token/SSH 私钥</strong>。严禁在 URL 中内嵌凭据。
           </div>
+        </form>
+      </Modal>
 
-          <form className={styles.form} onSubmit={handleRegisterResource}>
-            <div className={styles.field}>
-              <label htmlFor="register-resource-type" className={styles.label}>
-                登记来源类型 (type)
-              </label>
-              <select
-                id="register-resource-type"
-                name="type"
-                className={styles.select}
-                value={regType}
-                disabled={!canMutateResources || registering}
-                onChange={(e) => setRegType(e.target.value as RegisterableResourceType)}
-              >
-                <option value="WEB_PAGE">WEB_PAGE（公开参考网页 URL）</option>
-                <option value="GIT_REPOSITORY">GIT_REPOSITORY（代码或文档 Git 仓库）</option>
-              </select>
-            </div>
-
-            <div className={styles.field}>
-              <label htmlFor="register-display-name" className={styles.label}>
-                资源展示名称 (displayName)
-              </label>
-              <input
-                id="register-display-name"
-                name="displayName"
-                type="text"
-                required
-                minLength={1}
-                maxLength={200}
-                className={styles.input}
-                placeholder={
-                  regType === 'WEB_PAGE'
-                    ? '例如：行业报告（公开网页登记）'
-                    : '例如：示例参考代码仓库（仅元数据登记）'
-                }
-                value={regDisplayName}
-                disabled={!canMutateResources || registering}
-                onChange={(e) => setRegDisplayName(e.target.value)}
-              />
-            </div>
-
-            {regType === 'WEB_PAGE' ? (
-              <div className={styles.field}>
-                <label htmlFor="register-web-url" className={styles.label}>
-                  网页 URL (source.url)
-                </label>
-                <input
-                  id="register-web-url"
-                  name="url"
-                  type="url"
-                  required
-                  className={`${styles.input} ${styles.mono}`}
-                  placeholder="https://example.org/report-2026"
-                  value={regWebUrl}
-                  disabled={!canMutateResources || registering}
-                  onChange={(e) => setRegWebUrl(e.target.value)}
-                />
-              </div>
-            ) : (
-              <>
-                <div className={styles.field}>
-                  <label htmlFor="register-repo-url" className={styles.label}>
-                    Git 仓库地址 (source.repositoryUrl)
-                  </label>
-                  <input
-                    id="register-repo-url"
-                    name="repositoryUrl"
-                    type="url"
-                    required
-                    className={`${styles.input} ${styles.mono}`}
-                    placeholder="https://example.org/org/reference-repo.git"
-                    value={regRepoUrl}
-                    disabled={!canMutateResources || registering}
-                    onChange={(e) => setRegRepoUrl(e.target.value)}
-                  />
-                </div>
-
-                <div className={styles.field}>
-                  <label htmlFor="register-repo-branch" className={styles.label}>
-                    分支名称（source.branch，可选）
-                  </label>
-                  <input
-                    id="register-repo-branch"
-                    name="branch"
-                    type="text"
-                    maxLength={128}
-                    className={`${styles.input} ${styles.mono}`}
-                    placeholder="例如：main"
-                    value={regBranch}
-                    disabled={!canMutateResources || registering}
-                    onChange={(e) => setRegBranch(e.target.value)}
-                  />
-                </div>
-
-                <div className={styles.field}>
-                  <label htmlFor="register-repo-revision" className={styles.label}>
-                    版本/Tag/Commit 提示（source.revisionHint，可选）
-                  </label>
-                  <input
-                    id="register-repo-revision"
-                    name="revisionHint"
-                    type="text"
-                    maxLength={128}
-                    className={`${styles.input} ${styles.mono}`}
-                    placeholder="例如：v1.2.0"
-                    value={regRevisionHint}
-                    disabled={!canMutateResources || registering}
-                    onChange={(e) => setRegRevisionHint(e.target.value)}
-                  />
-                </div>
-              </>
-            )}
-
-            <div className={styles.field}>
-              <label htmlFor="register-idempotency-key" className={styles.label}>
-                登记 Idempotency-Key（幂等键）
-              </label>
-              <div className={styles.inlineInputRow}>
-                <input
-                  id="register-idempotency-key"
-                  name="idempotencyKey"
-                  type="text"
-                  maxLength={128}
-                  className={`${styles.input} ${styles.mono}`}
-                  value={regIdempotencyKey}
-                  disabled={!canMutateResources || registering}
-                  onChange={(e) => setRegIdempotencyKey(e.target.value)}
-                />
+      {/* Import Git Repo / Web Page Modal */}
+      <Modal
+        open={registerModalOpen}
+        title="添加网页或代码仓库"
+        onClose={() => {
+          if (!registering) {
+            setRegisterModalOpen(false);
+          }
+        }}
+        testId="register-source-modal"
+      >
+        {registerModalError ? (
+          <ErrorAlert
+            error={registerModalError}
+            extraAction={
+              regType === 'WEB_IMPORT' ? (
                 <button
                   type="button"
                   className={styles.btnSecondary}
-                  disabled={!canMutateResources || registering}
-                  onClick={() => setRegIdempotencyKey(generateIdempotencyKey())}
+                  onClick={() => {
+                    setRegType('WEB_PAGE');
+                    setRegisterModalError(null);
+                    setRegIdempotencyKey(generateIdempotencyKey());
+                  }}
                 >
-                  生成新 Key
+                  改为仅保存链接
                 </button>
+              ) : registerModalError.code === 'CONFLICT' ? (
+                <button
+                  type="button"
+                  className={styles.btnSecondary}
+                  onClick={() => {
+                    setRegIdempotencyKey(generateIdempotencyKey());
+                    setRegisterModalError(null);
+                  }}
+                >
+                  重试提交
+                </button>
+              ) : undefined
+            }
+          />
+        ) : null}
+
+        <form className={styles.form} onSubmit={handleRegisterResource}>
+          <div className={styles.field}>
+            <label htmlFor="register-resource-type" className={styles.label}>
+              导入类型
+            </label>
+            <select
+              id="register-resource-type"
+              name="type"
+              className={styles.select}
+              value={regType}
+              disabled={!canMutateResources || registering}
+              onChange={(e) => {
+                setRegType(e.target.value as RegisterableResourceType | 'WEB_IMPORT');
+                setRegisterModalError(null);
+              }}
+            >
+              <option value="GIT_REPOSITORY">公开 GitHub 仓库</option>
+              <option value="WEB_IMPORT">导入网页正文</option>
+              <option value="WEB_PAGE">仅保存链接</option>
+            </select>
+          </div>
+
+          <div className={styles.field}>
+            <label htmlFor="register-display-name" className={styles.label}>
+              {regType === 'WEB_IMPORT' ? '资料名称（可选，默认使用网页标题）' : '资料名称'}
+            </label>
+            <input
+              id="register-display-name"
+              name="displayName"
+              type="text"
+              required={regType !== 'WEB_IMPORT'}
+              minLength={1}
+              maxLength={200}
+              className={styles.input}
+              placeholder={regType !== 'GIT_REPOSITORY' ? '例如：架构设计说明页' : '例如：pallets/itsdangerous'}
+              value={regDisplayName}
+              disabled={!canMutateResources || registering}
+              onChange={(e) => setRegDisplayName(e.target.value)}
+            />
+          </div>
+
+          {regType !== 'GIT_REPOSITORY' ? (
+            <div className={styles.field}>
+              <label htmlFor="register-web-url" className={styles.label}>
+                网页地址
+              </label>
+              <input
+                id="register-web-url"
+                name="url"
+                type="url"
+                required
+                className={styles.input}
+                placeholder="https://example.org/docs"
+                value={regWebUrl}
+                disabled={!canMutateResources || registering}
+                onChange={(e) => setRegWebUrl(e.target.value)}
+              />
+              <p className={styles.hint}>
+                {regType === 'WEB_IMPORT'
+                  ? '导入这个公开网页的正文，索引完成后可以提问。'
+                  : '保留网址供日后打开，网页正文不会参与问答。'}
+              </p>
+            </div>
+          ) : (
+            <>
+              <div className={styles.field}>
+                <label htmlFor="register-repo-url" className={styles.label}>
+                  仓库地址（请勿在地址中附带密码或 Token）
+                </label>
+                <input
+                  id="register-repo-url"
+                  name="repositoryUrl"
+                  type="url"
+                  required
+                  className={styles.input}
+                  placeholder="https://github.com/owner/repo"
+                  value={regRepoUrl}
+                  disabled={!canMutateResources || registering}
+                  onChange={(e) => setRegRepoUrl(e.target.value)}
+                />
+              </div>
+
+              <div className={styles.gridTwo}>
+                <div className={styles.field}>
+                  <label htmlFor="register-repo-ref-kind" className={styles.label}>
+                    跟踪方式
+                  </label>
+                  <select
+                    id="register-repo-ref-kind"
+                    name="refKind"
+                    className={styles.select}
+                    value={regRefKind}
+                    disabled={!canMutateResources || registering}
+                    onChange={(e) => setRegRefKind(e.target.value as GitRefKind)}
+                  >
+                    <option value="branch">分支（Branch）</option>
+                    <option value="tag">标签（Tag）</option>
+                    <option value="commit">指定提交（Commit）</option>
+                  </select>
+                </div>
+
+                <div className={styles.field}>
+                  <label htmlFor="register-repo-ref-name" className={styles.label}>
+                    分支 / 标签 / Commit（留空默认主分支）
+                  </label>
+                  <input
+                    id="register-repo-ref-name"
+                    name="refName"
+                    type="text"
+                    maxLength={256}
+                    className={styles.input}
+                    placeholder={
+                      regRefKind === 'branch'
+                        ? '例如：main'
+                        : regRefKind === 'tag'
+                          ? '例如：2.2.0'
+                          : '例如：49d263f'
+                    }
+                    value={regRefName}
+                    disabled={!canMutateResources || registering}
+                    onChange={(e) => setRegRefName(e.target.value)}
+                  />
+                </div>
+              </div>
+
+            </>
+          )}
+
+          <details className={styles.advancedOptions}>
+            <summary className={styles.linkBtn}>高级选项</summary>
+            <div className={styles.advancedBody}>
+              <div className={styles.field}>
+                <label htmlFor="register-idempotency-key" className={styles.label}>
+                  请求幂等键（Idempotency-Key）
+                </label>
+                <div className={styles.inlineInputRow}>
+                  <input
+                    id="register-idempotency-key"
+                    name="idempotencyKey"
+                    type="text"
+                    maxLength={128}
+                    className={`${styles.input} ${styles.mono}`}
+                    value={regIdempotencyKey}
+                    disabled={!canMutateResources || registering}
+                    onChange={(e) => setRegIdempotencyKey(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className={styles.btnSecondary}
+                    disabled={!canMutateResources || registering}
+                    onClick={() => setRegIdempotencyKey(generateIdempotencyKey())}
+                  >
+                    重新生成
+                  </button>
+                </div>
               </div>
             </div>
+          </details>
 
+          <div className={styles.rowActions} style={{ justifyContent: 'flex-end' }}>
+            <button
+              type="button"
+              className={styles.btnSecondary}
+              disabled={registering}
+              onClick={() => setRegisterModalOpen(false)}
+            >
+              取消
+            </button>
             <button
               type="submit"
               className={styles.btnPrimary}
               disabled={!canMutateResources || registering}
             >
-              {registering ? '登记中...' : '登记来源元数据'}
+              {registering ? '正在处理…' : regType === 'WEB_PAGE' ? '保存链接' : '导入并建立索引'}
             </button>
-          </form>
-        </section>
-      </div>
+          </div>
+        </form>
+      </Modal>
 
-      <section className={styles.card} aria-labelledby="kb-settings-heading">
-        <h2 id="kb-settings-heading" className={styles.cardTitle}>
-          知识库元数据与归档状态维护
-        </h2>
+      {/* KB Settings Modal */}
+      <Modal
+        open={settingsModalOpen}
+        title="知识库设置"
+        onClose={() => {
+          if (!savingKb) {
+            setSettingsModalOpen(false);
+          }
+        }}
+        testId="kb-settings-modal"
+      >
         <form className={styles.form} onSubmit={handleUpdateKb}>
-          <div className={styles.gridTwo}>
-            <div className={styles.field}>
-              <label htmlFor="edit-kb-name" className={styles.label}>
-                知识库名称
-              </label>
-              <input
-                id="edit-kb-name"
-                type="text"
-                required
-                minLength={1}
-                maxLength={120}
-                className={styles.input}
-                value={editKbName}
-                disabled={!canEditKb || savingKb}
-                onChange={(e) => setEditKbName(e.target.value)}
-              />
-            </div>
-
-            <div className={styles.field}>
-              <label htmlFor="edit-kb-status" className={styles.label}>
-                知识库状态 (status)
-              </label>
-              <select
-                id="edit-kb-status"
-                className={styles.select}
-                value={editKbStatus}
-                disabled={!canEditKb || savingKb}
-                onChange={(e) => setEditKbStatus(e.target.value as KnowledgeBaseStatus)}
-              >
-                <option value="ACTIVE">ACTIVE（活跃）</option>
-                <option value="ARCHIVED">ARCHIVED（归档只读）</option>
-              </select>
-            </div>
+          <div className={styles.field}>
+            <label htmlFor="edit-kb-name" className={styles.label}>
+              知识库名称
+            </label>
+            <input
+              id="edit-kb-name"
+              type="text"
+              required
+              minLength={1}
+              maxLength={120}
+              className={styles.input}
+              value={editKbName}
+              disabled={!canEditKb || savingKb}
+              onChange={(e) => setEditKbName(e.target.value)}
+            />
           </div>
 
           <div className={styles.field}>
             <label htmlFor="edit-kb-description" className={styles.label}>
-              知识库说明
+              知识库简介
             </label>
             <textarea
               id="edit-kb-description"
-              rows={2}
-              maxLength={2000}
+              rows={3}
+              maxLength={1000}
               className={styles.input}
+              placeholder="简要说明此知识库存放哪些资料..."
               value={editKbDesc}
               disabled={!canEditKb || savingKb}
               onChange={(e) => setEditKbDesc(e.target.value)}
             />
           </div>
 
-          <div>
+          <div className={styles.field}>
+            <label htmlFor="edit-kb-status" className={styles.label}>
+              知识库状态
+            </label>
+            <select
+              id="edit-kb-status"
+              className={styles.select}
+              value={editKbStatus}
+              disabled={!canEditKb || savingKb}
+              onChange={(e) => setEditKbStatus(e.target.value as KnowledgeBaseStatus)}
+            >
+              <option value="ACTIVE">使用中</option>
+              <option value="ARCHIVED">已归档（只读，不参与提问）</option>
+            </select>
+          </div>
+
+          <div className={styles.rowActions} style={{ justifyContent: 'flex-end' }}>
+            <button
+              type="button"
+              className={styles.btnSecondary}
+              disabled={savingKb}
+              onClick={() => setSettingsModalOpen(false)}
+            >
+              取消
+            </button>
             <button
               type="submit"
-              className={styles.btnSecondary}
+              className={styles.btnPrimary}
               disabled={!canEditKb || savingKb}
             >
-              {savingKb ? '保存中...' : '保存知识库设置'}
+              {savingKb ? '保存中...' : '保存设置'}
             </button>
           </div>
         </form>
-      </section>
+      </Modal>
     </div>
   );
 }

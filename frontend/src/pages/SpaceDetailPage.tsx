@@ -12,16 +12,18 @@ import type {
   KnowledgeBaseStatus,
   Space,
   SpaceMemberListResponse,
-  SpaceRole,
 } from '../api/types';
 import { Pagination } from '../components/Pagination';
 import { RoleBadge, SpaceTypeBadge, StatusBadge } from '../components/RoleBadge';
 import { EmptyState, ErrorAlert, LoadingSkeleton } from '../components/StatusFeedback';
+import { TechnicalDetails } from '../components/TechnicalDetails';
 import {
   canEditOrArchiveKnowledgeBase,
+  canManageSpaceMembers,
   canWriteSpaceContent,
   useAppContext,
 } from '../context/AppContext';
+import { formatFriendlyTime } from '../utils/format';
 import styles from './Pages.module.css';
 
 interface SpaceDetailState {
@@ -39,50 +41,17 @@ interface KnowledgeBasesQueryState {
   error: PlatformApiError | null;
 }
 
-const ROLE_CAPABILITIES: Record<SpaceRole, readonly string[]> = {
-  OWNER: [
-    '查看空间、知识库、资源与任务结果',
-    '添加/移除成员与调整所有成员角色',
-    '创建、编辑、归档知识库与管理资源',
-    '发起问答或调查任务',
-    '空间删除/移交所有权权限',
-  ],
-  ADMIN: [
-    '查看空间、知识库、资源与任务结果',
-    '添加/移除非 OWNER 成员与调整角色',
-    '创建、编辑、归档知识库与管理资源',
-    '发起问答或调查任务',
-  ],
-  EDITOR: [
-    '查看空间、知识库、资源与任务结果',
-    '创建、编辑、归档知识库与管理资源',
-    '发起问答或调查任务',
-    '不可管理空间成员（受服务端 RBAC 限制）',
-  ],
-  CONTRIBUTOR: [
-    '查看空间、知识库、资源与任务结果',
-    '上传或登记资源，受限创建知识库',
-    '发起问答或调查任务',
-    '不可管理空间成员（受服务端 RBAC 限制）',
-  ],
-  VIEWER: [
-    '仅查看空间、知识库、资源与任务结果',
-    '不可创建/编辑资源或发起任务',
-    '不可管理空间成员',
-  ],
-};
-
 export function SpaceDetailPage(): React.ReactElement {
   const { spaceId = '' } = useParams<{ spaceId: string }>();
-  const { api, persona, actorState, selectSpace } = useAppContext();
+  const { api, persona, actorState, selectSpace, refreshActor } = useAppContext();
 
   const [reloadTick, setReloadTick] = useState(0);
+  const [mutatingSpace, setMutatingSpace] = useState(false);
   const [kbStatusFilter, setKbStatusFilter] = useState<'ALL' | KnowledgeBaseStatus>('ALL');
   const [kbPage, setKbPage] = useState(1);
   const [kbPageSize, setKbPageSize] = useState(20);
   const [kbReloadTick, setKbReloadTick] = useState(0);
 
-  // Create KB form state
   const [kbName, setKbName] = useState('');
   const [kbDescription, setKbDescription] = useState('');
   const [kbIdempotencyKey, setKbIdempotencyKey] = useState(() => generateIdempotencyKey());
@@ -92,7 +61,11 @@ export function SpaceDetailPage(): React.ReactElement {
     key: string;
     error: PlatformApiError;
   } | null>(null);
-  const [kbActionNotice, setKbActionNotice] = useState<{ key: string; text: string } | null>(null);
+  const [kbActionNotice, setKbActionNotice] = useState<{
+    key: string;
+    text: string;
+    kbId?: string;
+  } | null>(null);
 
   const requestKey = `${persona}:${spaceId}:${reloadTick}`;
   const kbBaseKey = `${persona}:${spaceId}:${kbStatusFilter}:${kbPage}:${kbPageSize}`;
@@ -162,7 +135,9 @@ export function SpaceDetailPage(): React.ReactElement {
           members,
           error: null,
         });
-        selectSpaceRef.current(space.id);
+        if (space.status === 'ACTIVE') {
+          selectSpaceRef.current(space.id);
+        }
       })
       .catch((err) => {
         if (isAbortError(err) || controller.signal.aborted || mySeq !== seqRef.current) {
@@ -250,7 +225,7 @@ export function SpaceDetailPage(): React.ReactElement {
   const scopedKbError =
     kbActionError && kbActionError.key === requestKey ? kbActionError.error : null;
   const scopedKbNotice =
-    kbActionNotice && kbActionNotice.key === requestKey ? kbActionNotice.text : null;
+    kbActionNotice && kbActionNotice.key === requestKey ? kbActionNotice : null;
 
   const handleCreateKb = useCallback(
     async (e: React.FormEvent<HTMLFormElement>) => {
@@ -279,6 +254,7 @@ export function SpaceDetailPage(): React.ReactElement {
         setKbActionNotice({
           key: keySnapshot,
           text: `已创建知识库「${created.name}」`,
+          kbId: created.id,
         });
         setKbName('');
         setKbDescription('');
@@ -317,8 +293,8 @@ export function SpaceDetailPage(): React.ReactElement {
           key: keySnapshot,
           text:
             updated.status === 'ARCHIVED'
-              ? `已将知识库「${updated.name}」归档（ARCHIVED）`
-              : `已将知识库「${updated.name}」恢复为活跃状态（ACTIVE）`,
+              ? `已归档知识库「${updated.name}」。`
+              : `已恢复知识库「${updated.name}」。`,
         });
         setKbReloadTick((t) => t + 1);
       } catch (err) {
@@ -334,8 +310,44 @@ export function SpaceDetailPage(): React.ReactElement {
     [api, requestKey, mutatingKbId]
   );
 
+  const handleToggleSpaceStatus = useCallback(async () => {
+    if (mutatingSpace || !effective.space || effective.space.type !== 'TEAM') {
+      return;
+    }
+    const targetSpace = effective.space;
+    const nextStatus = targetSpace.status === 'ACTIVE' ? 'ARCHIVED' : 'ACTIVE';
+    const keySnapshot = requestKey;
+    setMutatingSpace(true);
+    setKbActionError(null);
+    setKbActionNotice(null);
+
+    try {
+      const updated = await api.updateSpace(targetSpace.id, { status: nextStatus });
+      if (currentKeyRef.current !== keySnapshot) {
+        return;
+      }
+      setState((prev) => (prev.key === keySnapshot ? { ...prev, space: updated } : prev));
+      setKbActionNotice({
+        key: keySnapshot,
+        text:
+          updated.status === 'ARCHIVED'
+            ? `已归档团队空间「${updated.name}」，侧边栏已隐藏；可前往「所有空间 → 已归档」恢复。`
+            : `已恢复团队空间「${updated.name}」。`,
+      });
+      await refreshActor();
+    } catch (err) {
+      if (!isAbortError(err) && currentKeyRef.current === keySnapshot) {
+        setKbActionError({ key: keySnapshot, error: toPlatformApiError(err) });
+      }
+    } finally {
+      if (currentKeyRef.current === keySnapshot) {
+        setMutatingSpace(false);
+      }
+    }
+  }, [api, effective.space, mutatingSpace, refreshActor, requestKey]);
+
   if (effective.status === 'loading') {
-    return <LoadingSkeleton label="正在加载空间详情与权限上下文..." rows={3} />;
+    return <LoadingSkeleton label="正在加载空间知识库..." rows={3} />;
   }
 
   if (effective.status === 'error' && effective.error) {
@@ -344,7 +356,7 @@ export function SpaceDetailPage(): React.ReactElement {
         <ErrorAlert error={effective.error} onRetry={() => setReloadTick((t) => t + 1)} />
         <div>
           <Link to="/spaces" className={styles.btnSecondary}>
-            返回空间列表
+            返回所有空间
           </Link>
         </div>
       </div>
@@ -358,8 +370,7 @@ export function SpaceDetailPage(): React.ReactElement {
   }
 
   const orgName = space.organizationId
-    ? actorState.data?.organizations.find((o) => o.id === space.organizationId)?.name ??
-      space.organizationId
+    ? actorState.data?.organizations.find((o) => o.id === space.organizationId)?.name ?? '团队组织'
     : null;
 
   const canCreateKb = canWriteSpaceContent(space.role) && space.status === 'ACTIVE';
@@ -373,20 +384,45 @@ export function SpaceDetailPage(): React.ReactElement {
             <h1 className={styles.pageTitle}>{space.name}</h1>
             <SpaceTypeBadge type={space.type} />
             <RoleBadge role={space.role} />
-            <StatusBadge status={space.status} />
+            {space.status !== 'ACTIVE' ? <StatusBadge status={space.status} /> : null}
           </div>
           <p className={styles.pageSubtitle}>
-            空间 UUID: <code className={styles.mono}>{space.id}</code>
+            {orgName ? (
+              <>
+                所属组织：<Link to={`/organizations/${space.organizationId}`}>{orgName}</Link> ·{' '}
+              </>
+            ) : (
+              '个人独立空间 · '
+            )}
+            共 {members.total} 名成员 · 更新于{' '}
+            <span title={space.updatedAt}>{formatFriendlyTime(space.updatedAt)}</span>
           </p>
         </div>
 
         <div className={styles.headerActions}>
-          <Link to="/spaces" className={styles.btnSecondary}>
-            返回空间列表
+          <Link to={`/spaces/${space.id}/sessions`} className={styles.btnPrimary}>
+            开始提问
           </Link>
-          <Link to={`/spaces/${space.id}/members`} className={styles.btnPrimary}>
-            成员与角色管理（{members.total}）
+          <Link to={`/spaces/${space.id}/members`} className={styles.btnSecondary}>
+            成员管理（{members.total}）
           </Link>
+          {space.type === 'TEAM' && canManageSpaceMembers(space.role) ? (
+            <button
+              type="button"
+              className={space.status === 'ACTIVE' ? styles.btnDanger : styles.btnSecondary}
+              disabled={mutatingSpace}
+              data-testid={
+                space.status === 'ACTIVE' ? 'space-detail-archive-btn' : 'space-detail-restore-btn'
+              }
+              onClick={() => void handleToggleSpaceStatus()}
+            >
+              {mutatingSpace
+                ? '处理中...'
+                : space.status === 'ACTIVE'
+                  ? '归档空间'
+                  : '恢复空间'}
+            </button>
+          ) : null}
         </div>
       </div>
 
@@ -396,16 +432,23 @@ export function SpaceDetailPage(): React.ReactElement {
           role="status"
           data-testid="kb-permission-readonly-notice"
         >
-          当前您在此空间的角色为 <strong>{space.role}</strong>。
           {space.role === 'VIEWER'
-            ? 'VIEWER 角色为只读权限，不可创建、编辑或归档知识库及资源（受服务端 RBAC 403 控制）。'
-            : '当前空间已归档，不可创建新知识库。'}
+            ? '你是当前空间的只读成员，仅可浏览知识库与历史回答。'
+            : '当前空间已归档，无法新建或修改知识库。'}
         </div>
       ) : null}
 
       {scopedKbNotice ? (
         <div className={styles.noticeSuccess} role="status">
-          {scopedKbNotice}
+          {scopedKbNotice.text}
+          {scopedKbNotice.kbId ? (
+            <>
+              {' · '}
+              <Link to={`/spaces/${space.id}/knowledge-bases/${scopedKbNotice.kbId}`}>
+                立即进入上传资料 →
+              </Link>
+            </>
+          ) : null}
         </div>
       ) : null}
 
@@ -422,7 +465,7 @@ export function SpaceDetailPage(): React.ReactElement {
                   setKbActionError(null);
                 }}
               >
-                生成新 Idempotency-Key
+                重试提交
               </button>
             ) : undefined
           }
@@ -434,10 +477,10 @@ export function SpaceDetailPage(): React.ReactElement {
           <div className={styles.pageHeader}>
             <div>
               <h2 id="space-kb-directory-heading" className={styles.cardTitle}>
-                空间知识库目录
+                知识库
               </h2>
               <p className={styles.pageSubtitle}>
-                支持管理多元知识来源（文档文件 PDF/DOCX/Markdown/TXT、公开网页、Git 仓库元数据）；不把代码仓库设为唯一来源。
+                支持 PDF、DOCX、Markdown、网页与 Git 代码仓库，进入后可上传或同步资料。
               </p>
             </div>
             <div>
@@ -454,15 +497,15 @@ export function SpaceDetailPage(): React.ReactElement {
                   setKbPage(1);
                 }}
               >
-                <option value="ALL">全部知识库状态</option>
-                <option value="ACTIVE">ACTIVE（活跃）</option>
-                <option value="ARCHIVED">ARCHIVED（已归档）</option>
+                <option value="ALL">全部状态</option>
+                <option value="ACTIVE">使用中</option>
+                <option value="ARCHIVED">已归档</option>
               </select>
             </div>
           </div>
 
           {effectiveKbs.status === 'loading' ? (
-            <LoadingSkeleton label="正在加载空间知识库列表..." rows={2} />
+            <LoadingSkeleton label="正在加载知识库列表..." rows={2} />
           ) : effectiveKbs.status === 'error' && effectiveKbs.error ? (
             <ErrorAlert
               error={effectiveKbs.error}
@@ -470,11 +513,11 @@ export function SpaceDetailPage(): React.ReactElement {
             />
           ) : effectiveKbs.data && effectiveKbs.data.items.length === 0 ? (
             <EmptyState
-              title="当前空间暂无知识库"
+              title="还没有知识库"
               description={
                 canCreateKb
-                  ? '可通过右侧“新建知识库”表单创建第一个知识库，随后上传文档或登记网页/Git 仓库资源。'
-                  : '当前筛选条件下没有知识库记录。'
+                  ? '在右侧创建一个知识库，然后上传文档或导入代码仓库即可开始提问。'
+                  : '当前筛选条件下没有知识库。'
               }
             />
           ) : effectiveKbs.data ? (
@@ -493,17 +536,14 @@ export function SpaceDetailPage(): React.ReactElement {
                             {kb.name}
                           </Link>
                         </h3>
-                        <StatusBadge status={kb.status} />
-                        <span className={styles.itemMeta}>
-                          资源数量：<strong>{kb.resourceCount}</strong>
-                        </span>
+                        {kb.status !== 'ACTIVE' ? <StatusBadge status={kb.status} /> : null}
                       </div>
+                      {kb.description ? (
+                        <p className={styles.itemMeta}>{kb.description}</p>
+                      ) : null}
                       <p className={styles.itemMeta}>
-                        {kb.description ?? '暂无知识库说明'}
-                      </p>
-                      <p className={styles.itemMeta}>
-                        知识库 UUID: <code className={styles.mono}>{kb.id}</code> · 更新时间:{' '}
-                        {kb.updatedAt}
+                        {kb.resourceCount} 份资料 · 更新于{' '}
+                        <span title={kb.updatedAt}>{formatFriendlyTime(kb.updatedAt)}</span>
                       </p>
                     </div>
 
@@ -512,32 +552,36 @@ export function SpaceDetailPage(): React.ReactElement {
                         to={`/spaces/${space.id}/knowledge-bases/${kb.id}`}
                         className={styles.btnPrimary}
                       >
-                        进入知识库与资源
+                        打开知识库
                       </Link>
-                      <button
-                        type="button"
-                        className={styles.btnSecondary}
-                        disabled={!canArchiveKb || mutatingKbId === kb.id}
-                        onClick={() => void handleToggleKbStatus(kb)}
-                      >
-                        {kb.status === 'ACTIVE' ? '归档知识库' : '恢复知识库'}
-                      </button>
+                      {canArchiveKb ? (
+                        <button
+                          type="button"
+                          className={styles.btnSecondary}
+                          disabled={mutatingKbId === kb.id}
+                          onClick={() => void handleToggleKbStatus(kb)}
+                        >
+                          {kb.status === 'ACTIVE' ? '归档' : '恢复'}
+                        </button>
+                      ) : null}
                     </div>
                   </article>
                 ))}
               </div>
 
-              <Pagination
-                page={effectiveKbs.data.page}
-                pageSize={effectiveKbs.data.pageSize}
-                total={effectiveKbs.data.total}
-                onPageChange={setKbPage}
-                onPageSizeChange={(nextSize) => {
-                  setKbPageSize(nextSize);
-                  setKbPage(1);
-                }}
-                ariaLabel="知识库列表分页"
-              />
+              {effectiveKbs.data.total > effectiveKbs.data.pageSize ? (
+                <Pagination
+                  page={effectiveKbs.data.page}
+                  pageSize={effectiveKbs.data.pageSize}
+                  total={effectiveKbs.data.total}
+                  onPageChange={setKbPage}
+                  onPageSizeChange={(nextSize) => {
+                    setKbPageSize(nextSize);
+                    setKbPage(1);
+                  }}
+                  ariaLabel="知识库列表分页"
+                />
+              ) : null}
             </>
           ) : null}
         </section>
@@ -546,9 +590,7 @@ export function SpaceDetailPage(): React.ReactElement {
           <h2 id="create-kb-heading" className={styles.cardTitle}>
             新建知识库
           </h2>
-          <p className={styles.hint}>
-            知识库归属当前空间（<code>{space.name}</code>），创建后可上传文件或登记网页/仓库来源元数据。
-          </p>
+          <p className={styles.hint}>创建后即可上传文档或同步代码仓库。</p>
 
           <form className={styles.form} onSubmit={handleCreateKb}>
             <div className={styles.field}>
@@ -563,7 +605,7 @@ export function SpaceDetailPage(): React.ReactElement {
                 minLength={1}
                 maxLength={120}
                 className={styles.input}
-                placeholder="例如：2026 产品与行业知识库"
+                placeholder="例如：课程笔记、产品文档"
                 value={kbName}
                 disabled={!canCreateKb || creatingKb}
                 onChange={(e) => setKbName(e.target.value)}
@@ -572,7 +614,7 @@ export function SpaceDetailPage(): React.ReactElement {
 
             <div className={styles.field}>
               <label htmlFor="kb-description-input" className={styles.label}>
-                知识库说明（可选）
+                简介（可选）
               </label>
               <textarea
                 id="kb-description-input"
@@ -580,38 +622,43 @@ export function SpaceDetailPage(): React.ReactElement {
                 rows={3}
                 maxLength={2000}
                 className={styles.input}
-                placeholder="简要描述本知识库收录的文档、网页或代码仓库范围..."
+                placeholder="简要说明此知识库存放哪些资料..."
                 value={kbDescription}
                 disabled={!canCreateKb || creatingKb}
                 onChange={(e) => setKbDescription(e.target.value)}
               />
             </div>
 
-            <div className={styles.field}>
-              <label htmlFor="kb-idempotency-key" className={styles.label}>
-                Idempotency-Key（幂等键）
-              </label>
-              <div className={styles.inlineInputRow}>
-                <input
-                  id="kb-idempotency-key"
-                  name="idempotencyKey"
-                  type="text"
-                  maxLength={128}
-                  className={`${styles.input} ${styles.mono}`}
-                  value={kbIdempotencyKey}
-                  disabled={!canCreateKb || creatingKb}
-                  onChange={(e) => setKbIdempotencyKey(e.target.value)}
-                />
-                <button
-                  type="button"
-                  className={styles.btnSecondary}
-                  disabled={!canCreateKb || creatingKb}
-                  onClick={() => setKbIdempotencyKey(generateIdempotencyKey())}
-                >
-                  生成新 Key
-                </button>
+            <details className={styles.advancedOptions}>
+              <summary className={styles.linkBtn}>高级选项</summary>
+              <div className={styles.advancedBody}>
+                <div className={styles.field}>
+                  <label htmlFor="kb-idempotency-key" className={styles.label}>
+                    请求幂等键（Idempotency-Key）
+                  </label>
+                  <div className={styles.inlineInputRow}>
+                    <input
+                      id="kb-idempotency-key"
+                      name="idempotencyKey"
+                      type="text"
+                      maxLength={128}
+                      className={`${styles.input} ${styles.mono}`}
+                      value={kbIdempotencyKey}
+                      disabled={!canCreateKb || creatingKb}
+                      onChange={(e) => setKbIdempotencyKey(e.target.value)}
+                    />
+                    <button
+                      type="button"
+                      className={styles.btnSecondary}
+                      disabled={!canCreateKb || creatingKb}
+                      onClick={() => setKbIdempotencyKey(generateIdempotencyKey())}
+                    >
+                      重新生成
+                    </button>
+                  </div>
+                </div>
               </div>
-            </div>
+            </details>
 
             <button
               type="submit"
@@ -624,96 +671,41 @@ export function SpaceDetailPage(): React.ReactElement {
         </section>
       </div>
 
-      <section className={styles.card} aria-labelledby="space-meta-heading">
-        <h2 id="space-meta-heading" className={styles.cardTitle}>
-          空间基础信息
-        </h2>
-        <dl className={styles.metaList}>
-          <div className={styles.metaItem}>
-            <dt>空间类型</dt>
-            <dd>{space.type}</dd>
-          </div>
-          <div className={styles.metaItem}>
-            <dt>当前角色</dt>
-            <dd>{space.role}</dd>
-          </div>
-          <div className={styles.metaItem}>
-            <dt>所属组织</dt>
-            <dd>
-              {space.organizationId ? (
-                <Link to={`/organizations/${space.organizationId}`}>{orgName}</Link>
-              ) : (
-                '无（个人空间）'
-              )}
-            </dd>
-          </div>
-          <div className={styles.metaItem}>
-            <dt>所有者 ID</dt>
-            <dd className={styles.mono}>{space.ownerUserId}</dd>
-          </div>
-          <div className={styles.metaItem}>
-            <dt>创建时间</dt>
-            <dd>{space.createdAt}</dd>
-          </div>
-          <div className={styles.metaItem}>
-            <dt>更新时间</dt>
-            <dd>{space.updatedAt}</dd>
-          </div>
-        </dl>
-      </section>
-
-      <section className={styles.card} aria-labelledby="space-capabilities-heading">
-        <h2 id="space-capabilities-heading" className={styles.cardTitle}>
-          当前角色权限说明（服务端按 SpaceRole 授权）
-        </h2>
-        <ul className={styles.capabilityList}>
-          {ROLE_CAPABILITIES[space.role].map((item) => (
-            <li key={item} className={styles.capabilityItem}>
-              {item}
-            </li>
-          ))}
-        </ul>
-      </section>
-
       <section className={styles.card} aria-labelledby="space-members-preview-heading">
         <div className={styles.pageHeader}>
           <h2 id="space-members-preview-heading" className={styles.cardTitle}>
-            成员概览（共 {members.total} 人）
+            空间成员（{members.total}）
           </h2>
           <Link to={`/spaces/${space.id}/members`} className={styles.btnSecondary}>
-            管理全部成员
+            管理成员
           </Link>
         </div>
         {members.items.length === 0 ? (
-          <EmptyState title="暂无成员记录" description="该空间目前没有返回成员列表。" />
+          <EmptyState title="暂无成员" description="该空间目前没有返回成员列表。" />
         ) : (
           <ul className={styles.capabilityList}>
             {members.items.map((m) => (
               <li key={m.id} className={styles.capabilityItem}>
-                <strong>{m.displayName}</strong> · {m.role} ({m.status})
+                <div className={styles.itemTitleRow}>
+                  <strong>{m.displayName}</strong>
+                  <RoleBadge role={m.role} />
+                </div>
               </li>
             ))}
           </ul>
         )}
       </section>
 
-      <section className={styles.card} aria-labelledby="space-b06-links-heading">
-        <h2 id="space-b06-links-heading" className={styles.cardTitle}>
-          问答与调查会话 / 任务工作台
-        </h2>
-        <p className={styles.pageSubtitle}>
-          进入当前空间的会话工作台或任务中心发起问答（QNA）与调查（INVESTIGATION）任务，订阅持久 SSE
-          状态流并查看受控结果投影与引用。KnowledgeWeaver 外部协议当前为 <code>NONE/TBD</code>。
-        </p>
-        <div className={styles.itemActions}>
-          <Link to={`/spaces/${space.id}/sessions`} className={styles.btnPrimary}>
-            进入会话工作台
-          </Link>
-          <Link to={`/spaces/${space.id}/tasks`} className={styles.btnSecondary}>
-            查看空间任务与发起任务
-          </Link>
-        </div>
-      </section>
+      <TechnicalDetails
+        title="技术详情"
+        items={[
+          { label: '空间 ID', value: space.id },
+          { label: '所有者 ID', value: space.ownerUserId },
+          { label: '所属组织 ID', value: space.organizationId },
+          { label: '创建时间', value: space.createdAt, copyable: false },
+          { label: '更新时间', value: space.updatedAt, copyable: false },
+        ]}
+      />
     </div>
   );
 }

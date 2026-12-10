@@ -56,6 +56,9 @@ public class TaskResultEntity {
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
+    @Column(name = "tool_traces_json", length = 65536, updatable = false)
+    private String toolTracesJson;
+
     protected TaskResultEntity() {
     }
 
@@ -74,6 +77,40 @@ public class TaskResultEntity {
             String agentContractVersion,
             Instant createdAt
     ) {
+        this(
+                id,
+                taskId,
+                spaceId,
+                resultType,
+                title,
+                summary,
+                statusDetail,
+                unansweredItemsJson,
+                storageRef,
+                executionMode,
+                isMockResult,
+                agentContractVersion,
+                createdAt,
+                null
+        );
+    }
+
+    public TaskResultEntity(
+            UUID id,
+            UUID taskId,
+            UUID spaceId,
+            ResultType resultType,
+            String title,
+            String summary,
+            ResultStatusDetail statusDetail,
+            String unansweredItemsJson,
+            String storageRef,
+            ExecutionMode executionMode,
+            boolean isMockResult,
+            String agentContractVersion,
+            Instant createdAt,
+            String toolTracesJson
+    ) {
         this.id = id;
         this.taskId = taskId;
         this.spaceId = spaceId;
@@ -87,6 +124,7 @@ public class TaskResultEntity {
         this.isMockResult = isMockResult;
         this.agentContractVersion = agentContractVersion;
         this.createdAt = createdAt;
+        this.toolTracesJson = toolTracesJson;
     }
 
     public UUID getId() {
@@ -139,5 +177,9 @@ public class TaskResultEntity {
 
     public Instant getCreatedAt() {
         return createdAt;
+    }
+
+    public String getToolTracesJson() {
+        return toolTracesJson;
     }
 }

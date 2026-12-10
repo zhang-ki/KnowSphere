@@ -294,4 +294,205 @@ describe('B09 Live-Mode Client & Backend JSON/SSE Contract Alignment', () => {
       globalThis.fetch = originalFetch;
     }
   });
+
+  it('aligns live-mode GitHub refresh, revisions, 5-layer diff, inspection proxy, and 13-tool trace DTOs', async () => {
+    const resourceId = '66666666-6666-4666-8666-666666666603';
+    const taskId = '99999999-9999-4999-8999-999999999908';
+    const spaceId = '33333333-3333-4333-8333-333333333302';
+    const kbId = '55555555-5555-4555-8555-555555555501';
+    const now = '2026-12-08T04:00:00Z';
+
+    const originalFetch = globalThis.fetch;
+    const liveFetchSpy = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = input instanceof Request ? input : new Request(input, init);
+      const url = new URL(req.url);
+      const { pathname } = url;
+      const method = req.method;
+
+      if (pathname === `/api/v1/resources/${resourceId}/refresh` && method === 'POST') {
+        return jsonResponse(
+          {
+            resourceId,
+            kwSourceId: 'kw-src-6603',
+            syncStatus: 'SYNCED',
+            changed: true,
+            previousCommitSha: 'a1b2c3d4e5f6',
+            commitSha: 'e4f9a12b88c3',
+            treeSha: '11223344',
+            branch: 'main',
+            tag: null,
+            jobId: 'job-01',
+            jobState: 'succeeded',
+            syncedAt: now,
+          },
+          202
+        );
+      }
+
+      if (pathname === `/api/v1/resources/${resourceId}/revisions` && method === 'GET') {
+        return jsonResponse({
+          resourceId,
+          kwSourceId: 'kw-src-6603',
+          sourceName: 'engine-repo',
+          totalRevisions: 2,
+          offset: 0,
+          limit: 50,
+          hasMore: false,
+          nextOffset: null,
+          currentRevisionId: 'rev-2',
+          revisions: [
+            {
+              revisionId: 'rev-2',
+              sourceId: 'kw-src-6603',
+              originType: 'github',
+              commitSha: 'e4f9a12b88c3',
+              branch: 'main',
+              manifestHash: 'b'.repeat(64),
+              importedAt: now,
+              revisionStatus: 'ready',
+              fileCount: 12,
+              isCurrent: true,
+              generationIds: ['gen-2'],
+              metadata: {},
+            },
+          ],
+        });
+      }
+
+      if (pathname === `/api/v1/resources/${resourceId}/diff` && method === 'POST') {
+        return jsonResponse({
+          resourceId,
+          kwSourceId: 'kw-src-6603',
+          sourceName: 'engine-repo',
+          fromRevisionId: 'rev-1',
+          toRevisionId: 'rev-2',
+          fromCommitSha: 'a1b2c3d4e5f6',
+          toCommitSha: 'e4f9a12b88c3',
+          detailLevel: 'standard',
+          fileCountBefore: 11,
+          fileCountAfter: 12,
+          filesAdded: 1,
+          filesDeleted: 0,
+          filesModified: 1,
+          filesRenamed: 0,
+          fileDiffs: [],
+          textHunks: [],
+          codeChanges: [],
+          callChanges: [],
+          semanticSummary: {
+            functionalChanges: [],
+            structuralChanges: [],
+            dependencyChanges: [],
+            compatibilityRisks: [],
+            narrative: 'Updated conv.py',
+            llmGenerated: false,
+          },
+          impactAnalysis: null,
+          evidenceIds: [],
+        });
+      }
+
+      if (pathname === `/api/v1/resources/${resourceId}/call-graph` && method === 'GET') {
+        expect(url.searchParams.get('symbol')).toBe('Conv2d.forward');
+        return jsonResponse({
+          resourceId,
+          kwSourceId: 'kw-src-6603',
+          symbol: 'Conv2d.forward',
+          resolvedSymbols: ['Conv2d.forward'],
+          direction: 'both',
+          maxDepth: 2,
+          callers: [],
+          callees: [],
+          affectedModules: ['src/engine/conv.py'],
+          evidenceIds: [],
+        });
+      }
+
+      if (pathname === `/api/v1/tasks/${taskId}` && method === 'GET') {
+        return jsonResponse({
+          id: taskId,
+          spaceId,
+          sessionId: null,
+          submittedBy: '11111111-1111-4111-8111-111111111101',
+          operation: 'INVESTIGATION',
+          knowledgeBaseIds: [kbId],
+          input: { question: 'Diff versions?' },
+          status: 'SUCCEEDED',
+          executionMode: 'KNOWLEDGEWEAVER',
+          correlationId: '44444444-4444-4444-8444-444444444408',
+          links: { self: `/api/v1/tasks/${taskId}`, events: `/api/v1/tasks/${taskId}/events` },
+          result: {
+            id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa08',
+            resultType: 'INVESTIGATION_REPORT',
+            title: 'KW Investigation',
+            summary: 'Verified across two revisions.',
+            statusDetail: 'ANSWERED',
+            unansweredItems: [],
+            references: [
+              {
+                id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbb08',
+                referenceType: 'EVIDENCE_SUMMARY',
+                knowledgeBaseId: kbId,
+                resourceId,
+                resourceVersionId: null,
+                displayLabel: 'engine-repo',
+                excerptSummary: 'old code',
+                locatorHint: 'src/engine/conv.py#L25-L27@a1b2c3d4',
+                opaqueRef: 'kw:evidence:gen-1:ev-1',
+                authorizationRequired: true,
+                isHistorical: true,
+                sourceRevisionId: 'rev-1',
+                commitSha: 'a1b2c3d4e5f6',
+              },
+            ],
+            storageRef: null,
+            createdAt: now,
+            toolTraces: [
+              { step: 1, turn: 1, toolName: 'diff_versions', hitCount: 2, newEvidenceCount: 2, elapsedMs: 60 },
+            ],
+          },
+          error: null,
+          createdAt: now,
+          updatedAt: now,
+          finishedAt: now,
+        });
+      }
+
+      return jsonResponse({ error: { code: 'NOT_FOUND', message: 'not mocked', requestId: 'req', details: [] } }, 404);
+    });
+
+    globalThis.fetch = liveFetchSpy as typeof globalThis.fetch;
+    try {
+      const config = {
+        mode: 'live' as const,
+        baseUrl: 'http://localhost:8080',
+        getLiveBearerToken: () => 'live-token',
+      };
+      const api = new PlatformApi(createPlatformClient(config), {
+        rawFetch: createFetchAdapter(config),
+        baseUrl: 'http://localhost:8080',
+      });
+
+      const refreshed = await api.refreshResource(resourceId, { refKind: 'branch', refName: 'main' });
+      expect(refreshed.syncStatus).toBe('SYNCED');
+      expect(refreshed.changed).toBe(true);
+
+      const revs = await api.listResourceRevisions(resourceId);
+      expect(revs.totalRevisions).toBe(2);
+      expect(revs.revisions[0]?.isCurrent).toBe(true);
+
+      const diff = await api.diffResourceVersions(resourceId, { detailLevel: 'standard', includeImpact: true });
+      expect(diff.semanticSummary.narrative).toBe('Updated conv.py');
+
+      const cg = await api.traceResourceCallGraph(resourceId, { symbol: 'Conv2d.forward' });
+      expect(cg.affectedModules).toContain('src/engine/conv.py');
+
+      const task = await api.getTask(taskId);
+      expect(task.result?.toolTraces?.[0]?.toolName).toBe('diff_versions');
+      expect(task.result?.references[0]?.isHistorical).toBe(true);
+      expect(task.result?.references[0]?.commitSha).toBe('a1b2c3d4e5f6');
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
 });

@@ -5,7 +5,6 @@ import com.knowsphere.identity.ActorPrincipal;
 import com.knowsphere.knowledgebase.KnowledgeBaseEntity;
 import com.knowsphere.knowledgebase.KnowledgeBaseRepository;
 import com.knowsphere.knowledgebase.KnowledgeBaseService;
-import com.knowsphere.knowledgebase.KnowledgeBaseStatus;
 import com.knowsphere.messaging.OutboxRelayService;
 import com.knowsphere.outbox.OutboxService;
 import com.knowsphere.shared.ApiException;
@@ -16,17 +15,20 @@ import com.knowsphere.shared.PageResponse;
 import com.knowsphere.shared.PaginationParams;
 import com.knowsphere.shared.RequestCorrelation;
 import com.knowsphere.space.SpaceAuthorizationService;
-import com.knowsphere.space.SpaceStatus;
 import com.knowsphere.storage.ObjectStorageKeyGenerator;
 import com.knowsphere.storage.ObjectStoragePort;
 import com.knowsphere.storage.StoredObjectContent;
 import com.knowsphere.storage.StoredObjectMetadata;
+import com.knowsphere.task.ExecutionMode;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -47,7 +49,7 @@ import org.springframework.web.multipart.MultipartFile;
 public class ResourceService {
 
     private static final Logger log = LoggerFactory.getLogger(ResourceService.class);
-    private static final String REGISTRATION_MODE_METADATA_ONLY = "METADATA_ONLY";
+    private static final Set<String> VALID_GIT_REF_KINDS = Set.of("branch", "tag", "commit");
 
     private final ResourceRepository resourceRepository;
     private final ResourceVersionRepository resourceVersionRepository;
@@ -62,35 +64,8 @@ public class ResourceService {
     private final OutboxService outboxService;
     private final OutboxRelayService outboxRelayService;
     private final AgentPort agentPort;
-
-    public ResourceService(
-            ResourceRepository resourceRepository,
-            ResourceVersionRepository resourceVersionRepository,
-            ResourceQueryRepository resourceQueryRepository,
-            KnowledgeBaseRepository knowledgeBaseRepository,
-            KnowledgeBaseService knowledgeBaseService,
-            SpaceAuthorizationService spaceAuthorizationService,
-            ObjectStoragePort objectStoragePort,
-            ResourceUploadValidator uploadValidator,
-            IdempotencyService idempotencyService,
-            AuditService auditService
-    ) {
-        this(
-                resourceRepository,
-                resourceVersionRepository,
-                resourceQueryRepository,
-                knowledgeBaseRepository,
-                knowledgeBaseService,
-                spaceAuthorizationService,
-                objectStoragePort,
-                uploadValidator,
-                idempotencyService,
-                auditService,
-                null,
-                null,
-                null
-        );
-    }
+    private final PublicWebPageFetcher webPageFetcher;
+    private final ResourceSyncStateService resourceSyncStateService;
 
     @Autowired
     public ResourceService(
@@ -106,7 +81,9 @@ public class ResourceService {
             AuditService auditService,
             ObjectProvider<OutboxService> outboxServiceProvider,
             ObjectProvider<OutboxRelayService> outboxRelayServiceProvider,
-            ObjectProvider<AgentPort> agentPortProvider
+            ObjectProvider<AgentPort> agentPortProvider,
+            PublicWebPageFetcher webPageFetcher,
+            ObjectProvider<ResourceSyncStateService> resourceSyncStateServiceProvider
     ) {
         this.resourceRepository = resourceRepository;
         this.resourceVersionRepository = resourceVersionRepository;
@@ -121,6 +98,10 @@ public class ResourceService {
         this.outboxService = outboxServiceProvider == null ? null : outboxServiceProvider.getIfAvailable();
         this.outboxRelayService = outboxRelayServiceProvider == null ? null : outboxRelayServiceProvider.getIfAvailable();
         this.agentPort = agentPortProvider == null ? null : agentPortProvider.getIfAvailable();
+        this.webPageFetcher = webPageFetcher;
+        this.resourceSyncStateService = resourceSyncStateServiceProvider == null
+                ? null
+                : resourceSyncStateServiceProvider.getIfAvailable();
     }
 
     @Transactional(readOnly = true)
@@ -165,7 +146,10 @@ public class ResourceService {
                         rawRequest.type() == RegisterableResourceType.WEB_PAGE ? validatedSource.sourceUri() : null,
                         rawRequest.type() == RegisterableResourceType.GIT_REPOSITORY ? validatedSource.sourceUri() : null,
                         validatedSource.branch(),
-                        validatedSource.revisionHint()
+                        validatedSource.revisionHint(),
+                        validatedSource.refKind(),
+                        validatedSource.refName(),
+                        validatedSource.isPrivate()
                 )
         );
 
@@ -228,16 +212,87 @@ public class ResourceService {
                 idempotencyPayload,
                 HttpStatus.CREATED,
                 ResourceResponse.class,
-                () -> uploadFileInternal(
+                () -> storeVersion(
                         actor,
                         knowledgeBaseId,
-                        file,
+                        file::getInputStream,
                         targetResourceId,
                         explicitDisplayName,
                         effectiveNewDisplayName,
                         sourceRevision,
-                        validated
+                        validated,
+                        null
                 )
+        );
+    }
+
+    public ResponseEntity<ResourceResponse> importWebPage(
+            ActorPrincipal actor,
+            UUID knowledgeBaseId,
+            WebPageImportRequest request,
+            String idempotencyKey
+    ) {
+        knowledgeBaseService.requireResourceWritableKnowledgeBase(knowledgeBaseId, actor.userId());
+        if (!isKnowledgeWeaverMode() || outboxService == null) {
+            throw ApiException.invalidState("网页正文导入需要启用知识索引服务。你仍可以仅保存链接。");
+        }
+        String url;
+        String displayName;
+        AgentSyncStatus preflightReimportSyncStatus = null;
+        boolean preflightExistingImportedWeb = false;
+        UUID preflightSpaceId = null;
+        if (request.resourceId() == null) {
+            url = ResourceUrlValidator.validateWebPageUrl(request.url());
+            displayName = normalizeDisplayName(request.displayName(), false);
+        } else {
+            if (request.url() != null || request.displayName() != null) {
+                throw ApiException.invalidArgument("导入或更新已有网页时将沿用原来的网址和名称。");
+            }
+            ResourceEntity resource = requireReadableResourceEntity(request.resourceId(), actor.userId());
+            if (!resource.getKnowledgeBaseId().equals(knowledgeBaseId)) {
+                throw ApiException.notFound("目标资源不存在或当前不可见");
+            }
+            requireWebImportTarget(resource);
+            preflightReimportSyncStatus = resource.getAgentSyncStatus();
+            preflightExistingImportedWeb = resource.isImportedWebPage();
+            preflightSpaceId = resource.getSpaceId();
+            url = resource.getSourceUri();
+            displayName = null;
+        }
+
+        AgentSyncStatus reimportSyncStatus = preflightReimportSyncStatus;
+        boolean existingImportedWeb = preflightExistingImportedWeb;
+        UUID existingSpaceId = preflightSpaceId;
+        return idempotencyService.executePrepared(
+                actor.userId(), "POST", "/api/v1/knowledge-bases/" + knowledgeBaseId + "/resources/web-import",
+                idempotencyKey, new WebPageImportRequest(url, displayName, request.resourceId()),
+                request.resourceId() == null ? HttpStatus.CREATED : HttpStatus.OK, ResourceResponse.class,
+                () -> {
+                    if (existingImportedWeb && reimportSyncStatus == AgentSyncStatus.SYNC_PENDING) {
+                        throw ApiException.conflict("网页正在建立索引，请等待完成后再重新导入。");
+                    }
+                    PublicWebPageFetcher.WebSnapshot snapshot;
+                    try {
+                        snapshot = webPageFetcher.fetch(url);
+                    } catch (ApiException ex) {
+                        if (existingImportedWeb && resourceSyncStateService != null && existingSpaceId != null) {
+                            resourceSyncStateService.recordWebUpdateFetchFailure(
+                                    request.resourceId(), existingSpaceId, ex.getMessage(), Instant.now());
+                        }
+                        throw ex;
+                    }
+                    byte[] content = snapshot.content();
+                    String title = snapshot.title().replaceAll("[\\p{Cc}\\s]+", " ").strip();
+                    String name = displayName == null ? title.substring(0, Math.min(200, title.length())) : displayName;
+                    if (name.isBlank()) {
+                        name = java.net.URI.create(url).getHost();
+                    }
+                    var validated = new ResourceUploadValidator.ValidatedUpload(
+                            "web-page.html", "text/html", content.length, uploadValidator.checksum(content));
+                    return new PreparedWebImport(content, name, validated);
+                },
+                prepared -> storeVersion(actor, knowledgeBaseId, () -> new ByteArrayInputStream(prepared.content()),
+                        request.resourceId(), null, prepared.displayName(), null, prepared.validated(), url)
         );
     }
 
@@ -286,7 +341,7 @@ public class ResourceService {
 
         ResourceStatus targetStatus = request.status() == null ? null : request.status().toResourceStatus();
         if (targetStatus != null) {
-            validateResourceStatusTransition(lockedResource.getType(), targetStatus);
+            validateResourceStatusTransition(lockedResource, targetStatus);
         }
 
         if (lockedResource.getStatus() == ResourceStatus.ARCHIVED
@@ -393,7 +448,7 @@ public class ResourceService {
             UUID versionId
     ) {
         ResourceEntity resource = requireReadableResourceEntity(resourceId, actor.userId());
-        if (resource.getType() != ResourceType.FILE) {
+        if (!resource.hasVersionedContent()) {
             throw ApiException.invalidState(
                     "仅文件类型资源支持读取对象内容",
                     List.of(new ErrorDetail("type", "NOT_A_FILE_RESOURCE", "FILE_CONTENT_UNAVAILABLE", "网页或仓库登记不包含平台存储文件"))
@@ -452,7 +507,7 @@ public class ResourceService {
         ResourceEntity resource = resourceRepository.findById(resourceId)
                 .filter(r -> r.getSpaceId().equals(spaceId))
                 .orElseThrow(() -> ApiException.notFound("请求的资源不存在或不属于指定空间"));
-        if (resource.getType() != ResourceType.FILE || resource.getStatus() == ResourceStatus.DELETED) {
+        if (!resource.hasVersionedContent() || resource.getStatus() == ResourceStatus.DELETED) {
             throw ApiException.notFound("请求的资源不可用于内容同步");
         }
         ResourceVersionEntity version = resourceVersionRepository.findById(versionId)
@@ -493,6 +548,14 @@ public class ResourceService {
 
         Instant now = Instant.now();
         UUID resourceId = UUID.randomUUID();
+        boolean kwGitSync = isKnowledgeWeaverMode() && type == RegisterableResourceType.GIT_REPOSITORY;
+        String registrationMode = kwGitSync
+                ? ResourceEntity.REGISTRATION_MODE_KW_SYNCED
+                : ResourceEntity.REGISTRATION_MODE_METADATA_ONLY;
+        AgentSyncStatus initialSyncStatus = kwGitSync
+                ? AgentSyncStatus.SYNC_PENDING
+                : AgentSyncStatus.NOT_APPLICABLE;
+
         ResourceEntity entity = new ResourceEntity(
                 resourceId,
                 kb.getId(),
@@ -502,9 +565,15 @@ public class ResourceService {
                 source.sourceUri(),
                 source.branch(),
                 source.revisionHint(),
-                REGISTRATION_MODE_METADATA_ONLY,
+                source.refKind(),
+                source.refName(),
+                source.isPrivate(),
+                null,
+                null,
+                null,
+                registrationMode,
                 ResourceStatus.REGISTERED,
-                AgentSyncStatus.NOT_APPLICABLE,
+                initialSyncStatus,
                 null,
                 actor.userId(),
                 now,
@@ -527,18 +596,23 @@ public class ResourceService {
                 )
         );
 
+        if (kwGitSync) {
+            enqueueExternalGitRepositorySyncIfEnabled(kb, entity);
+        }
+
         return ResourceResponse.from(entity, null);
     }
 
-    private ResourceResponse uploadFileInternal(
+    private ResourceResponse storeVersion(
             ActorPrincipal actor,
             UUID knowledgeBaseId,
-            MultipartFile file,
+            UploadContent content,
             UUID targetResourceId,
             String explicitDisplayName,
             String effectiveNewDisplayName,
             String sourceRevision,
-            ResourceUploadValidator.ValidatedUpload validated
+            ResourceUploadValidator.ValidatedUpload validated,
+            String webUrl
     ) {
         KnowledgeBaseEntity kb = knowledgeBaseRepository.findByIdForUpdate(knowledgeBaseId)
                 .orElseThrow(() -> ApiException.notFound("请求的知识库不存在或当前不可见"));
@@ -554,18 +628,21 @@ public class ResourceService {
 
         if (isNewResource) {
             UUID newResourceId = UUID.randomUUID();
+            AgentSyncStatus fileSyncStatus = isKnowledgeWeaverMode()
+                    ? AgentSyncStatus.SYNC_PENDING
+                    : AgentSyncStatus.SYNC_PENDING_CONTRACT;
             resource = new ResourceEntity(
                     newResourceId,
                     kb.getId(),
                     kb.getSpaceId(),
-                    ResourceType.FILE,
+                    webUrl == null ? ResourceType.FILE : ResourceType.WEB_PAGE,
                     effectiveNewDisplayName,
+                    webUrl,
                     null,
                     null,
-                    null,
-                    null,
+                    webUrl == null ? null : ResourceEntity.REGISTRATION_MODE_KW_SYNCED,
                     ResourceStatus.STORED,
-                    AgentSyncStatus.SYNC_PENDING_CONTRACT,
+                    fileSyncStatus,
                     null,
                     actor.userId(),
                     now,
@@ -581,7 +658,38 @@ public class ResourceService {
             if (!resource.getKnowledgeBaseId().equals(knowledgeBaseId)) {
                 throw ApiException.notFound("目标资源不存在或当前不可见");
             }
-            requireMutableFileResourceForAppend(resource);
+            if (webUrl == null) {
+                requireMutableFileResourceForAppend(resource);
+                requireCompatibleAppendFormat(resource, validated);
+                if (isKnowledgeWeaverMode()) {
+                    resource.markSyncPending(resource.getExternalSourceId(), null, null, now);
+                }
+            } else {
+                requireWebImportTarget(resource);
+                if (resource.isBookmarkWebPage()) {
+                    resource.promoteBookmarkToImportedWebPage(now);
+                } else {
+                    if (resource.getAgentSyncStatus() == AgentSyncStatus.SYNC_PENDING) {
+                        throw ApiException.conflict("网页正在建立索引，请等待完成后再重新导入。");
+                    }
+                    ResourceVersionEntity latest = resourceVersionRepository.findById(resource.getLatestVersionId())
+                            .orElseThrow(() -> ApiException.invalidState("网页尚无可更新的版本。"));
+                    if (latest.getChecksumSha256().equals(validated.checksumSha256())) {
+                        if (resource.getAgentSyncStatus() == AgentSyncStatus.SYNCED) {
+                            return ResourceResponse.from(resource, latest);
+                        }
+                        if (isKnowledgeWeaverMode()) {
+                            resource.markSyncPending(resource.getExternalSourceId(), null, null, now);
+                            resourceRepository.saveAndFlush(resource);
+                            enqueueExternalResourceSyncIfEnabled(kb, resource, latest);
+                        }
+                        return ResourceResponse.from(resource, latest);
+                    }
+                    if (isKnowledgeWeaverMode()) {
+                        resource.markSyncPending(resource.getExternalSourceId(), null, null, now);
+                    }
+                }
+            }
             versionNo = resourceVersionRepository.findMaxVersionNo(resource.getId()) + 1;
         }
 
@@ -595,7 +703,7 @@ public class ResourceService {
         );
 
         StoredObjectMetadata stored;
-        try (InputStream contentStream = file.getInputStream()) {
+        try (InputStream contentStream = content.open()) {
             stored = objectStoragePort.putObject(
                     objectKey,
                     contentStream,
@@ -655,12 +763,66 @@ public class ResourceService {
         return ResourceResponse.from(resource, version);
     }
 
+    private boolean isKnowledgeWeaverMode() {
+        return agentPort != null && agentPort.executionMode() == ExecutionMode.KNOWLEDGEWEAVER;
+    }
+
+    /**
+     * Triggers an async KnowledgeWeaver backfill/re-sync for an already-stored {@code FILE}
+     * resource (such as legacy {@code SYNC_PENDING_CONTRACT} or {@code SYNC_FAILED} uploads)
+     * without requiring the user to re-upload the file bytes.
+     */
+    @Transactional
+    public ResourceVersionEntity triggerStoredFileSync(
+            ActorPrincipal actor,
+            KnowledgeBaseEntity kb,
+            ResourceEntity resource
+    ) {
+        if (resource.getType() != ResourceType.FILE || resource.getStatus() != ResourceStatus.STORED) {
+            throw ApiException.invalidState("仅活跃状态的已存储文件资源支持发起索引同步。");
+        }
+        if (!isKnowledgeWeaverMode() || outboxService == null) {
+            throw ApiException.invalidState("需要启用知识索引服务后才可同步文件索引。");
+        }
+        if (resource.getAgentSyncStatus() == AgentSyncStatus.SYNC_PENDING) {
+            throw ApiException.conflict("该文件正在建立索引，请等待同步完成。");
+        }
+        UUID latestVersionId = resource.getLatestVersionId();
+        if (latestVersionId == null) {
+            throw ApiException.invalidState("该文件缺少可同步的存储版本，请重新上传。");
+        }
+        ResourceVersionEntity latestVersion = resourceVersionRepository.findById(latestVersionId)
+                .filter(v -> v.getResourceId().equals(resource.getId()))
+                .filter(v -> v.getStatus() == ResourceVersionStatus.STORED)
+                .orElseThrow(() -> ApiException.invalidState("该文件最新版本尚未就绪，无法发起同步。"));
+
+        Instant now = Instant.now();
+        resource.markSyncPending(resource.getExternalSourceId(), null, null, now);
+        resourceRepository.saveAndFlush(resource);
+
+        auditService.record(
+                actor.userId(),
+                "RESOURCE_FILE_SYNC_TRIGGERED",
+                "RESOURCE",
+                resource.getId(),
+                kb.getSpaceId(),
+                Map.of(
+                        "knowledgeBaseId", kb.getId().toString(),
+                        "versionId", latestVersion.getId().toString(),
+                        "versionNo", latestVersion.getVersionNo()
+                )
+        );
+
+        enqueueExternalResourceSyncIfEnabled(kb, resource, latestVersion);
+        return latestVersion;
+    }
+
     private void enqueueExternalResourceSyncIfEnabled(
             KnowledgeBaseEntity kb,
             ResourceEntity resource,
             ResourceVersionEntity version
     ) {
-        if (outboxService == null || agentPort == null || agentPort.isMockMode()) {
+        if (outboxService == null || !isKnowledgeWeaverMode()) {
             return;
         }
         String payloadRef = "/api/v1/internal/spaces/" + kb.getSpaceId()
@@ -670,6 +832,9 @@ public class ResourceService {
         Map<String, Object> syncPayload = new LinkedHashMap<>();
         syncPayload.put("resourceId", resource.getId().toString());
         syncPayload.put("versionId", version.getId().toString());
+        if (resource.isImportedWebPage()) {
+            syncPayload.put("resourceType", ResourceType.WEB_PAGE.name());
+        }
         syncPayload.put("versionNo", version.getVersionNo());
         syncPayload.put("knowledgeBaseId", kb.getId().toString());
         syncPayload.put("spaceId", kb.getSpaceId().toString());
@@ -688,26 +853,52 @@ public class ResourceService {
                 payloadRef,
                 syncPayload
         );
+        triggerOutboxRelayAfterCommit();
+    }
 
-        if (outboxRelayService != null && TransactionSynchronizationManager.isSynchronizationActive()) {
-            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-                @Override
-                public void afterCommit() {
-                    try {
-                        outboxRelayService.runOnce();
-                    } catch (RuntimeException ignored) {
-                        // Scheduled RelayTicker retries PENDING outbox records automatically.
-                    }
-                }
-            });
+    private void enqueueExternalGitRepositorySyncIfEnabled(
+            KnowledgeBaseEntity kb,
+            ResourceEntity resource
+    ) {
+        if (outboxService == null || !isKnowledgeWeaverMode()) {
+            return;
         }
+        Map<String, Object> syncPayload = new LinkedHashMap<>();
+        syncPayload.put("resourceId", resource.getId().toString());
+        syncPayload.put("knowledgeBaseId", kb.getId().toString());
+        syncPayload.put("spaceId", kb.getSpaceId().toString());
+        syncPayload.put("displayName", resource.getDisplayName());
+        syncPayload.put("repoUrl", resource.getSourceUri());
+        if (resource.getSourceRefKind() != null) {
+            syncPayload.put("refKind", resource.getSourceRefKind());
+        } else if (resource.getSourceBranch() != null) {
+            syncPayload.put("refKind", "branch");
+        }
+        String effectiveRefName = resource.getSourceRefName() != null
+                ? resource.getSourceRefName()
+                : (resource.getSourceBranch() != null ? resource.getSourceBranch() : resource.getSourceRevisionHint());
+        if (effectiveRefName != null) {
+            syncPayload.put("refName", effectiveRefName);
+        }
+        syncPayload.put("kind", "python_repo");
+        syncPayload.put("isPrivate", Boolean.TRUE.equals(resource.getSourceIsPrivate()));
+
+        outboxService.enqueueInTransaction(
+                "RESOURCE",
+                resource.getId(),
+                kb.getSpaceId(),
+                "GIT_REPOSITORY_SYNC",
+                UUID.randomUUID(),
+                "",
+                syncPayload
+        );
+        triggerOutboxRelayAfterCommit();
     }
 
     private void enqueueExternalResourceDeleteIfEnabled(ResourceEntity resource) {
         if (outboxService == null
-                || agentPort == null
-                || agentPort.isMockMode()
-                || resource.getType() != ResourceType.FILE) {
+                || !isKnowledgeWeaverMode()
+                || (!resource.hasVersionedContent() && resource.getType() != ResourceType.GIT_REPOSITORY)) {
             return;
         }
         Map<String, Object> deletePayload = new LinkedHashMap<>();
@@ -715,6 +906,9 @@ public class ResourceService {
         deletePayload.put("knowledgeBaseId", resource.getKnowledgeBaseId().toString());
         deletePayload.put("spaceId", resource.getSpaceId().toString());
         deletePayload.put("displayName", resource.getDisplayName());
+        if (resource.getExternalSourceId() != null && !resource.getExternalSourceId().isBlank()) {
+            deletePayload.put("kwSourceId", resource.getExternalSourceId());
+        }
 
         outboxService.enqueueInTransaction(
                 "RESOURCE",
@@ -725,7 +919,10 @@ public class ResourceService {
                 "",
                 deletePayload
         );
+        triggerOutboxRelayAfterCommit();
+    }
 
+    private void triggerOutboxRelayAfterCommit() {
         if (outboxRelayService != null && TransactionSynchronizationManager.isSynchronizationActive()) {
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
                 @Override
@@ -772,11 +969,48 @@ public class ResourceService {
         });
     }
 
-    private ResourceEntity requireReadableResourceEntity(UUID resourceId, UUID userId) {
+    public ResourceEntity requireReadableResourceEntity(UUID resourceId, UUID userId) {
         ResourceEntity resource = resourceRepository.findById(resourceId)
                 .orElseThrow(() -> ApiException.notFound("请求的资源不存在或当前不可见"));
         spaceAuthorizationService.requireMember(resource.getSpaceId(), userId);
         return resource;
+    }
+
+    private void requireCompatibleAppendFormat(
+            ResourceEntity resource,
+            ResourceUploadValidator.ValidatedUpload incoming
+    ) {
+        if (resource.getLatestVersionId() == null) {
+            return;
+        }
+        ResourceVersionEntity existingVersion = resourceVersionRepository.findById(resource.getLatestVersionId())
+                .orElse(null);
+        if (existingVersion == null) {
+            return;
+        }
+        String existingFamily = uploadValidator.resolveVersionFormatFamily(
+                existingVersion.getFileName(),
+                existingVersion.getMediaType()
+        );
+        String incomingFamily = uploadValidator.resolveVersionFormatFamily(
+                incoming.fileName(),
+                incoming.mediaType()
+        );
+        if (existingFamily != null && incomingFamily != null && !existingFamily.equals(incomingFamily)) {
+            throw ApiException.invalidState(
+                    "追加新版本必须保持与原资源兼容的文件格式（原格式组："
+                            + existingFamily
+                            + "，新文件格式组："
+                            + incomingFamily
+                            + "）；不同格式请作为新资源上传",
+                    List.of(new ErrorDetail(
+                            "file",
+                            "INCOMPATIBLE_VERSION_FORMAT",
+                            "CROSS_FORMAT_VERSION_APPEND_FORBIDDEN",
+                            "同一文件资源追加版本不支持跨格式切换，以保证历史版本连续可对比"
+                    ))
+            );
+        }
     }
 
     private void requireMutableFileResourceForAppend(ResourceEntity resource) {
@@ -797,21 +1031,28 @@ public class ResourceService {
         }
     }
 
-    private void validateResourceStatusTransition(ResourceType type, ResourceStatus targetStatus) {
+    private void requireWebImportTarget(ResourceEntity resource) {
+        boolean activeImportedWeb = resource.isImportedWebPage() && resource.getStatus() == ResourceStatus.STORED;
+        boolean activeBookmark = resource.isBookmarkWebPage() && resource.getStatus() == ResourceStatus.REGISTERED;
+        if (!activeImportedWeb && !activeBookmark) {
+            throw ApiException.invalidState("仅可对活跃状态的网页或网页书签导入正文。");
+        }
+    }
+
+    private void validateResourceStatusTransition(ResourceEntity resource, ResourceStatus targetStatus) {
         if (targetStatus == ResourceStatus.ARCHIVED) {
             return;
         }
-        if (type == ResourceType.FILE && targetStatus != ResourceStatus.STORED) {
+        if (resource.hasVersionedContent() && targetStatus != ResourceStatus.STORED) {
             throw ApiException.invalidState(
-                    "FILE 类型资源仅可恢复为 STORED 状态或归档为 ARCHIVED",
-                    List.of(new ErrorDetail("status", "INVALID_TRANSITION", "INVALID_RESOURCE_STATUS_TRANSITION", "FILE 资源不允许转为 REGISTERED"))
+                    "包含版本内容的资料（文件或已导入网页）仅可恢复为 STORED 状态或归档为 ARCHIVED",
+                    List.of(new ErrorDetail("status", "INVALID_TRANSITION", "INVALID_RESOURCE_STATUS_TRANSITION", "含版本内容的资料不允许转为 REGISTERED"))
             );
         }
-        if ((type == ResourceType.WEB_PAGE || type == ResourceType.GIT_REPOSITORY)
-                && targetStatus != ResourceStatus.REGISTERED) {
+        if (!resource.hasVersionedContent() && targetStatus != ResourceStatus.REGISTERED) {
             throw ApiException.invalidState(
                     "登记型资源仅可恢复为 REGISTERED 状态或归档为 ARCHIVED",
-                    List.of(new ErrorDetail("status", "INVALID_TRANSITION", "INVALID_RESOURCE_STATUS_TRANSITION", "非文件资源不允许转为 STORED"))
+                    List.of(new ErrorDetail("status", "INVALID_TRANSITION", "INVALID_RESOURCE_STATUS_TRANSITION", "登记型资源不允许转为 STORED"))
             );
         }
     }
@@ -828,16 +1069,24 @@ public class ResourceService {
         }
         return switch (type) {
             case WEB_PAGE -> {
-                if (source.repositoryUrl() != null || source.branch() != null || source.revisionHint() != null) {
+                if (source.repositoryUrl() != null
+                        || source.branch() != null
+                        || source.revisionHint() != null
+                        || source.refKind() != null
+                        || source.refName() != null
+                        || source.isPrivate() != null) {
                     throw ApiException.invalidArgument(
                             "WEB_PAGE 资源不允许提供 Git 仓库专属字段",
                             List.of(new ErrorDetail("source", "INVALID_COMBINATION", "UNEXPECTED_GIT_SOURCE_FIELDS", "WEB_PAGE 仅接受 source.url"))
                     );
                 }
                 String cleanUrl = ResourceUrlValidator.validateWebPageUrl(source.url());
-                yield new NormalizedSource(cleanUrl, null, null);
+                yield new NormalizedSource(cleanUrl, null, null, null, null, null);
             }
             case GIT_REPOSITORY -> {
+                if (Boolean.TRUE.equals(source.isPrivate())) {
+                    throw ApiException.invalidArgument("当前仅支持导入公开 GitHub 仓库。");
+                }
                 if (source.url() != null) {
                     throw ApiException.invalidArgument(
                             "GIT_REPOSITORY 资源不允许提供 source.url 字段",
@@ -847,7 +1096,15 @@ public class ResourceService {
                 String cleanRepoUrl = ResourceUrlValidator.validateGitRepositoryUrl(source.repositoryUrl());
                 String branch = normalizeOptionalToken(source.branch(), "source.branch", 128);
                 String revisionHint = normalizeOptionalToken(source.revisionHint(), "source.revisionHint", 128);
-                yield new NormalizedSource(cleanRepoUrl, branch, revisionHint);
+                String refKind = normalizeOptionalRefKind(source.refKind(), "source.refKind");
+                String refName = normalizeOptionalToken(source.refName(), "source.refName", 256);
+                if (refKind != null && refName == null) {
+                    refName = "branch".equals(refKind) ? branch : revisionHint;
+                }
+                if (branch == null && refName != null && (refKind == null || "branch".equals(refKind)) && refName.length() <= 128) {
+                    branch = refName;
+                }
+                yield new NormalizedSource(cleanRepoUrl, branch, revisionHint, refKind, refName, source.isPrivate());
             }
         };
     }
@@ -902,6 +1159,21 @@ public class ResourceService {
         return trimmed;
     }
 
+    private String normalizeOptionalRefKind(String rawRefKind, String fieldName) {
+        String token = normalizeOptionalToken(rawRefKind, fieldName, 32);
+        if (token == null) {
+            return null;
+        }
+        String normalized = token.toLowerCase(Locale.ROOT);
+        if (!VALID_GIT_REF_KINDS.contains(normalized)) {
+            throw ApiException.invalidArgument(
+                    fieldName + " 仅支持 branch、tag 或 commit",
+                    List.of(new ErrorDetail(fieldName, "INVALID_VALUE", "INVALID_REF_KIND", "引用类型必须为 branch、tag 或 commit"))
+            );
+        }
+        return normalized;
+    }
+
     private String resolveResourceUpdateAuditAction(ResourceStatus previous, ResourceStatus current) {
         if (previous != ResourceStatus.ARCHIVED && current == ResourceStatus.ARCHIVED) {
             return "RESOURCE_ARCHIVED";
@@ -924,7 +1196,14 @@ public class ResourceService {
         );
     }
 
-    private record NormalizedSource(String sourceUri, String branch, String revisionHint) {
+    private record NormalizedSource(
+            String sourceUri,
+            String branch,
+            String revisionHint,
+            String refKind,
+            String refName,
+            Boolean isPrivate
+    ) {
     }
 
     private record UploadIdempotencyPayload(
@@ -937,5 +1216,17 @@ public class ResourceService {
             long sizeBytes,
             String checksumSha256
     ) {
+    }
+
+    private record PreparedWebImport(
+            byte[] content,
+            String displayName,
+            ResourceUploadValidator.ValidatedUpload validated
+    ) {
+    }
+
+    @FunctionalInterface
+    private interface UploadContent {
+        InputStream open() throws IOException;
     }
 }

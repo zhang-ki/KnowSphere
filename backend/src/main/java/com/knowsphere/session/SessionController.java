@@ -6,6 +6,7 @@ import com.knowsphere.shared.PageResponse;
 import java.util.UUID;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -74,5 +75,14 @@ public class SessionController {
     public SessionResponse getSession(@PathVariable("sessionId") UUID sessionId) {
         ActorPrincipal actor = currentActorService.requireCurrentActor();
         return sessionService.getSession(actor, sessionId);
+    }
+
+    @PatchMapping("/sessions/{sessionId}")
+    public SessionResponse updateSession(
+            @PathVariable("sessionId") UUID sessionId,
+            @RequestBody UpdateSessionRequest request
+    ) {
+        ActorPrincipal actor = currentActorService.requireCurrentActor();
+        return sessionService.updateSession(actor, sessionId, request);
     }
 }

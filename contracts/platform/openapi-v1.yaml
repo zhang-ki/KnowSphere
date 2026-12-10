@@ -5,18 +5,18 @@ info:
   x-contract-label: KS-PLATFORM-API-v1.0-DRAFT
   x-platform-boundary: >
     KnowSphere internal platform REST/SSE API for Web frontend and Spring Boot
-    modular monolith integration only. This specification is NOT a KnowledgeWeaver
-    Agent protocol (KnowledgeWeaver external contract status is NONE/TBD).
+    modular monolith integration only. External agent integration is governed
+    separately by contracts/knowledgeweaver/kw-external-v1.md (CONFIRMED_BOTH).
   description: |
-    KnowSphere 通用智能知识平台内部前后端 REST/SSE API 规范（候选基线 `KS-PLATFORM-API-v1.0-DRAFT`）。
+    KnowSphere 通用智能知识平台内部前后端 REST/SSE API 规范（基线 `KS-PLATFORM-API-v1.0-DRAFT`）。
 
     ## 核心约定与边界
-    - **合同边界**：本 OpenAPI 仅约束 KnowSphere 前端（B02/B04/B06）与 Spring Boot 后端（B01/B03/B05）之间的协议，**不是** KnowledgeWeaver Agent 外部接口协议。
+    - **合同边界**：本 OpenAPI 仅约束 KnowSphere 前端与 Spring Boot 后端之间的协议；跨系统 Agent 协议由 `contracts/knowledgeweaver/kw-external-v1.md`（`kw-external-v1`，`CONFIRMED_BOTH`）独立定义。
     - **ID 与时间**：所有业务实体主键使用 UUID；所有时间戳使用 RFC 3339 UTC 格式（例如 `2026-11-22T10:00:00Z`）。
     - **鉴权与授权**：所有受保护端点由服务端从认证上下文解析当前主体并对 Space/对象逐项授权；客户端传入的用户 ID 不作为授权依据。
     - **分页**：列表端点统一使用 `page`（默认 `1`，最小 `1`）与 `pageSize`（默认 `20`，最大 `100`），返回 `{ items, page, pageSize, total }`。
     - **幂等**：创建类操作支持 `Idempotency-Key` 请求头；相同键配相同请求摘要返回既有结果，相同键配不同请求摘要返回 `409 CONFLICT`。
-    - **Agent 隔离与 Mock 标识**：任务状态中的 `QUEUED` 仅代表平台入库，`DISPATCHED` 仅代表 broker 确认；在双方外部契约冻结前，后端以 `AgentPort` / `FakeAgentPort` 运行，并通过 `executionMode` 显式区分模拟模式与外部适配模式。
+    - **Agent 隔离与 Mock 标识**：任务状态中的 `QUEUED` 仅代表平台入库，`DISPATCHED` 仅代表 broker 确认；后端通过 `executionMode` 显式区分 `FAKE_AGENT_MOCK`、`UNBOUND` 与 `KNOWLEDGEWEAVER` 模式。
 servers:
   - url: /
     description: KnowSphere Platform API relative base URL (paths include /api/v1)
@@ -26,10 +26,12 @@ security:
   - bearerAuth: []
   - cookieAuth: []
 tags:
+  - name: Auth
+    description: 邮箱验证码注册、密码/验证码登录与会话退出
   - name: Identity
     description: 当前认证主体与可见上下文
   - name: Organizations
-    description: 团队组织目录与空间查询
+    description: 团队组织目录、成员邀请与空间查询
   - name: Spaces
     description: 个人/团队空间与成员角色管理
   - name: KnowledgeBases
@@ -42,6 +44,174 @@ tags:
     description: 问答/调查任务提交、状态投影与 SSE 事件流
 
 paths:
+  /api/v1/auth/send-code:
+    post:
+      tags: [Auth]
+      operationId: sendEmailVerificationCode
+      summary: 发送邮箱注册或登录 6 位数字验证码
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SendEmailCodeRequest"
+      responses:
+        "200":
+          description: 验证码已发送
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SendEmailCodeResponse"
+        "400":
+          $ref: "#/components/responses/InvalidArgumentError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "409":
+          $ref: "#/components/responses/ConflictError"
+        "429":
+          $ref: "#/components/responses/RateLimitedError"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailableError"
+
+  /api/v1/auth/register:
+    post:
+      tags: [Auth]
+      operationId: registerWithEmail
+      summary: 通过邮箱验证码与密码注册账号并签发 ks_session Cookie
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegisterWithEmailRequest"
+      responses:
+        "201":
+          description: 注册成功并签发会话 Cookie，同时自动接受该邮箱的待处理组织邀请
+          headers:
+            Set-Cookie:
+              description: HttpOnly SameSite=Lax 会话 Cookie（默认 ks_session）
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthSessionResponse"
+        "400":
+          $ref: "#/components/responses/InvalidArgumentError"
+        "409":
+          $ref: "#/components/responses/ConflictError"
+        "429":
+          $ref: "#/components/responses/RateLimitedError"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailableError"
+
+  /api/v1/auth/login:
+    post:
+      tags: [Auth]
+      operationId: loginWithPassword
+      summary: 使用邮箱与密码登录并签发 ks_session Cookie
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginWithPasswordRequest"
+      responses:
+        "200":
+          description: 登录成功并签发会话 Cookie
+          headers:
+            Set-Cookie:
+              description: HttpOnly SameSite=Lax 会话 Cookie（默认 ks_session）
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthSessionResponse"
+        "400":
+          $ref: "#/components/responses/InvalidArgumentError"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "429":
+          $ref: "#/components/responses/RateLimitedError"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailableError"
+
+  /api/v1/auth/login-code:
+    post:
+      tags: [Auth]
+      operationId: loginWithEmailCode
+      summary: 使用邮箱验证码登录并签发 ks_session Cookie
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginWithEmailCodeRequest"
+      responses:
+        "200":
+          description: 登录成功并签发会话 Cookie
+          headers:
+            Set-Cookie:
+              description: HttpOnly SameSite=Lax 会话 Cookie（默认 ks_session）
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthSessionResponse"
+        "400":
+          $ref: "#/components/responses/InvalidArgumentError"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "429":
+          $ref: "#/components/responses/RateLimitedError"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailableError"
+
+  /api/v1/auth/logout:
+    post:
+      tags: [Auth]
+      operationId: logoutSession
+      summary: 撤销当前浏览器会话并清除 ks_session Cookie
+      security: []
+      responses:
+        "200":
+          description: 已退出当前会话
+          headers:
+            Set-Cookie:
+              description: 清除 ks_session Cookie（Max-Age=0）
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LogoutResponse"
+        "429":
+          $ref: "#/components/responses/RateLimitedError"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailableError"
+
   /api/v1/me:
     get:
       tags: [Identity]
@@ -138,6 +308,72 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Organization"
+        "400":
+          $ref: "#/components/responses/InvalidArgumentError"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "429":
+          $ref: "#/components/responses/RateLimitedError"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailableError"
+
+  /api/v1/organizations/{organizationId}/invitations:
+    get:
+      tags: [Organizations]
+      operationId: listOrganizationInvitations
+      summary: 查询组织下的邮箱邀请记录列表
+      parameters:
+        - $ref: "#/components/parameters/OrganizationIdPath"
+      responses:
+        "200":
+          description: 组织邀请列表（按创建时间倒序）
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/OrganizationInvitation"
+        "400":
+          $ref: "#/components/responses/InvalidArgumentError"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "429":
+          $ref: "#/components/responses/RateLimitedError"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailableError"
+    post:
+      tags: [Organizations]
+      operationId: createOrganizationInvitation
+      summary: 按邮箱邀请成员加入组织（可选同时授予团队空间角色）
+      description: |
+        仅组织 OWNER / ADMIN 可创建邀请。若目标邮箱已注册，系统会立即授予对应组织（及可选团队空间）成员权限并返回 `status=ACCEPTED`；否则写入 `status=PENDING` 并在对方注册或登录时自动接受。
+      parameters:
+        - $ref: "#/components/parameters/OrganizationIdPath"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateOrganizationInvitationRequest"
+      responses:
+        "201":
+          description: 组织邀请已创建
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OrganizationInvitation"
         "400":
           $ref: "#/components/responses/InvalidArgumentError"
         "401":
@@ -290,6 +526,42 @@ paths:
           $ref: "#/components/responses/ForbiddenError"
         "404":
           $ref: "#/components/responses/NotFoundError"
+        "429":
+          $ref: "#/components/responses/RateLimitedError"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailableError"
+    patch:
+      tags: [Spaces]
+      operationId: updateSpace
+      summary: 更新空间（重命名、归档或恢复团队空间）
+      description: 仅空间 OWNER 或 ADMIN 可操作；PERSONAL 空间不允许归档（返回 422）。
+      parameters:
+        - $ref: "#/components/parameters/SpaceIdPath"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateSpaceRequest"
+      responses:
+        "200":
+          description: 更新后的空间详情
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Space"
+        "400":
+          $ref: "#/components/responses/InvalidArgumentError"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "422":
+          $ref: "#/components/responses/InvalidStateError"
         "429":
           $ref: "#/components/responses/RateLimitedError"
         "500":
@@ -607,7 +879,7 @@ paths:
     post:
       tags: [Resources]
       operationId: registerResource
-      summary: 登记网页或 Git 仓库来源元数据（不抓网页、不 clone、不存凭据）
+      summary: 保存网页书签或导入公开 GitHub 仓库
       parameters:
         - $ref: "#/components/parameters/KnowledgeBaseIdPath"
         - $ref: "#/components/parameters/IdempotencyKeyHeader"
@@ -640,6 +912,60 @@ paths:
           $ref: "#/components/responses/RateLimitedError"
         "500":
           $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailableError"
+
+  /api/v1/knowledge-bases/{knowledgeBaseId}/resources/web-import:
+    post:
+      tags: [Resources]
+      operationId: importWebPage
+      summary: 导入公开单页正文或重新导入已索引网页
+      description: 首次导入提供 url，可另填 displayName。重新导入只提供 resourceId，并使用之前保存的网址。成功后通过现有索引队列处理正文。
+      parameters:
+        - $ref: "#/components/parameters/KnowledgeBaseIdPath"
+        - $ref: "#/components/parameters/IdempotencyKeyHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                url:
+                  type: string
+                  maxLength: 2048
+                displayName:
+                  type: string
+                  maxLength: 200
+                resourceId:
+                  type: string
+                  format: uuid
+      responses:
+        "200":
+          description: 现有网页已重新导入，或正文未变化
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Resource"
+        "201":
+          description: 网页正文已保存，等待建立索引
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Resource"
+        "400":
+          $ref: "#/components/responses/InvalidArgumentError"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "409":
+          $ref: "#/components/responses/ConflictError"
+        "422":
+          $ref: "#/components/responses/InvalidStateError"
         "503":
           $ref: "#/components/responses/DependencyUnavailableError"
 
@@ -759,7 +1085,7 @@ paths:
       tags: [Resources]
       operationId: deleteResource
       summary: 平台侧逻辑删除（软删除）资源
-      description: 仅执行 KnowSphere 平台侧逻辑删除并记录待同步意图；KnowledgeWeaver 侧同步清理待外部契约冻结后在 B08 实施。
+      description: 执行 KnowSphere 平台侧逻辑删除；在 KnowledgeWeaver 模式下同步向 Agent 发送 `RESOURCE_DELETED` 清理对应知识源。
       parameters:
         - $ref: "#/components/parameters/ResourceIdPath"
       responses:
@@ -814,6 +1140,330 @@ paths:
           $ref: "#/components/responses/NotFoundError"
         "429":
           $ref: "#/components/responses/RateLimitedError"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailableError"
+
+  /api/v1/resources/{resourceId}/refresh:
+    post:
+      tags: [Resources]
+      operationId: refreshResource
+      summary: 触发 GitHub 仓库资源增量刷新与重新入库
+      description: 校验空间写权限后向 KnowledgeWeaver 发起 GitHub 仓库增量刷新（或入队异步刷新命令），更新提交 SHA 与同步状态。
+      parameters:
+        - $ref: "#/components/parameters/ResourceIdPath"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RefreshResourceRequest"
+      responses:
+        "202":
+          description: 仓库刷新已触发或已入队
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ResourceRefreshResponse"
+        "400":
+          $ref: "#/components/responses/InvalidArgumentError"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "409":
+          $ref: "#/components/responses/ConflictError"
+        "422":
+          $ref: "#/components/responses/InvalidStateError"
+        "429":
+          $ref: "#/components/responses/RateLimitedError"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailableError"
+
+  /api/v1/resources/{resourceId}/revisions:
+    get:
+      tags: [Resources]
+      operationId: listResourceRevisions
+      summary: 查询资源在 KnowledgeWeaver 中的 SourceRevision 版本历史
+      parameters:
+        - $ref: "#/components/parameters/ResourceIdPath"
+        - name: branch
+          in: query
+          required: false
+          schema:
+            type: string
+            maxLength: 256
+        - name: commitPrefix
+          in: query
+          required: false
+          schema:
+            type: string
+            maxLength: 64
+        - name: since
+          in: query
+          required: false
+          description: 起始日期或时间（含，ISO-8601，如 2026-12-01 或 2026-12-01T00:00:00Z）
+          schema:
+            type: string
+            maxLength: 64
+        - name: until
+          in: query
+          required: false
+          description: 截止日期或时间（含，ISO-8601，如 2026-12-09 或 2026-12-09T23:59:59Z）
+          schema:
+            type: string
+            maxLength: 64
+        - name: offset
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+      responses:
+        "200":
+          description: 知识源历史修订列表
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SourceRevisionListResponse"
+        "400":
+          $ref: "#/components/responses/InvalidArgumentError"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "422":
+          $ref: "#/components/responses/InvalidStateError"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailableError"
+
+  /api/v1/resources/{resourceId}/diff:
+    post:
+      tags: [Resources]
+      operationId: diffResourceVersions
+      summary: 执行资源的 5 层历史版本差异对比与影响分析
+      parameters:
+        - $ref: "#/components/parameters/ResourceIdPath"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ResourceVersionDiffRequest"
+      responses:
+        "200":
+          description: 5 层版本差异与影响分析报告
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ResourceVersionDiffResponse"
+        "400":
+          $ref: "#/components/responses/InvalidArgumentError"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "422":
+          $ref: "#/components/responses/InvalidStateError"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailableError"
+
+  /api/v1/resources/{resourceId}/outline:
+    get:
+      tags: [Resources]
+      operationId: getResourceOutline
+      summary: 查询资源文档标题或 Python 代码 AST 结构大纲
+      parameters:
+        - $ref: "#/components/parameters/ResourceIdPath"
+        - name: path
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: revisionId
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: maxDepth
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 6
+            default: 3
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 80
+      responses:
+        "200":
+          description: 文档/代码大纲
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ResourceOutlineResponse"
+        "400":
+          $ref: "#/components/responses/InvalidArgumentError"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "422":
+          $ref: "#/components/responses/InvalidStateError"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailableError"
+
+  /api/v1/resources/{resourceId}/context/read:
+    post:
+      tags: [Resources]
+      operationId: readResourceContext
+      summary: 按证据锚点、行号或页码范围精读资源上下文
+      parameters:
+        - $ref: "#/components/parameters/ResourceIdPath"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ResourceContextReadRequest"
+      responses:
+        "200":
+          description: 精读上下文片段
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ResourceContextReadResponse"
+        "400":
+          $ref: "#/components/responses/InvalidArgumentError"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "422":
+          $ref: "#/components/responses/InvalidStateError"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailableError"
+
+  /api/v1/resources/{resourceId}/grep:
+    post:
+      tags: [Resources]
+      operationId: grepResourceText
+      summary: 在资源当前或历史修订中执行精确字面/正则检索
+      parameters:
+        - $ref: "#/components/parameters/ResourceIdPath"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ResourceGrepRequest"
+      responses:
+        "200":
+          description: 精确文本匹配列表
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ResourceGrepResponse"
+        "400":
+          $ref: "#/components/responses/InvalidArgumentError"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "422":
+          $ref: "#/components/responses/InvalidStateError"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailableError"
+
+  /api/v1/resources/{resourceId}/call-graph:
+    get:
+      tags: [Resources]
+      operationId: traceResourceCallGraph
+      summary: 追踪资源内 Python 符号的上下游跨文件调用图
+      parameters:
+        - $ref: "#/components/parameters/ResourceIdPath"
+        - name: symbol
+          in: query
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 500
+        - name: revisionId
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: direction
+          in: query
+          required: false
+          schema:
+            $ref: "#/components/schemas/CallGraphDirection"
+        - name: maxDepth
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 4
+            default: 2
+      responses:
+        "200":
+          description: 调用图分析报告
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ResourceCallGraphResponse"
+        "400":
+          $ref: "#/components/responses/InvalidArgumentError"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "422":
+          $ref: "#/components/responses/InvalidStateError"
         "500":
           $ref: "#/components/responses/InternalError"
         "503":
@@ -895,6 +1545,144 @@ paths:
         "503":
           $ref: "#/components/responses/DependencyUnavailableError"
 
+  /api/v1/spaces/{spaceId}/sessions:
+    get:
+      tags: [Spaces, Sessions]
+      operationId: listSpaceSessions
+      summary: 分页查询指定空间下的会话列表
+      parameters:
+        - $ref: "#/components/parameters/SpaceIdPath"
+        - name: status
+          in: query
+          required: false
+          schema:
+            $ref: "#/components/schemas/SessionStatus"
+        - $ref: "#/components/parameters/PageQuery"
+        - $ref: "#/components/parameters/PageSizeQuery"
+      responses:
+        "200":
+          description: 空间会话分页列表
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionListResponse"
+        "400":
+          $ref: "#/components/responses/InvalidArgumentError"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "429":
+          $ref: "#/components/responses/RateLimitedError"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailableError"
+    post:
+      tags: [Spaces, Sessions]
+      operationId: createSpaceSession
+      summary: 在指定空间下创建平台会话容器
+      parameters:
+        - $ref: "#/components/parameters/SpaceIdPath"
+        - $ref: "#/components/parameters/IdempotencyKeyHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateSpaceSessionRequest"
+      responses:
+        "201":
+          description: 会话已创建
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Session"
+        "400":
+          $ref: "#/components/responses/InvalidArgumentError"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "409":
+          $ref: "#/components/responses/ConflictError"
+        "422":
+          $ref: "#/components/responses/InvalidStateError"
+        "429":
+          $ref: "#/components/responses/RateLimitedError"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailableError"
+
+  /api/v1/sessions/{sessionId}:
+    get:
+      tags: [Sessions]
+      operationId: getSession
+      summary: 获取指定会话详情
+      parameters:
+        - $ref: "#/components/parameters/SessionIdPath"
+      responses:
+        "200":
+          description: 会话详情
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Session"
+        "400":
+          $ref: "#/components/responses/InvalidArgumentError"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "429":
+          $ref: "#/components/responses/RateLimitedError"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailableError"
+    patch:
+      tags: [Sessions]
+      operationId: updateSession
+      summary: 更新会话标题或归档/恢复状态
+      parameters:
+        - $ref: "#/components/parameters/SessionIdPath"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateSessionRequest"
+      responses:
+        "200":
+          description: 更新后的会话详情
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Session"
+        "400":
+          $ref: "#/components/responses/InvalidArgumentError"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "422":
+          $ref: "#/components/responses/InvalidStateError"
+        "429":
+          $ref: "#/components/responses/RateLimitedError"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailableError"
+
   /api/v1/sessions/{sessionId}/tasks:
     get:
       tags: [Sessions, Tasks]
@@ -949,9 +1737,21 @@ paths:
           schema:
             type: string
             format: uuid
+        - name: knowledgeBaseId
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
         - name: operation
           in: query
           required: false
+          schema:
+            $ref: "#/components/schemas/TaskOperation"
+        - name: taskType
+          in: query
+          required: false
+          description: operation 查询参数的兼容别名
           schema:
             $ref: "#/components/schemas/TaskOperation"
         - name: status
@@ -1022,6 +1822,103 @@ paths:
         "503":
           $ref: "#/components/responses/DependencyUnavailableError"
 
+  /api/v1/spaces/{spaceId}/tasks:
+    get:
+      tags: [Spaces, Tasks]
+      operationId: listSpaceTasks
+      summary: 分页查询指定空间下的任务列表
+      parameters:
+        - $ref: "#/components/parameters/SpaceIdPath"
+        - name: sessionId
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+        - name: knowledgeBaseId
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+        - name: operation
+          in: query
+          required: false
+          schema:
+            $ref: "#/components/schemas/TaskOperation"
+        - name: taskType
+          in: query
+          required: false
+          description: operation 查询参数的兼容别名
+          schema:
+            $ref: "#/components/schemas/TaskOperation"
+        - name: status
+          in: query
+          required: false
+          schema:
+            $ref: "#/components/schemas/TaskStatus"
+        - $ref: "#/components/parameters/PageQuery"
+        - $ref: "#/components/parameters/PageSizeQuery"
+      responses:
+        "200":
+          description: 空间任务分页列表
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TaskListResponse"
+        "400":
+          $ref: "#/components/responses/InvalidArgumentError"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "429":
+          $ref: "#/components/responses/RateLimitedError"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailableError"
+    post:
+      tags: [Spaces, Tasks]
+      operationId: createSpaceTask
+      summary: 在指定空间下提交平台问答或调查任务（异步受理返回 202）
+      parameters:
+        - $ref: "#/components/parameters/SpaceIdPath"
+        - $ref: "#/components/parameters/IdempotencyKeyHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateSpaceTaskRequest"
+      responses:
+        "202":
+          description: 任务已被平台受理排队
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Task"
+        "400":
+          $ref: "#/components/responses/InvalidArgumentError"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "409":
+          $ref: "#/components/responses/ConflictError"
+        "422":
+          $ref: "#/components/responses/InvalidStateError"
+        "429":
+          $ref: "#/components/responses/RateLimitedError"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailableError"
+
   /api/v1/tasks/{taskId}:
     get:
       tags: [Tasks]
@@ -1044,6 +1941,66 @@ paths:
           $ref: "#/components/responses/ForbiddenError"
         "404":
           $ref: "#/components/responses/NotFoundError"
+        "429":
+          $ref: "#/components/responses/RateLimitedError"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailableError"
+
+  /api/v1/tasks/{taskId}/result:
+    get:
+      tags: [Tasks]
+      operationId: getTaskResult
+      summary: 获取任务持久化结果投影、13 工具调查轨迹与受控引用
+      parameters:
+        - $ref: "#/components/parameters/TaskIdPath"
+      responses:
+        "200":
+          description: 任务结果详情
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TaskResultResponse"
+        "400":
+          $ref: "#/components/responses/InvalidArgumentError"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "429":
+          $ref: "#/components/responses/RateLimitedError"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailableError"
+
+  /api/v1/tasks/{taskId}/cancel:
+    post:
+      tags: [Tasks]
+      operationId: cancelTask
+      summary: 登记平台本地任务取消请求意图（不伪标远端 Agent 已取消）
+      parameters:
+        - $ref: "#/components/parameters/TaskIdPath"
+      responses:
+        "200":
+          description: 已记录本地取消请求
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TaskCancelResponse"
+        "400":
+          $ref: "#/components/responses/InvalidArgumentError"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "403":
+          $ref: "#/components/responses/ForbiddenError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "422":
+          $ref: "#/components/responses/InvalidStateError"
         "429":
           $ref: "#/components/responses/RateLimitedError"
         "500":
@@ -1088,6 +2045,14 @@ paths:
             type: string
             minLength: 1
             maxLength: 128
+        - name: afterSeq
+          in: query
+          required: false
+          description: 可选事件序号游标（等价于按序号重放该序号之后的增量事件）
+          schema:
+            type: integer
+            format: int64
+            minimum: 0
       responses:
         "200":
           description: SSE 任务事件流（每帧包含 id、event 与 JSON data）
@@ -1309,7 +2274,23 @@ components:
       enum: [STORED, REGISTERED, FAILED, DELETED]
     AgentSyncStatus:
       type: string
-      enum: [NOT_APPLICABLE, SYNC_PENDING_CONTRACT]
+      enum: [NOT_APPLICABLE, SYNC_PENDING_CONTRACT, SYNC_PENDING, SYNCED, SYNC_FAILED]
+    ResourceSyncStage:
+      type: string
+      enum: [QUEUED, INDEXING]
+      description: 同步进行中时的细粒度阶段（QUEUED 表示排队等待处理，INDEXING 表示正在建立索引）
+    GitRefKind:
+      type: string
+      enum: [branch, tag, commit]
+    DiffDetailLevel:
+      type: string
+      enum: [summary, standard, full]
+    ContextReadMode:
+      type: string
+      enum: [parent, surrounding, range]
+    CallGraphDirection:
+      type: string
+      enum: [callers, callees, both]
     SessionStatus:
       type: string
       enum: [ACTIVE, ARCHIVED]
@@ -1500,6 +2481,17 @@ components:
           nullable: true
           description: TEAM 空间必填所属组织 UUID；PERSONAL 空间应为 null。
 
+    UpdateSpaceRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        status:
+          $ref: "#/components/schemas/SpaceStatus"
+
     SpaceListResponse:
       type: object
       additionalProperties: false
@@ -1635,6 +2627,21 @@ components:
         resourceCount:
           type: integer
           minimum: 0
+        searchableResourceCount:
+          type: integer
+          minimum: 0
+        indexingResourceCount:
+          type: integer
+          minimum: 0
+        failedResourceCount:
+          type: integer
+          minimum: 0
+        bookmarkResourceCount:
+          type: integer
+          minimum: 0
+        archivedResourceCount:
+          type: integer
+          minimum: 0
         createdBy:
           type: string
           format: uuid
@@ -1715,6 +2722,17 @@ components:
           type: string
           maxLength: 128
           nullable: true
+        refKind:
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/GitRefKind"
+        refName:
+          type: string
+          maxLength: 256
+          nullable: true
+        isPrivate:
+          type: boolean
+          nullable: true
 
     ResourceSourceMetadata:
       type: object
@@ -1737,7 +2755,27 @@ components:
           nullable: true
         registrationMode:
           type: string
-          enum: [METADATA_ONLY]
+          enum: [METADATA_ONLY, KW_SYNCED]
+        refKind:
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/GitRefKind"
+        refName:
+          type: string
+          nullable: true
+        isPrivate:
+          type: boolean
+          nullable: true
+        kwSourceId:
+          type: string
+          nullable: true
+        latestCommitSha:
+          type: string
+          nullable: true
+        lastSyncedAt:
+          type: string
+          format: date-time
+          nullable: true
 
     ResourceVersion:
       type: object
@@ -1845,6 +2883,14 @@ components:
           $ref: "#/components/schemas/ResourceStatus"
         agentSyncStatus:
           $ref: "#/components/schemas/AgentSyncStatus"
+        syncStage:
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/ResourceSyncStage"
+        lastSyncError:
+          type: string
+          nullable: true
+          description: 最近一次索引/同步失败时的可读错误原因（同步成功或重试排队时自动清空）
         latestVersion:
           nullable: true
           allOf:
@@ -1977,6 +3023,18 @@ components:
           minLength: 1
           maxLength: 200
 
+    UpdateSessionRequest:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 200
+        status:
+          $ref: "#/components/schemas/SessionStatus"
+
     SessionListResponse:
       type: object
       additionalProperties: false
@@ -2095,12 +3153,61 @@ components:
           nullable: true
         authorizationRequired:
           type: boolean
+        isHistorical:
+          type: boolean
+          nullable: true
+        sourceRevisionId:
+          type: string
+          nullable: true
+        commitSha:
+          type: string
+          nullable: true
+
+    ToolTraceItem:
+      type: object
+      additionalProperties: false
+      required: [toolName]
+      description: KnowledgeWeaver 13 工具原生 Function Calling 调查追踪条目。
+      properties:
+        step:
+          type: integer
+          nullable: true
+        turn:
+          type: integer
+          nullable: true
+        toolName:
+          type: string
+        arguments:
+          type: object
+          additionalProperties: true
+          nullable: true
+        hitCount:
+          type: integer
+          nullable: true
+        offeredEvidenceIds:
+          type: array
+          items:
+            type: string
+          nullable: true
+        newEvidenceCount:
+          type: integer
+          nullable: true
+        elapsedMs:
+          type: integer
+          format: int64
+          nullable: true
+        errorCode:
+          type: string
+          nullable: true
+        stopReason:
+          type: string
+          nullable: true
 
     TaskResultProjection:
       type: object
       additionalProperties: false
       required: [id, resultType, title, summary, statusDetail, unansweredItems, references, storageRef, createdAt]
-      description: 平台保存的最小结果展示投影与受控引用；在 KW 外部协议冻结前可由 FakeAgentPort 填充占位投影。
+      description: 平台保存的最小结果展示投影、13 工具调查轨迹与受控引用；在 Mock 模式下由 FakeAgentPort 填充占位投影。
       properties:
         id:
           type: string
@@ -2131,6 +3238,11 @@ components:
         createdAt:
           type: string
           format: date-time
+        toolTraces:
+          type: array
+          nullable: true
+          items:
+            $ref: "#/components/schemas/ToolTraceItem"
 
     TaskErrorSummary:
       type: object
@@ -2366,3 +3478,1092 @@ components:
             - $ref: "#/components/schemas/TaskProgressEventPayload"
             - $ref: "#/components/schemas/TaskCompletedEventPayload"
             - $ref: "#/components/schemas/TaskFailedEventPayload"
+
+    RefreshResourceRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        refKind:
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/GitRefKind"
+        refName:
+          type: string
+          maxLength: 256
+          nullable: true
+        strict:
+          type: boolean
+          nullable: true
+        retryFailed:
+          type: boolean
+          nullable: true
+
+    ResourceRefreshResponse:
+      type: object
+      additionalProperties: false
+      required: [resourceId, syncStatus, changed]
+      properties:
+        resourceId:
+          type: string
+          format: uuid
+        kwSourceId:
+          type: string
+          nullable: true
+        syncStatus:
+          $ref: "#/components/schemas/AgentSyncStatus"
+        changed:
+          type: boolean
+        previousCommitSha:
+          type: string
+          nullable: true
+        commitSha:
+          type: string
+          nullable: true
+        treeSha:
+          type: string
+          nullable: true
+        branch:
+          type: string
+          nullable: true
+        tag:
+          type: string
+          nullable: true
+        jobId:
+          type: string
+          nullable: true
+        jobState:
+          type: string
+          nullable: true
+        syncedAt:
+          type: string
+          format: date-time
+          nullable: true
+
+    SourceRevisionItem:
+      type: object
+      additionalProperties: false
+      required: [revisionId, sourceId, originType, manifestHash, importedAt, revisionStatus, fileCount, isCurrent, generationIds, metadata]
+      properties:
+        revisionId:
+          type: string
+        sourceId:
+          type: string
+        sourceVersionId:
+          type: string
+          nullable: true
+        originType:
+          type: string
+          enum: [local, github]
+        commitSha:
+          type: string
+          nullable: true
+        treeSha:
+          type: string
+          nullable: true
+        branch:
+          type: string
+          nullable: true
+        tag:
+          type: string
+          nullable: true
+        parentCommit:
+          type: string
+          nullable: true
+        parentRevisionId:
+          type: string
+          nullable: true
+        manifestHash:
+          type: string
+        importedAt:
+          type: string
+          format: date-time
+        revisionStatus:
+          type: string
+          enum: [ready, building, failed, superseded]
+        fileCount:
+          type: integer
+        isCurrent:
+          type: boolean
+        generationIds:
+          type: array
+          items:
+            type: string
+        metadata:
+          type: object
+          additionalProperties: true
+
+    SourceRevisionListResponse:
+      type: object
+      additionalProperties: false
+      required: [resourceId, kwSourceId, sourceName, totalRevisions, offset, limit, hasMore, nextOffset, currentRevisionId, revisions]
+      properties:
+        resourceId:
+          type: string
+          format: uuid
+        kwSourceId:
+          type: string
+        sourceName:
+          type: string
+        totalRevisions:
+          type: integer
+        offset:
+          type: integer
+          minimum: 0
+        limit:
+          type: integer
+          minimum: 1
+        hasMore:
+          type: boolean
+        nextOffset:
+          type: integer
+          nullable: true
+        currentRevisionId:
+          type: string
+          nullable: true
+        revisions:
+          type: array
+          items:
+            $ref: "#/components/schemas/SourceRevisionItem"
+
+    ResourceVersionDiffRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        fromRevisionId:
+          type: string
+          nullable: true
+        toRevisionId:
+          type: string
+          nullable: true
+        detailLevel:
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/DiffDetailLevel"
+        path:
+          type: string
+          nullable: true
+        includeImpact:
+          type: boolean
+          nullable: true
+        useLlmSummary:
+          type: boolean
+          nullable: true
+
+    FileDiffItem:
+      type: object
+      additionalProperties: false
+      required: [path, changeType, linesAdded, linesRemoved, fromEvidenceIds, toEvidenceIds]
+      properties:
+        path:
+          type: string
+        previousPath:
+          type: string
+          nullable: true
+        changeType:
+          type: string
+          enum: [added, deleted, modified, renamed]
+        linesAdded:
+          type: integer
+        linesRemoved:
+          type: integer
+        fromDocumentId:
+          type: string
+          nullable: true
+        toDocumentId:
+          type: string
+          nullable: true
+        fromEvidenceIds:
+          type: array
+          items:
+            type: string
+        toEvidenceIds:
+          type: array
+          items:
+            type: string
+
+    TextDiffHunkItem:
+      type: object
+      additionalProperties: false
+      required: [path, oldStart, oldCount, newStart, newCount, lines]
+      properties:
+        path:
+          type: string
+        previousPath:
+          type: string
+          nullable: true
+        oldStart:
+          type: integer
+        oldCount:
+          type: integer
+        newStart:
+          type: integer
+        newCount:
+          type: integer
+        lines:
+          type: array
+          items:
+            type: string
+        fromEvidenceId:
+          type: string
+          nullable: true
+        toEvidenceId:
+          type: string
+          nullable: true
+
+    CodeStructureChangeItem:
+      type: object
+      additionalProperties: false
+      required: [path, symbolKind, symbolName, changeType, detail]
+      properties:
+        path:
+          type: string
+        symbolKind:
+          type: string
+          enum: [class, function, method, import, attribute]
+        symbolName:
+          type: string
+        changeType:
+          type: string
+          enum: [added, deleted, modified]
+        detail:
+          type: string
+        oldSignature:
+          type: string
+          nullable: true
+        newSignature:
+          type: string
+          nullable: true
+        oldLineStart:
+          type: integer
+          nullable: true
+        oldLineEnd:
+          type: integer
+          nullable: true
+        newLineStart:
+          type: integer
+          nullable: true
+        newLineEnd:
+          type: integer
+          nullable: true
+        fromEvidenceId:
+          type: string
+          nullable: true
+        toEvidenceId:
+          type: string
+          nullable: true
+
+    CallRelationChangeItem:
+      type: object
+      additionalProperties: false
+      required: [path, caller, callee, changeType]
+      properties:
+        path:
+          type: string
+        caller:
+          type: string
+        callee:
+          type: string
+        changeType:
+          type: string
+          enum: [added, deleted, target_changed]
+        previousCallee:
+          type: string
+          nullable: true
+        fromEvidenceId:
+          type: string
+          nullable: true
+        toEvidenceId:
+          type: string
+          nullable: true
+
+    SemanticChangeSummaryItem:
+      type: object
+      additionalProperties: false
+      required: [functionalChanges, structuralChanges, dependencyChanges, compatibilityRisks, narrative, llmGenerated]
+      properties:
+        functionalChanges:
+          type: array
+          items:
+            type: string
+        structuralChanges:
+          type: array
+          items:
+            type: string
+        dependencyChanges:
+          type: array
+          items:
+            type: string
+        compatibilityRisks:
+          type: array
+          items:
+            type: string
+        narrative:
+          type: string
+        llmGenerated:
+          type: boolean
+
+    CallGraphEdgeItem:
+      type: object
+      additionalProperties: false
+      required: [caller, callee, direction, depth, path]
+      properties:
+        caller:
+          type: string
+        callee:
+          type: string
+        direction:
+          type: string
+          enum: [caller, callee]
+        depth:
+          type: integer
+        path:
+          type: string
+        lineStart:
+          type: integer
+          nullable: true
+        lineEnd:
+          type: integer
+          nullable: true
+        evidenceId:
+          type: string
+          nullable: true
+
+    ImpactAnalysisItem:
+      type: object
+      additionalProperties: false
+      required: [sourceId, fromRevisionId, toRevisionId, changedSymbols, directCallers, affectedModules, addedDependencies, removedDependencies, summary, evidenceIds]
+      properties:
+        sourceId:
+          type: string
+        fromRevisionId:
+          type: string
+        toRevisionId:
+          type: string
+        changedSymbols:
+          type: array
+          items:
+            type: string
+        directCallers:
+          type: array
+          items:
+            $ref: "#/components/schemas/CallGraphEdgeItem"
+        affectedModules:
+          type: array
+          items:
+            type: string
+        addedDependencies:
+          type: array
+          items:
+            type: string
+        removedDependencies:
+          type: array
+          items:
+            type: string
+        summary:
+          type: string
+        evidenceIds:
+          type: array
+          items:
+            type: string
+
+    ResourceVersionDiffResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - resourceId
+        - kwSourceId
+        - sourceName
+        - fromRevisionId
+        - toRevisionId
+        - detailLevel
+        - fileCountBefore
+        - fileCountAfter
+        - filesAdded
+        - filesDeleted
+        - filesModified
+        - filesRenamed
+        - fileDiffs
+        - textHunks
+        - codeChanges
+        - callChanges
+        - semanticSummary
+        - evidenceIds
+      properties:
+        resourceId:
+          type: string
+          format: uuid
+        kwSourceId:
+          type: string
+        sourceName:
+          type: string
+        fromRevisionId:
+          type: string
+        toRevisionId:
+          type: string
+        fromCommitSha:
+          type: string
+          nullable: true
+        toCommitSha:
+          type: string
+          nullable: true
+        detailLevel:
+          $ref: "#/components/schemas/DiffDetailLevel"
+        fileCountBefore:
+          type: integer
+        fileCountAfter:
+          type: integer
+        filesAdded:
+          type: integer
+        filesDeleted:
+          type: integer
+        filesModified:
+          type: integer
+        filesRenamed:
+          type: integer
+        fileDiffs:
+          type: array
+          items:
+            $ref: "#/components/schemas/FileDiffItem"
+        textHunks:
+          type: array
+          items:
+            $ref: "#/components/schemas/TextDiffHunkItem"
+        codeChanges:
+          type: array
+          items:
+            $ref: "#/components/schemas/CodeStructureChangeItem"
+        callChanges:
+          type: array
+          items:
+            $ref: "#/components/schemas/CallRelationChangeItem"
+        semanticSummary:
+          $ref: "#/components/schemas/SemanticChangeSummaryItem"
+        impactAnalysis:
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/ImpactAnalysisItem"
+        evidenceIds:
+          type: array
+          items:
+            type: string
+
+    OutlineEntryItem:
+      type: object
+      additionalProperties: false
+      required: [structureId, kind, title, level]
+      properties:
+        structureId:
+          type: string
+        kind:
+          type: string
+        title:
+          type: string
+        level:
+          type: integer
+        qualname:
+          type: string
+          nullable: true
+        page:
+          type: integer
+          nullable: true
+        lineStart:
+          type: integer
+          nullable: true
+        lineEnd:
+          type: integer
+          nullable: true
+        evidenceId:
+          type: string
+          nullable: true
+
+    DocumentOutlineItem:
+      type: object
+      additionalProperties: false
+      required: [sourceId, sourceName, sourceKind, documentId, relativePath, entries]
+      properties:
+        sourceId:
+          type: string
+        sourceName:
+          type: string
+        sourceKind:
+          type: string
+        documentId:
+          type: string
+        relativePath:
+          type: string
+        pageCount:
+          type: integer
+          nullable: true
+        lineCount:
+          type: integer
+          nullable: true
+        entries:
+          type: array
+          items:
+            $ref: "#/components/schemas/OutlineEntryItem"
+
+    ResourceOutlineResponse:
+      type: object
+      additionalProperties: false
+      required: [resourceId, kwSourceId, totalDocuments, documents]
+      properties:
+        resourceId:
+          type: string
+          format: uuid
+        kwSourceId:
+          type: string
+        totalDocuments:
+          type: integer
+        documents:
+          type: array
+          items:
+            $ref: "#/components/schemas/DocumentOutlineItem"
+
+    ResourceContextReadRequest:
+      type: object
+      additionalProperties: false
+      required: [mode]
+      properties:
+        mode:
+          $ref: "#/components/schemas/ContextReadMode"
+        evidenceId:
+          type: string
+          nullable: true
+        path:
+          type: string
+          nullable: true
+        revisionId:
+          type: string
+          nullable: true
+        lineStart:
+          type: integer
+          minimum: 1
+          nullable: true
+        lineEnd:
+          type: integer
+          minimum: 1
+          nullable: true
+        pageStart:
+          type: integer
+          minimum: 1
+          nullable: true
+        pageEnd:
+          type: integer
+          minimum: 1
+          nullable: true
+        window:
+          type: integer
+          minimum: 1
+          maximum: 5
+          nullable: true
+        maxChars:
+          type: integer
+          minimum: 200
+          maximum: 16000
+          nullable: true
+
+    ContextPassageItem:
+      type: object
+      additionalProperties: false
+      required: [sourceId, sourceName, relativePath, isParent, locator, text]
+      properties:
+        chunkId:
+          type: string
+          nullable: true
+        evidenceId:
+          type: string
+          nullable: true
+        sourceId:
+          type: string
+        sourceName:
+          type: string
+        relativePath:
+          type: string
+        isParent:
+          type: boolean
+        locator:
+          type: object
+          additionalProperties: true
+        text:
+          type: string
+
+    ResourceContextReadResponse:
+      type: object
+      additionalProperties: false
+      required: [resourceId, kwSourceId, mode, sourceId, sourceName, relativePath, truncated, passages]
+      properties:
+        resourceId:
+          type: string
+          format: uuid
+        kwSourceId:
+          type: string
+        mode:
+          $ref: "#/components/schemas/ContextReadMode"
+        sourceId:
+          type: string
+        sourceName:
+          type: string
+        relativePath:
+          type: string
+        anchorEvidenceId:
+          type: string
+          nullable: true
+        truncated:
+          type: boolean
+        passages:
+          type: array
+          items:
+            $ref: "#/components/schemas/ContextPassageItem"
+
+    ResourceGrepRequest:
+      type: object
+      additionalProperties: false
+      required: [pattern]
+      properties:
+        pattern:
+          type: string
+          minLength: 1
+          maxLength: 2000
+        regex:
+          type: boolean
+          nullable: true
+        caseSensitive:
+          type: boolean
+          nullable: true
+        pathGlob:
+          type: string
+          nullable: true
+        revisionId:
+          type: string
+          nullable: true
+        contextLines:
+          type: integer
+          minimum: 0
+          maximum: 5
+          nullable: true
+        maxMatches:
+          type: integer
+          minimum: 1
+          maximum: 50
+          nullable: true
+
+    GrepMatchItem:
+      type: object
+      additionalProperties: false
+      required: [sourceId, sourceName, documentId, relativePath, lineNumber, columnStart, columnEnd, lineText, contextBefore, contextAfter, locator]
+      properties:
+        sourceId:
+          type: string
+        sourceName:
+          type: string
+        documentId:
+          type: string
+        relativePath:
+          type: string
+        revisionId:
+          type: string
+          nullable: true
+        lineNumber:
+          type: integer
+        columnStart:
+          type: integer
+        columnEnd:
+          type: integer
+        lineText:
+          type: string
+        contextBefore:
+          type: array
+          items:
+            type: string
+        contextAfter:
+          type: array
+          items:
+            type: string
+        evidenceId:
+          type: string
+          nullable: true
+        locator:
+          type: object
+          additionalProperties: true
+
+    ResourceGrepResponse:
+      type: object
+      additionalProperties: false
+      required: [resourceId, kwSourceId, pattern, regex, caseSensitive, totalMatches, truncated, matches]
+      properties:
+        resourceId:
+          type: string
+          format: uuid
+        kwSourceId:
+          type: string
+        pattern:
+          type: string
+        regex:
+          type: boolean
+        caseSensitive:
+          type: boolean
+        totalMatches:
+          type: integer
+        truncated:
+          type: boolean
+        matches:
+          type: array
+          items:
+            $ref: "#/components/schemas/GrepMatchItem"
+
+    ResourceCallGraphResponse:
+      type: object
+      additionalProperties: false
+      required: [resourceId, kwSourceId, symbol, resolvedSymbols, direction, maxDepth, callers, callees, affectedModules, evidenceIds]
+      properties:
+        resourceId:
+          type: string
+          format: uuid
+        kwSourceId:
+          type: string
+        symbol:
+          type: string
+        resolvedSymbols:
+          type: array
+          items:
+            type: string
+        sourceId:
+          type: string
+          nullable: true
+        revisionId:
+          type: string
+          nullable: true
+        direction:
+          $ref: "#/components/schemas/CallGraphDirection"
+        maxDepth:
+          type: integer
+        callers:
+          type: array
+          items:
+            $ref: "#/components/schemas/CallGraphEdgeItem"
+        callees:
+          type: array
+          items:
+            $ref: "#/components/schemas/CallGraphEdgeItem"
+        affectedModules:
+          type: array
+          items:
+            type: string
+        evidenceIds:
+          type: array
+          items:
+            type: string
+
+    VerificationCodePurpose:
+      type: string
+      enum: [REGISTER, LOGIN]
+
+    SendEmailCodeRequest:
+      type: object
+      additionalProperties: false
+      required: [email, purpose]
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 255
+        purpose:
+          $ref: "#/components/schemas/VerificationCodePurpose"
+
+    SendEmailCodeResponse:
+      type: object
+      additionalProperties: false
+      required: [email, purpose, expiresInSeconds, cooldownSeconds, message]
+      properties:
+        email:
+          type: string
+          format: email
+        purpose:
+          $ref: "#/components/schemas/VerificationCodePurpose"
+        expiresInSeconds:
+          type: integer
+          minimum: 1
+        cooldownSeconds:
+          type: integer
+          minimum: 1
+        message:
+          type: string
+
+    RegisterWithEmailRequest:
+      type: object
+      additionalProperties: false
+      required: [email, code, password]
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 255
+        code:
+          type: string
+          pattern: "^[0-9]{6}$"
+        password:
+          type: string
+          format: password
+          minLength: 8
+          maxLength: 128
+        displayName:
+          type: string
+          maxLength: 120
+          nullable: true
+        organizationName:
+          type: string
+          maxLength: 120
+          nullable: true
+
+    LoginWithPasswordRequest:
+      type: object
+      additionalProperties: false
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 255
+        password:
+          type: string
+          format: password
+          minLength: 1
+          maxLength: 128
+
+    LoginWithEmailCodeRequest:
+      type: object
+      additionalProperties: false
+      required: [email, code]
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 255
+        code:
+          type: string
+          pattern: "^[0-9]{6}$"
+
+    AuthSessionResponse:
+      type: object
+      additionalProperties: false
+      required: [actor, sessionExpiresAt, acceptedInvitations]
+      properties:
+        actor:
+          $ref: "#/components/schemas/CurrentActorResponse"
+        sessionExpiresAt:
+          type: string
+          format: date-time
+        acceptedInvitations:
+          type: integer
+          minimum: 0
+
+    LogoutResponse:
+      type: object
+      additionalProperties: false
+      required: [loggedOut]
+      properties:
+        loggedOut:
+          type: boolean
+
+    OrganizationInvitationRole:
+      type: string
+      enum: [ADMIN, MEMBER]
+
+    InvitationSpaceRole:
+      type: string
+      enum: [ADMIN, EDITOR, CONTRIBUTOR, VIEWER]
+
+    OrganizationInvitationStatus:
+      type: string
+      enum: [PENDING, ACCEPTED]
+
+    CreateOrganizationInvitationRequest:
+      type: object
+      additionalProperties: false
+      required: [email]
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 255
+        orgRole:
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/OrganizationInvitationRole"
+        spaceId:
+          type: string
+          format: uuid
+          nullable: true
+        spaceRole:
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/InvitationSpaceRole"
+
+    OrganizationInvitation:
+      type: object
+      additionalProperties: false
+      required: [id, organizationId, spaceId, email, orgRole, spaceRole, status, createdAt, acceptedAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        organizationId:
+          type: string
+          format: uuid
+        spaceId:
+          type: string
+          format: uuid
+          nullable: true
+        email:
+          type: string
+          format: email
+        orgRole:
+          $ref: "#/components/schemas/OrganizationInvitationRole"
+        spaceRole:
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/InvitationSpaceRole"
+        status:
+          $ref: "#/components/schemas/OrganizationInvitationStatus"
+        createdAt:
+          type: string
+          format: date-time
+        acceptedAt:
+          type: string
+          format: date-time
+          nullable: true
+
+    CreateSpaceSessionRequest:
+      type: object
+      additionalProperties: false
+      required: [title]
+      properties:
+        spaceId:
+          type: string
+          format: uuid
+          nullable: true
+        title:
+          type: string
+          minLength: 1
+          maxLength: 200
+
+    CreateSpaceTaskRequest:
+      type: object
+      additionalProperties: false
+      required: [operation, knowledgeBaseIds, input]
+      properties:
+        operation:
+          $ref: "#/components/schemas/TaskOperation"
+        spaceId:
+          type: string
+          format: uuid
+          nullable: true
+        knowledgeBaseIds:
+          type: array
+          minItems: 1
+          maxItems: 20
+          items:
+            type: string
+            format: uuid
+        sessionId:
+          type: string
+          format: uuid
+          nullable: true
+        input:
+          $ref: "#/components/schemas/TaskInput"
+
+    TaskResultResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - taskId
+        - resultType
+        - title
+        - summary
+        - statusDetail
+        - unansweredItems
+        - references
+        - storageRef
+        - executionMode
+        - isMockResult
+        - contractStatus
+        - agentContractVersion
+        - createdAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        taskId:
+          type: string
+          format: uuid
+        resultType:
+          type: string
+          enum: [ANSWER_SUMMARY, INVESTIGATION_REPORT, MOCK_PLACEHOLDER]
+        title:
+          type: string
+          nullable: true
+        summary:
+          type: string
+        statusDetail:
+          type: string
+          enum: [ANSWERED, INSUFFICIENT, CONFLICTED, MOCK_RESULT]
+        unansweredItems:
+          type: array
+          items:
+            type: string
+        references:
+          type: array
+          items:
+            $ref: "#/components/schemas/ResultReferenceItem"
+        storageRef:
+          type: string
+          nullable: true
+        executionMode:
+          $ref: "#/components/schemas/ExecutionMode"
+        isMockResult:
+          type: boolean
+        contractStatus:
+          type: string
+          nullable: true
+        agentContractVersion:
+          type: string
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+        toolTraces:
+          type: array
+          nullable: true
+          items:
+            $ref: "#/components/schemas/ToolTraceItem"
+
+    TaskCancelResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - taskId
+        - status
+        - cancelRequested
+        - cancelRequestedAt
+        - remoteCancelSupported
+        - remoteCancelStatus
+        - message
+      properties:
+        taskId:
+          type: string
+          format: uuid
+        status:
+          $ref: "#/components/schemas/TaskStatus"
+        cancelRequested:
+          type: boolean
+        cancelRequestedAt:
+          type: string
+          format: date-time
+          nullable: true
+        remoteCancelSupported:
+          type: boolean
+        remoteCancelStatus:
+          type: string
+        message:
+          type: string

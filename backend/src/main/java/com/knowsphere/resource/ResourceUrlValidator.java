@@ -2,8 +2,10 @@ package com.knowsphere.resource;
 
 import com.knowsphere.shared.ApiException;
 import com.knowsphere.shared.ErrorDetail;
+import java.net.InetAddress;
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.net.UnknownHostException;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -72,6 +74,7 @@ public final class ResourceUrlValidator {
             }
         }
         requireValidHost(uri, "source.repositoryUrl");
+        rejectInternalGitHost(uri, "source.repositoryUrl");
         String path = uri.getRawPath();
         if (path == null || path.isBlank() || "/".equals(path)) {
             throw ApiException.invalidArgument(
@@ -138,6 +141,45 @@ public final class ResourceUrlValidator {
                     "来源 URL 缺少有效主机名",
                     List.of(new ErrorDetail(field, "INVALID_FORMAT", "MISSING_URL_HOST", "请提供包含有效主机名的 URL"))
             );
+        }
+    }
+
+    private static void rejectInternalGitHost(URI uri, String field) {
+        String host = uri.getHost();
+        if (host == null) {
+            return;
+        }
+        String normalized = host.trim().toLowerCase(Locale.ROOT);
+        if (normalized.startsWith("[") && normalized.endsWith("]")) {
+            normalized = normalized.substring(1, normalized.length() - 1);
+        }
+        if ("localhost".equals(normalized)
+                || normalized.endsWith(".localhost")
+                || normalized.endsWith(".local")
+                || normalized.endsWith(".internal")
+                || "host.docker.internal".equals(normalized)
+                || "metadata.google.internal".equals(normalized)) {
+            throw ApiException.invalidArgument(
+                    "Git 仓库 URL 不允许指向本机或内网主机",
+                    List.of(new ErrorDetail(field, "FORBIDDEN_HOST", "INTERNAL_GIT_HOST_FORBIDDEN", "请提供公开可访问的 Git 仓库地址"))
+            );
+        }
+        boolean looksLikeIpLiteral = normalized.contains(":") || normalized.matches("^[0-9.]+$");
+        if (looksLikeIpLiteral) {
+            try {
+                InetAddress addr = InetAddress.getByName(normalized);
+                if (!PublicWebPageFetcher.isPublicAddress(addr)) {
+                    throw ApiException.invalidArgument(
+                            "Git 仓库 URL 不允许指向内网或保留 IP 地址",
+                            List.of(new ErrorDetail(field, "FORBIDDEN_HOST", "INTERNAL_GIT_HOST_FORBIDDEN", "请提供公开可访问的 Git 仓库地址"))
+                    );
+                }
+            } catch (UnknownHostException ex) {
+                throw ApiException.invalidArgument(
+                        "Git 仓库 URL 包含无效主机地址",
+                        List.of(new ErrorDetail(field, "INVALID_FORMAT", "INVALID_URL_HOST", "请提供有效的 Git 仓库地址"))
+                );
+            }
         }
     }
 

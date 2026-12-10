@@ -85,6 +85,7 @@ type SchemaEnumStrings =
   | TaskResultStatusDetail
   | TaskSseEventFrame['event']
   | 'METADATA_ONLY'
+  | 'KW_SYNCED'
   | ErrorCode;
 
 // TypeScript widens imported JSON string literals to `string`.
@@ -139,6 +140,9 @@ const VALID_VERSION_STATUSES = new Set<string>([
 const VALID_AGENT_SYNC_STATUSES = new Set<string>([
   'NOT_APPLICABLE',
   'SYNC_PENDING_CONTRACT',
+  'SYNC_PENDING',
+  'SYNCED',
+  'SYNC_FAILED',
 ] satisfies AgentSyncStatus[]);
 const VALID_SESSION_STATUSES = new Set<string>(['ACTIVE', 'ARCHIVED'] satisfies SessionStatus[]);
 const VALID_TASK_OPERATIONS = new Set<string>(['QNA', 'INVESTIGATION'] satisfies TaskOperation[]);

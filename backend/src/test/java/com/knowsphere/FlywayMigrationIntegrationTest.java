@@ -26,9 +26,9 @@ class FlywayMigrationIntegrationTest {
     private JdbcTemplate jdbcTemplate;
 
     @Test
-    void flywayAppliesV1ThroughV5AndCreatesOnlyKnowSpherePlatformTables() {
+    void flywayAppliesV1ThroughV10AndCreatesOnlyKnowSpherePlatformTables() {
         assertThat(flyway.info().current()).isNotNull();
-        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("5");
+        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("10");
 
         List<String> tables = jdbcTemplate.queryForList(
                 "SELECT LOWER(table_name) FROM information_schema.tables WHERE LOWER(table_schema) = 'public'",
@@ -160,6 +160,30 @@ class FlywayMigrationIntegrationTest {
         assertThatThrownBy(() -> jdbcTemplate.update(
                 "INSERT INTO resource_versions (id, resource_id, version_no, source_revision, object_key, file_name, media_type, size_bytes, checksum_sha256, status, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 UUID.randomUUID(), fileResourceId, 2, null, objKey2, "good2.pdf", "application/pdf", 128L, "short-hash", "STORED", userId, now
+        )).isInstanceOf(DataIntegrityViolationException.class);
+
+        // V6: GIT_REPOSITORY with KW_SYNCED + SYNC_PENDING + valid source_ref_kind succeeds
+        jdbcTemplate.update(
+                "INSERT INTO resources (id, knowledge_base_id, space_id, type, display_name, source_uri, source_ref_kind, source_ref_name, source_is_private, registration_mode, status, agent_sync_status, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                UUID.randomUUID(), kbId, spaceId, "GIT_REPOSITORY", "Synced GitHub Repo", "https://github.com/org/repo", "branch", "main", false, "KW_SYNCED", "REGISTERED", "SYNC_PENDING", userId, now, now
+        );
+
+        // V6: Invalid source_ref_kind rejected
+        assertThatThrownBy(() -> jdbcTemplate.update(
+                "INSERT INTO resources (id, knowledge_base_id, space_id, type, display_name, source_uri, source_ref_kind, registration_mode, status, agent_sync_status, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                UUID.randomUUID(), kbId, spaceId, "GIT_REPOSITORY", "Bad RefKind", "https://github.com/org/repo2", "invalid", "KW_SYNCED", "REGISTERED", "SYNC_PENDING", userId, now, now
+        )).isInstanceOf(DataIntegrityViolationException.class);
+
+        // V6: WEB_PAGE cannot use KW_SYNCED registration_mode with NOT_APPLICABLE
+        assertThatThrownBy(() -> jdbcTemplate.update(
+                "INSERT INTO resources (id, knowledge_base_id, space_id, type, display_name, source_uri, registration_mode, status, agent_sync_status, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                UUID.randomUUID(), kbId, spaceId, "WEB_PAGE", "Bad Web Sync", "https://example.org/doc", "KW_SYNCED", "REGISTERED", "NOT_APPLICABLE", userId, now, now
+        )).isInstanceOf(DataIntegrityViolationException.class);
+
+        // V10: Invalid sync_stage rejected
+        assertThatThrownBy(() -> jdbcTemplate.update(
+                "INSERT INTO resources (id, knowledge_base_id, space_id, type, display_name, source_uri, registration_mode, status, agent_sync_status, sync_stage, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                UUID.randomUUID(), kbId, spaceId, "FILE", "bad-stage.md", null, null, "STORED", "SYNC_PENDING", "INVALID_STAGE", userId, now, now
         )).isInstanceOf(DataIntegrityViolationException.class);
     }
 

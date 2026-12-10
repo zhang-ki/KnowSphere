@@ -74,6 +74,15 @@ public class SpaceController {
         return spaceService.getSpace(actor, spaceId);
     }
 
+    @PatchMapping("/spaces/{spaceId}")
+    public SpaceResponse updateSpace(
+            @PathVariable("spaceId") UUID spaceId,
+            @Valid @RequestBody UpdateSpaceRequest request
+    ) {
+        ActorPrincipal actor = currentActorService.requireCurrentActor();
+        return spaceService.updateSpace(actor, spaceId, request);
+    }
+
     @GetMapping("/spaces/{spaceId}/members")
     public PageResponse<SpaceMemberResponse> listSpaceMembers(
             @PathVariable("spaceId") UUID spaceId,

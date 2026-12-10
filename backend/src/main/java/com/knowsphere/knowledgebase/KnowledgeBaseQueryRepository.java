@@ -56,12 +56,15 @@ public class KnowledgeBaseQueryRepository {
         long total = countQuery.getSingleResult();
 
         List<UUID> kbIds = entities.stream().map(KnowledgeBaseEntity::getId).toList();
-        Map<UUID, Long> counts = kbIds.isEmpty()
+        Map<UUID, KnowledgeBaseResourceCountPort.ResourceReadinessCounts> counts = kbIds.isEmpty()
                 ? Map.of()
-                : resourceCountPort.countCatalogResourcesByKnowledgeBaseIds(kbIds);
+                : resourceCountPort.countResourceReadinessByKnowledgeBaseIds(kbIds);
 
         List<KnowledgeBaseResponse> items = entities.stream()
-                .map(kb -> KnowledgeBaseResponse.from(kb, counts.getOrDefault(kb.getId(), 0L)))
+                .map(kb -> KnowledgeBaseResponse.from(
+                        kb,
+                        counts.getOrDefault(kb.getId(), KnowledgeBaseResourceCountPort.ResourceReadinessCounts.ZERO)
+                ))
                 .toList();
 
         return new PageResponse<>(items, pageable.getPageNumber() + 1, pageable.getPageSize(), total);

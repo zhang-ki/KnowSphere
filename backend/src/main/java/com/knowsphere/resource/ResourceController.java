@@ -59,6 +59,16 @@ public class ResourceController {
         return resourceService.registerResource(actor, knowledgeBaseId, request, idempotencyKey);
     }
 
+    @PostMapping("/knowledge-bases/{knowledgeBaseId}/resources/web-import")
+    public ResponseEntity<ResourceResponse> importWebPage(
+            @PathVariable("knowledgeBaseId") UUID knowledgeBaseId,
+            @RequestHeader(name = "Idempotency-Key", required = false) String idempotencyKey,
+            @Valid @RequestBody WebPageImportRequest request
+    ) {
+        return resourceService.importWebPage(
+                currentActorService.requireCurrentActor(), knowledgeBaseId, request, idempotencyKey);
+    }
+
     @PostMapping(
             value = "/knowledge-bases/{knowledgeBaseId}/resources/upload",
             consumes = MediaType.MULTIPART_FORM_DATA_VALUE

@@ -16,10 +16,25 @@ import type {
 import { Pagination } from '../components/Pagination';
 import { RoleBadge, SpaceTypeBadge, StatusBadge } from '../components/RoleBadge';
 import { EmptyState, ErrorAlert, LoadingSkeleton } from '../components/StatusFeedback';
+import { TechnicalDetails } from '../components/TechnicalDetails';
 import { canManageSpaceMembers, useAppContext } from '../context/AppContext';
 import styles from './Pages.module.css';
 
-const ALL_ROLES: readonly SpaceRole[] = ['OWNER', 'ADMIN', 'EDITOR', 'CONTRIBUTOR', 'VIEWER'];
+const ALL_ROLES: readonly { value: SpaceRole; label: string }[] = [
+  { value: 'OWNER', label: '所有者' },
+  { value: 'ADMIN', label: '管理员' },
+  { value: 'EDITOR', label: '编辑者' },
+  { value: 'CONTRIBUTOR', label: '贡献者' },
+  { value: 'VIEWER', label: '只读成员' },
+];
+
+const ROLE_LABEL_MAP: Record<SpaceRole, string> = {
+  OWNER: '所有者',
+  ADMIN: '管理员',
+  EDITOR: '编辑者',
+  CONTRIBUTOR: '贡献者',
+  VIEWER: '只读成员',
+};
 
 interface SpaceHeadState {
   key: string;
@@ -64,7 +79,6 @@ export function SpaceMembersPage(): React.ReactElement {
     error: null,
   });
 
-  // Per-row role draft state scoped to spaceId
   const [draftRoles, setDraftRoles] = useState<Record<string, SpaceRole>>({});
   const [mutatingUserId, setMutatingUserId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<{ key: string; error: PlatformApiError } | null>(
@@ -72,7 +86,6 @@ export function SpaceMembersPage(): React.ReactElement {
   );
   const [actionNotice, setActionNotice] = useState<{ key: string; text: string } | null>(null);
 
-  // Add member form state
   const [newUserId, setNewUserId] = useState('');
   const [newRole, setNewRole] = useState<SpaceRole>('VIEWER');
   const [idempotencyKey, setIdempotencyKey] = useState(() => generateIdempotencyKey());
@@ -236,7 +249,7 @@ export function SpaceMembersPage(): React.ReactElement {
         }
         setActionNotice({
           key: keySnapshot,
-          text: `已添加成员「${added.displayName}」（角色：${added.role}）`,
+          text: `已添加成员「${added.displayName}」（${ROLE_LABEL_MAP[added.role]}）`,
         });
         setNewUserId('');
         setIdempotencyKey(generateIdempotencyKey());
@@ -269,7 +282,7 @@ export function SpaceMembersPage(): React.ReactElement {
         }
         setActionNotice({
           key: keySnapshot,
-          text: `已将「${updated.displayName}」的角色更新为 ${updated.role}`,
+          text: `已将「${updated.displayName}」的角色更新为 ${ROLE_LABEL_MAP[updated.role]}`,
         });
         setMembersReloadTick((t) => t + 1);
         setSpaceRefreshTick((t) => t + 1);
@@ -300,7 +313,7 @@ export function SpaceMembersPage(): React.ReactElement {
         }
         setActionNotice({
           key: keySnapshot,
-          text: `已移除成员「${updated.displayName}」（status: ${updated.status}）`,
+          text: `已移除成员「${updated.displayName}」`,
         });
         setMembersReloadTick((t) => t + 1);
         setSpaceRefreshTick((t) => t + 1);
@@ -318,9 +331,8 @@ export function SpaceMembersPage(): React.ReactElement {
     [api, spaceId, spaceKey, refreshActor]
   );
 
-  // If space itself is loading, show skeleton immediately so old space members never appear
   if (effectiveSpace.status === 'loading') {
-    return <LoadingSkeleton label="正在加载空间成员与权限信息..." rows={3} />;
+    return <LoadingSkeleton label="正在加载成员列表..." rows={3} />;
   }
 
   if (effectiveSpace.status === 'error' && effectiveSpace.error) {
@@ -329,7 +341,7 @@ export function SpaceMembersPage(): React.ReactElement {
         <ErrorAlert error={effectiveSpace.error} onRetry={() => setSpaceReloadTick((t) => t + 1)} />
         <div>
           <Link to="/spaces" className={styles.btnSecondary}>
-            返回空间列表
+            返回所有空间
           </Link>
         </div>
       </div>
@@ -338,7 +350,7 @@ export function SpaceMembersPage(): React.ReactElement {
 
   const space = effectiveSpace.space;
   if (!space) {
-    return <EmptyState title="未找到空间" description="无法获取空间元数据。" />;
+    return <EmptyState title="未找到空间" description="无法获取空间信息。" />;
   }
 
   const canManage = canManageSpaceMembers(space.role);
@@ -349,18 +361,16 @@ export function SpaceMembersPage(): React.ReactElement {
       <div className={styles.pageHeader}>
         <div>
           <div className={styles.itemTitleRow}>
-            <h1 className={styles.pageTitle}>{space.name} — 成员与角色</h1>
+            <h1 className={styles.pageTitle}>{space.name} · 成员管理</h1>
             <SpaceTypeBadge type={space.type} />
             <RoleBadge role={space.role} />
           </div>
-          <p className={styles.pageSubtitle}>
-            空间 UUID: <code className={styles.mono}>{space.id}</code>
-          </p>
+          <p className={styles.pageSubtitle}>管理空间成员及访问权限。</p>
         </div>
 
         <div className={styles.headerActions}>
           <Link to={`/spaces/${space.id}`} className={styles.btnSecondary}>
-            返回空间详情
+            返回知识库
           </Link>
           <Link to="/spaces" className={styles.btnSecondary}>
             所有空间
@@ -370,14 +380,13 @@ export function SpaceMembersPage(): React.ReactElement {
 
       {!canManage ? (
         <div className={styles.noticeWarning} role="status" data-testid="permission-readonly-notice">
-          当前您在此空间的角色为 <strong>{space.role}</strong>。依据服务端权限模型，仅{' '}
-          <code>OWNER</code> 与 <code>ADMIN</code> 可添加成员、调整角色或移除成员。
+          你当前的角色为 <strong>{ROLE_LABEL_MAP[space.role]}</strong>，仅空间所有者与管理员可以添加或调整成员权限。
         </div>
       ) : null}
 
       {isPersonal ? (
         <div className={styles.noticeInfo} role="status">
-          个人空间（<code>PERSONAL</code>）仅归属所有者本人，不支持添加协作团队成员。
+          个人空间仅归属所有者本人，不支持添加其他协作成员。
         </div>
       ) : null}
 
@@ -400,7 +409,7 @@ export function SpaceMembersPage(): React.ReactElement {
                   setActionError(null);
                 }}
               >
-                生成新 Idempotency-Key
+                重试提交
               </button>
             ) : undefined
           }
@@ -426,16 +435,16 @@ export function SpaceMembersPage(): React.ReactElement {
                   setPage(1);
                 }}
               >
-                <option value="ALL">全部成员状态</option>
-                <option value="ACTIVE">ACTIVE</option>
-                <option value="INVITED">INVITED</option>
-                <option value="REMOVED">REMOVED</option>
+                <option value="ALL">全部状态</option>
+                <option value="ACTIVE">使用中</option>
+                <option value="INVITED">已邀请</option>
+                <option value="REMOVED">已移除</option>
               </select>
             </div>
           </div>
 
           {effectiveMembers.status === 'loading' ? (
-            <LoadingSkeleton label="正在加载空间成员列表..." rows={3} />
+            <LoadingSkeleton label="正在加载成员列表..." rows={3} />
           ) : effectiveMembers.status === 'error' && effectiveMembers.error ? (
             <ErrorAlert
               error={effectiveMembers.error}
@@ -443,8 +452,8 @@ export function SpaceMembersPage(): React.ReactElement {
             />
           ) : effectiveMembers.data && effectiveMembers.data.items.length === 0 ? (
             <EmptyState
-              title="当前筛选条件下无成员"
-              description="没有匹配的成员记录，可切换状态筛选或通过右侧表单添加成员。"
+              title="没有符合条件的成员"
+              description="调整上方状态筛选，或在右侧添加新成员。"
             />
           ) : effectiveMembers.data ? (
             <>
@@ -453,9 +462,9 @@ export function SpaceMembersPage(): React.ReactElement {
                   <thead>
                     <tr>
                       <th scope="col">成员</th>
-                      <th scope="col">当前角色</th>
-                      <th scope="col">成员状态</th>
-                      <th scope="col">调整角色与操作</th>
+                      <th scope="col">角色</th>
+                      <th scope="col">状态</th>
+                      <th scope="col">操作</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -473,8 +482,7 @@ export function SpaceMembersPage(): React.ReactElement {
                             <div>
                               <strong>{member.displayName}</strong>
                             </div>
-                            <div className={styles.hint}>{member.email ?? '未配置邮箱'}</div>
-                            <div className={`${styles.hint} ${styles.mono}`}>{member.userId}</div>
+                            <div className={styles.hint}>{member.email ?? '未绑定邮箱'}</div>
                           </td>
                           <td>
                             <RoleBadge role={member.role} />
@@ -502,8 +510,8 @@ export function SpaceMembersPage(): React.ReactElement {
                                 }
                               >
                                 {ALL_ROLES.map((r) => (
-                                  <option key={r} value={r}>
-                                    {r}
+                                  <option key={r.value} value={r.value}>
+                                    {r.label}
                                   </option>
                                 ))}
                               </select>
@@ -514,7 +522,7 @@ export function SpaceMembersPage(): React.ReactElement {
                                 disabled={isRowDisabled || draftRole === member.role}
                                 onClick={() => void handleUpdateRole(member, draftRole)}
                               >
-                                更新角色
+                                保存角色
                               </button>
 
                               <button
@@ -523,7 +531,7 @@ export function SpaceMembersPage(): React.ReactElement {
                                 disabled={isRowDisabled}
                                 onClick={() => void handleRemoveMember(member)}
                               >
-                                移除成员
+                                移除
                               </button>
                             </div>
                           </td>
@@ -534,17 +542,19 @@ export function SpaceMembersPage(): React.ReactElement {
                 </table>
               </div>
 
-              <Pagination
-                page={effectiveMembers.data.page}
-                pageSize={effectiveMembers.data.pageSize}
-                total={effectiveMembers.data.total}
-                onPageChange={setPage}
-                onPageSizeChange={(nextSize) => {
-                  setPageSize(nextSize);
-                  setPage(1);
-                }}
-                ariaLabel="成员列表分页"
-              />
+              {effectiveMembers.data.total > effectiveMembers.data.pageSize ? (
+                <Pagination
+                  page={effectiveMembers.data.page}
+                  pageSize={effectiveMembers.data.pageSize}
+                  total={effectiveMembers.data.total}
+                  onPageChange={setPage}
+                  onPageSizeChange={(nextSize) => {
+                    setPageSize(nextSize);
+                    setPage(1);
+                  }}
+                  ariaLabel="成员列表分页"
+                />
+              ) : null}
             </>
           ) : null}
         </section>
@@ -558,7 +568,7 @@ export function SpaceMembersPage(): React.ReactElement {
             {mode === 'mock' && mockDirectoryUsers.length > 0 ? (
               <div className={styles.field}>
                 <label htmlFor="mock-directory-picker" className={styles.label}>
-                  Mock 演示用户速填（可选）
+                  选择演示用户（可选）
                 </label>
                 <select
                   id="mock-directory-picker"
@@ -571,10 +581,10 @@ export function SpaceMembersPage(): React.ReactElement {
                     }
                   }}
                 >
-                  <option value="">选择演示用户填入 UUID...</option>
+                  <option value="">快速选择演示成员...</option>
                   {mockDirectoryUsers.map((u) => (
                     <option key={u.id} value={u.id}>
-                      {u.displayName} ({u.email ?? u.id})
+                      {u.displayName}（{u.email ?? '未设置邮箱'}）
                     </option>
                   ))}
                 </select>
@@ -583,7 +593,7 @@ export function SpaceMembersPage(): React.ReactElement {
 
             <div className={styles.field}>
               <label htmlFor="member-user-id" className={styles.label}>
-                目标用户 UUID
+                成员账号 ID
               </label>
               <input
                 id="member-user-id"
@@ -591,7 +601,7 @@ export function SpaceMembersPage(): React.ReactElement {
                 type="text"
                 required
                 className={`${styles.input} ${styles.mono}`}
-                placeholder="例如：11111111-1111-4111-8111-111111111103"
+                placeholder="输入成员用户 ID"
                 value={newUserId}
                 disabled={!canManage || isPersonal}
                 onChange={(e) => setNewUserId(e.target.value)}
@@ -611,38 +621,43 @@ export function SpaceMembersPage(): React.ReactElement {
                 onChange={(e) => setNewRole(e.target.value as SpaceRole)}
               >
                 {ALL_ROLES.map((r) => (
-                  <option key={r} value={r}>
-                    {r}
+                  <option key={r.value} value={r.value}>
+                    {r.label}
                   </option>
                 ))}
               </select>
             </div>
 
-            <div className={styles.field}>
-              <label htmlFor="member-idempotency-key" className={styles.label}>
-                Idempotency-Key（幂等键）
-              </label>
-              <div className={styles.inlineInputRow}>
-                <input
-                  id="member-idempotency-key"
-                  name="idempotencyKey"
-                  type="text"
-                  maxLength={128}
-                  className={`${styles.input} ${styles.mono}`}
-                  value={idempotencyKey}
-                  disabled={!canManage || isPersonal}
-                  onChange={(e) => setIdempotencyKey(e.target.value)}
-                />
-                <button
-                  type="button"
-                  className={styles.btnSecondary}
-                  disabled={!canManage || isPersonal}
-                  onClick={() => setIdempotencyKey(generateIdempotencyKey())}
-                >
-                  生成新 Key
-                </button>
+            <details className={styles.advancedOptions}>
+              <summary className={styles.linkBtn}>高级选项</summary>
+              <div className={styles.advancedBody}>
+                <div className={styles.field}>
+                  <label htmlFor="member-idempotency-key" className={styles.label}>
+                    请求幂等键（Idempotency-Key）
+                  </label>
+                  <div className={styles.inlineInputRow}>
+                    <input
+                      id="member-idempotency-key"
+                      name="idempotencyKey"
+                      type="text"
+                      maxLength={128}
+                      className={`${styles.input} ${styles.mono}`}
+                      value={idempotencyKey}
+                      disabled={!canManage || isPersonal}
+                      onChange={(e) => setIdempotencyKey(e.target.value)}
+                    />
+                    <button
+                      type="button"
+                      className={styles.btnSecondary}
+                      disabled={!canManage || isPersonal}
+                      onClick={() => setIdempotencyKey(generateIdempotencyKey())}
+                    >
+                      重新生成
+                    </button>
+                  </div>
+                </div>
               </div>
-            </div>
+            </details>
 
             <button
               type="submit"
@@ -654,6 +669,11 @@ export function SpaceMembersPage(): React.ReactElement {
           </form>
         </section>
       </div>
+
+      <TechnicalDetails
+        title="技术详情"
+        items={[{ label: '空间 ID', value: space.id }]}
+      />
     </div>
   );
 }

@@ -1,5 +1,6 @@
 package com.knowsphere.task;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
@@ -18,7 +19,9 @@ public record TaskResultResponse(
         boolean isMockResult,
         String contractStatus,
         String agentContractVersion,
-        Instant createdAt
+        Instant createdAt,
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        List<ToolTraceItem> toolTraces
 ) {
     public static TaskResultResponse from(TaskResultProjection projection, UUID taskId, TaskResultEntity entity) {
         return new TaskResultResponse(
@@ -33,9 +36,21 @@ public record TaskResultResponse(
                 projection.storageRef(),
                 entity.getExecutionMode(),
                 entity.isMockResult(),
+                resolveContractStatus(entity),
                 entity.getAgentContractVersion(),
-                entity.getAgentContractVersion(),
-                projection.createdAt()
+                projection.createdAt(),
+                projection.toolTraces()
         );
+    }
+
+    static String resolveContractStatus(TaskResultEntity entity) {
+        if (entity.getExecutionMode() == ExecutionMode.KNOWLEDGEWEAVER
+                && !entity.isMockResult()
+                && entity.getAgentContractVersion() != null
+                && !entity.getAgentContractVersion().isBlank()
+                && !"NONE/TBD".equals(entity.getAgentContractVersion())) {
+            return "CONFIRMED_BOTH";
+        }
+        return "NONE/TBD";
     }
 }

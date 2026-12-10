@@ -236,8 +236,23 @@ describe('MockPlatformStore + PlatformApi contract behaviors', () => {
     expect(uploadedV1.latestVersion?.checksumSha256).toMatch(/^[0-9a-f]{64}$/);
     expect(progressEvents).toEqual([0, 100]);
 
-    const fileV2 = new File(['# Updated markdown notes v2'], '架构设计-v2.md', {
+    // Cross-format append (.md onto .pdf) must be rejected with 422 INVALID_STATE
+    const crossFormatV2 = new File(['# Updated markdown notes v2'], '架构设计-v2.md', {
       type: 'text/markdown',
+    });
+    await expect(
+      api.uploadFileResource(kb.id, {
+        file: crossFormatV2,
+        resourceId: uploadedV1.id,
+        sourceRevision: 'rev-2-bad',
+      })
+    ).rejects.toMatchObject({
+      status: 422,
+      code: 'INVALID_STATE',
+    });
+
+    const fileV2 = new File(['%PDF-1.7 updated architecture v2'], '架构设计-v2.pdf', {
+      type: 'application/pdf',
     });
     const uploadedV2 = await api.uploadFileResource(kb.id, {
       file: fileV2,

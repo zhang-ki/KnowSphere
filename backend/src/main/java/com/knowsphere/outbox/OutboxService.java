@@ -73,6 +73,11 @@ public class OutboxService {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public Optional<OutboxMessageEntity> markPublished(UUID outboxMessageId, Instant now) {
+        return markPublishedInTransaction(outboxMessageId, now);
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Optional<OutboxMessageEntity> markPublishedInTransaction(UUID outboxMessageId, Instant now) {
         Optional<OutboxMessageEntity> opt = outboxMessageRepository.findByIdForUpdate(outboxMessageId);
         if (opt.isEmpty()) {
             return Optional.empty();

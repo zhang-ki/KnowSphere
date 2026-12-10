@@ -6,7 +6,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 public class AgentProperties {
 
     /**
-     * Execution mode: "fake" (default for local/test MVP) or "unbound".
+     * Execution mode: "fake" (default for local/test MVP), "unbound", or "knowledgeweaver" / "real".
      */
     private String mode = "fake";
 

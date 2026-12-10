@@ -13,8 +13,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 /**
- * Publishes due outbox rows through {@link OutboxTransportPort}. Broker ACK is the only signal
- * that moves a task QUEUED->DISPATCHED (never RUNNING). NACK/timeout/unroutable/exception
+ * Publishes due outbox rows through {@link OutboxTransportPort}. Broker ACK confirms dispatch;
+ * a correlated KW start event can confirm it if the reply arrives first. Publish failures
  * schedule bounded exponential retry and finally DEAD_LETTERED. Duplicate confirms are
  * idempotent via TaskLifecycleService/Inbox.
  */

@@ -565,6 +565,108 @@ class SpaceAuthorizationAndIdempotencyTest {
                 .andExpect(jsonPath("$.error.details[0].code").value("IDEMPOTENCY_PAYLOAD_CONFLICT"));
     }
 
+    @Test
+    void teamSpaceArchiveRestoreEnforcesRoleAndForbidsPersonalArchive() throws Exception {
+        String ownerSub = "sub-arch-owner-" + shortUuid();
+        String adminSub = "sub-arch-admin-" + shortUuid();
+        String viewerSub = "sub-arch-viewer-" + shortUuid();
+        String outsiderSub = "sub-arch-outsider-" + shortUuid();
+
+        provisionUserViaMe(ownerSub);
+        UUID adminId = provisionUserViaMe(adminSub);
+        UUID viewerId = provisionUserViaMe(viewerSub);
+        provisionUserViaMe(outsiderSub);
+
+        MvcResult meRes = mockMvc.perform(get("/api/v1/me").header("X-Dev-User-Subject", ownerSub))
+                .andExpect(status().isOk())
+                .andReturn();
+        String personalSpaceId = objectMapper.readTree(meRes.getResponse().getContentAsString())
+                .path("personalSpaceId").asText();
+
+        String orgSlug = "arch-org-" + shortUuid();
+        MvcResult orgRes = mockMvc.perform(post("/api/v1/organizations")
+                        .header("X-Dev-User-Subject", ownerSub)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"Archive Org " + shortUuid() + "\",\"slug\":\"" + orgSlug + "\"}"))
+                .andExpect(status().isCreated())
+                .andReturn();
+        String orgId = objectMapper.readTree(orgRes.getResponse().getContentAsString()).path("id").asText();
+
+        MvcResult spaceRes = mockMvc.perform(post("/api/v1/spaces")
+                        .header("X-Dev-User-Subject", ownerSub)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"Team Archive Space\",\"type\":\"TEAM\",\"organizationId\":\"" + orgId + "\"}"))
+                .andExpect(status().isCreated())
+                .andReturn();
+        UUID teamSpaceId = UUID.fromString(
+                objectMapper.readTree(spaceRes.getResponse().getContentAsString()).path("id").asText()
+        );
+        addMember(ownerSub, teamSpaceId, adminId, SpaceRole.ADMIN);
+        addMember(ownerSub, teamSpaceId, viewerId, SpaceRole.VIEWER);
+
+        // PERSONAL space cannot be archived -> 422 INVALID_STATE
+        mockMvc.perform(patch("/api/v1/spaces/" + personalSpaceId)
+                        .header("X-Dev-User-Subject", ownerSub)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"ARCHIVED\"}"))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.error.code").value("INVALID_STATE"))
+                .andExpect(jsonPath("$.error.details[0].code").value("PERSONAL_SPACE_CANNOT_ARCHIVE"));
+
+        // Empty PATCH body -> 400 INVALID_ARGUMENT
+        mockMvc.perform(patch("/api/v1/spaces/" + teamSpaceId)
+                        .header("X-Dev-User-Subject", ownerSub)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code").value("INVALID_ARGUMENT"));
+
+        // VIEWER cannot archive -> 403 FORBIDDEN; outsider -> 404 NOT_FOUND
+        mockMvc.perform(patch("/api/v1/spaces/" + teamSpaceId)
+                        .header("X-Dev-User-Subject", viewerSub)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"ARCHIVED\"}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error.code").value("FORBIDDEN"));
+        mockMvc.perform(patch("/api/v1/spaces/" + teamSpaceId)
+                        .header("X-Dev-User-Subject", outsiderSub)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"ARCHIVED\"}"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.error.code").value("NOT_FOUND"));
+
+        // ADMIN can archive TEAM space
+        mockMvc.perform(patch("/api/v1/spaces/" + teamSpaceId)
+                        .header("X-Dev-User-Subject", adminSub)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"ARCHIVED\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("ARCHIVED"))
+                .andExpect(jsonPath("$.role").value("ADMIN"));
+
+        // Archived space appears under status=ARCHIVED and not under status=ACTIVE
+        mockMvc.perform(get("/api/v1/spaces")
+                        .param("status", "ARCHIVED")
+                        .header("X-Dev-User-Subject", ownerSub))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[?(@.id=='" + teamSpaceId + "')].status").value("ARCHIVED"));
+        mockMvc.perform(get("/api/v1/spaces")
+                        .param("status", "ACTIVE")
+                        .header("X-Dev-User-Subject", ownerSub))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[?(@.id=='" + teamSpaceId + "')]").isEmpty());
+
+        // OWNER can restore and rename TEAM space
+        mockMvc.perform(patch("/api/v1/spaces/" + teamSpaceId)
+                        .header("X-Dev-User-Subject", ownerSub)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"Restored Team Space\",\"status\":\"ACTIVE\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.name").value("Restored Team Space"))
+                .andExpect(jsonPath("$.status").value("ACTIVE"))
+                .andExpect(jsonPath("$.role").value("OWNER"));
+    }
+
     private UUID provisionUserViaMe(String subject) throws Exception {
         MvcResult res = mockMvc.perform(get("/api/v1/me")
                         .header("X-Dev-User-Subject", subject)

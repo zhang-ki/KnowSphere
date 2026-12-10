@@ -135,6 +135,61 @@ public class SessionService {
         return SessionResponse.from(session, count);
     }
 
+    @Transactional
+    public SessionResponse updateSession(
+            ActorPrincipal actor,
+            UUID sessionId,
+            UpdateSessionRequest request
+    ) {
+        if (request == null || (request.title() == null && request.status() == null)) {
+            throw ApiException.invalidArgument(
+                    "必须至少提供一个更新字段（title 或 status）",
+                    List.of(new ErrorDetail(null, "EMPTY_PATCH", "AT_LEAST_ONE_FIELD_REQUIRED", "请提供需要更新的字段"))
+            );
+        }
+        SessionEntity lookup = sessionRepository.findById(sessionId)
+                .orElseThrow(() -> ApiException.notFound("请求的会话不存在或当前不可见"));
+        SpaceAuthorizationService.SpaceAccessContext spaceContext =
+                spaceAuthorizationService.requireWriteAccess(lookup.getSpaceId(), actor.userId());
+        requireActiveSpace(spaceContext);
+
+        String normalizedTitle = request.title() == null ? null : normalizeTitle(request.title());
+
+        SessionEntity locked = sessionRepository.findByIdForUpdate(sessionId)
+                .orElseThrow(() -> ApiException.notFound("请求的会话不存在或当前不可见"));
+        SessionStatus previousStatus = locked.getStatus();
+        Instant now = Instant.now();
+        locked.updateMetadata(normalizedTitle, request.status(), now);
+        sessionRepository.saveAndFlush(locked);
+
+        String auditAction = resolveSessionUpdateAuditAction(previousStatus, locked.getStatus());
+        auditService.record(
+                actor.userId(),
+                auditAction,
+                "SESSION",
+                locked.getId(),
+                locked.getSpaceId(),
+                Map.of(
+                        "title", locked.getTitle(),
+                        "previousStatus", previousStatus.name(),
+                        "newStatus", locked.getStatus().name()
+                )
+        );
+
+        long count = taskCountPort.countTasksBySessionId(locked.getId());
+        return SessionResponse.from(locked, count);
+    }
+
+    private String resolveSessionUpdateAuditAction(SessionStatus previousStatus, SessionStatus newStatus) {
+        if (previousStatus != SessionStatus.ARCHIVED && newStatus == SessionStatus.ARCHIVED) {
+            return "SESSION_ARCHIVED";
+        }
+        if (previousStatus == SessionStatus.ARCHIVED && newStatus == SessionStatus.ACTIVE) {
+            return "SESSION_RESTORED";
+        }
+        return "SESSION_UPDATED";
+    }
+
     @Transactional(readOnly = true)
     public SessionEntity requireReadableSession(UUID sessionId, UUID userId) {
         SessionEntity session = sessionRepository.findById(sessionId)

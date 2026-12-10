@@ -1,6 +1,9 @@
 import '@testing-library/jest-dom/vitest';
-import { cleanup } from '@testing-library/react';
+import { cleanup, configure } from '@testing-library/react';
 import { afterEach } from 'vitest';
+
+// Give cold React.lazy route imports enough headroom under parallel Vitest worker load
+configure({ asyncUtilTimeout: 5000 });
 
 // Align Node undici Request with jsdom AbortSignal in Vitest on Node 24
 const NativeRequest = globalThis.Request;

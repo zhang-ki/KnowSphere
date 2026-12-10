@@ -94,8 +94,8 @@ public class KnowledgeBaseService {
     @Transactional(readOnly = true)
     public KnowledgeBaseResponse getKnowledgeBase(ActorPrincipal actor, UUID knowledgeBaseId) {
         KnowledgeBaseAccessContext context = requireReadableKnowledgeBase(knowledgeBaseId, actor.userId());
-        long resourceCount = resourceCountPort.countCatalogResources(knowledgeBaseId);
-        return KnowledgeBaseResponse.from(context.knowledgeBase(), resourceCount);
+        var counts = resourceCountPort.countResourceReadiness(knowledgeBaseId);
+        return KnowledgeBaseResponse.from(context.knowledgeBase(), counts);
     }
 
     @Transactional
@@ -161,8 +161,8 @@ public class KnowledgeBaseService {
                 )
         );
 
-        long resourceCount = resourceCountPort.countCatalogResources(lockedKb.getId());
-        return KnowledgeBaseResponse.from(lockedKb, resourceCount);
+        var counts = resourceCountPort.countResourceReadiness(lockedKb.getId());
+        return KnowledgeBaseResponse.from(lockedKb, counts);
     }
 
     @Transactional(readOnly = true)

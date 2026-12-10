@@ -5,22 +5,39 @@ import paginationFixtures from '../../../contracts/platform/fixtures/pagination-
 import sessionTaskFixtures from '../../../contracts/platform/fixtures/b05-b06-sessions-tasks.json';
 import sseFixtures from '../../../contracts/platform/fixtures/sse-task-events.json';
 import { parseEventSeq } from './taskEvents';
+import {
+  ALLOWED_UPLOAD_EXTENSIONS as SHARED_ALLOWED_UPLOAD_EXTENSIONS,
+  MAX_UPLOAD_SIZE_BYTES as SHARED_MAX_UPLOAD_SIZE_BYTES,
+} from '../utils/uploadConstants';
 import type {
   AddSpaceMemberRequest,
+  CallGraphDirection,
   CreateKnowledgeBaseRequest,
   CreateOrganizationRequest,
   CreateSessionRequest,
   CreateSpaceRequest,
   CreateTaskRequest,
   CurrentActorResponse,
+  DiffDetailLevel,
   ErrorResponse,
+  GitRefKind,
   KnowledgeBase,
   KnowledgeBaseListResponse,
   KnowledgeBaseStatus,
   MembershipStatus,
   Organization,
   OrganizationListResponse,
+  RefreshResourceRequest,
   RegisterResourceRequest,
+  ResourceCallGraphResponse,
+  ResourceContextReadRequest,
+  ResourceContextReadResponse,
+  ResourceGrepRequest,
+  ResourceGrepResponse,
+  ResourceOutlineResponse,
+  ResourceRefreshResponse,
+  ResourceVersionDiffRequest,
+  ResourceVersionDiffResponse,
   ResultReferenceItem,
   Resource,
   ResourceListResponse,
@@ -31,6 +48,10 @@ import type {
   ResourceVersionListResponse,
   Session,
   SessionListResponse,
+  SessionStatus,
+  UpdateSessionRequest,
+  SourceRevisionItem,
+  SourceRevisionListResponse,
   Space,
   SpaceListResponse,
   SpaceMember,
@@ -133,16 +154,10 @@ const VALID_KB_STATUSES: readonly KnowledgeBaseStatus[] = ['ACTIVE', 'ARCHIVED']
 const VALID_RESOURCE_TYPES: readonly ResourceType[] = ['FILE', 'WEB_PAGE', 'GIT_REPOSITORY'];
 const VALID_RESOURCE_STATUSES: readonly ResourceStatus[] = ['REGISTERED', 'STORED', 'ARCHIVED', 'DELETED'];
 const VALID_RESOURCE_PATCH_STATUSES: readonly ResourcePatchStatus[] = ['REGISTERED', 'STORED', 'ARCHIVED'];
+const VALID_GIT_REF_KINDS: readonly GitRefKind[] = ['branch', 'tag', 'commit'];
 
-export const ALLOWED_UPLOAD_EXTENSIONS: readonly string[] = [
-  '.pdf',
-  '.docx',
-  '.md',
-  '.markdown',
-  '.txt',
-  '.py',
-];
-export const MAX_UPLOAD_SIZE_BYTES = 100 * 1024 * 1024; // 100 MiB per OpenAPI v1 contract
+export const ALLOWED_UPLOAD_EXTENSIONS: readonly string[] = SHARED_ALLOWED_UPLOAD_EXTENSIONS;
+export const MAX_UPLOAD_SIZE_BYTES = SHARED_MAX_UPLOAD_SIZE_BYTES;
 
 const EXTENSION_MEDIA_TYPES: Record<string, string> = {
   '.pdf': 'application/pdf',
@@ -150,6 +165,8 @@ const EXTENSION_MEDIA_TYPES: Record<string, string> = {
   '.md': 'text/markdown',
   '.markdown': 'text/markdown',
   '.txt': 'text/plain',
+  '.html': 'text/html',
+  '.zip': 'application/zip',
   '.py': 'text/x-python',
 };
 
@@ -281,6 +298,7 @@ export class MockPlatformStore {
   private knowledgeBases = new Map<string, KnowledgeBase>();
   private resources = new Map<string, Resource>();
   private versionsByResource = new Map<string, ResourceVersion[]>();
+  private revisionsByResource = new Map<string, SourceRevisionItem[]>();
   private idempotency = new Map<string, IdempotencyRecord>();
   private sessions = new Map<string, Session>();
   private tasks = new Map<string, Task>();
@@ -301,6 +319,7 @@ export class MockPlatformStore {
     this.knowledgeBases.clear();
     this.resources.clear();
     this.versionsByResource.clear();
+    this.revisionsByResource.clear();
     this.idempotency.clear();
     this.sequence = 100;
 
@@ -644,6 +663,88 @@ export class MockPlatformStore {
       this.versionsByResource.set(resInSpace3303.id, [cloneJson(resInSpace3303.latestVersion)]);
     }
 
+    // Seed KnowledgeWeaver SourceRevision histories for demo & 5-layer diff testing
+    this.revisionsByResource.set('66666666-6666-4666-8666-666666666603', [
+      {
+        revisionId: 'rev-git-0002',
+        sourceId: 'kw-src-6603',
+        sourceVersionId: null,
+        originType: 'github',
+        commitSha: 'e4f9a12b88c3d0194f72c3a4b5d6e7f8091a2b3c',
+        treeSha: '11223344556677889900aabbccddeeff00112233',
+        branch: 'main',
+        tag: 'v1.2.0',
+        parentCommit: 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678',
+        parentRevisionId: 'rev-git-0001',
+        manifestHash: 'b'.repeat(64),
+        importedAt: '2026-11-22T09:15:00Z',
+        revisionStatus: 'ready',
+        fileCount: 18,
+        isCurrent: true,
+        generationIds: ['gen-kw-20261122-02'],
+        metadata: { commitMessage: 'feat: add winograd fast path and update engine signature' },
+      },
+      {
+        revisionId: 'rev-git-0001',
+        sourceId: 'kw-src-6603',
+        sourceVersionId: null,
+        originType: 'github',
+        commitSha: 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678',
+        treeSha: '00112233445566778899aabbccddeeff11223344',
+        branch: 'main',
+        tag: 'v1.1.0',
+        parentCommit: null,
+        parentRevisionId: null,
+        manifestHash: 'a'.repeat(64),
+        importedAt: '2026-11-18T08:00:00Z',
+        revisionStatus: 'superseded',
+        fileCount: 16,
+        isCurrent: false,
+        generationIds: ['gen-kw-20261118-01'],
+        metadata: { commitMessage: 'chore: initial repository import' },
+      },
+    ]);
+    this.revisionsByResource.set('66666666-6666-4666-8666-666666666601', [
+      {
+        revisionId: 'rev-file-6601-v2',
+        sourceId: 'kw-src-6601',
+        sourceVersionId: '77777777-7777-4777-8777-777777777702',
+        originType: 'local',
+        commitSha: null,
+        treeSha: null,
+        branch: null,
+        tag: 'v2',
+        parentCommit: null,
+        parentRevisionId: 'rev-file-6601-v1',
+        manifestHash: 'd'.repeat(64),
+        importedAt: '2026-11-22T08:30:00Z',
+        revisionStatus: 'ready',
+        fileCount: 1,
+        isCurrent: true,
+        generationIds: ['gen-kw-file-02'],
+        metadata: { fileName: '市场报告-v2.pdf' },
+      },
+      {
+        revisionId: 'rev-file-6601-v1',
+        sourceId: 'kw-src-6601',
+        sourceVersionId: '77777777-7777-4777-8777-777777777701',
+        originType: 'local',
+        commitSha: null,
+        treeSha: null,
+        branch: null,
+        tag: 'v1',
+        parentCommit: null,
+        parentRevisionId: null,
+        manifestHash: 'c'.repeat(64),
+        importedAt: '2026-11-20T10:00:00Z',
+        revisionStatus: 'superseded',
+        fileCount: 1,
+        isCurrent: false,
+        generationIds: ['gen-kw-file-01'],
+        metadata: { fileName: '市场报告-v1.pdf' },
+      },
+    ]);
+
     this.recomputeAllKbCounts();
     this.sessions.clear();
     this.tasks.clear();
@@ -658,13 +759,44 @@ export class MockPlatformStore {
     if (!kb) {
       return;
     }
-    let count = 0;
+    let total = 0;
+    let searchable = 0;
+    let indexing = 0;
+    let failed = 0;
+    let bookmark = 0;
+    let archived = 0;
     for (const r of this.resources.values()) {
-      if (r.knowledgeBaseId === kbId && r.status !== 'DELETED') {
-        count += 1;
+      if (r.knowledgeBaseId !== kbId || r.status === 'DELETED') {
+        continue;
+      }
+      total += 1;
+      const hasPreviousSynced = Boolean(
+        r.sourceMetadata?.lastSyncedAt && r.sourceMetadata?.kwSourceId
+      );
+      if (r.status === 'ARCHIVED') {
+        archived += 1;
+      } else if (r.agentSyncStatus === 'SYNCED') {
+        searchable += 1;
+      } else if (r.agentSyncStatus === 'SYNC_PENDING') {
+        if (hasPreviousSynced) {
+          searchable += 1;
+        }
+        indexing += 1;
+      } else if (r.agentSyncStatus === 'SYNC_FAILED') {
+        if (hasPreviousSynced) {
+          searchable += 1;
+        }
+        failed += 1;
+      } else if (r.agentSyncStatus === 'NOT_APPLICABLE') {
+        bookmark += 1;
       }
     }
-    kb.resourceCount = count;
+    kb.resourceCount = total;
+    kb.searchableResourceCount = searchable;
+    kb.indexingResourceCount = indexing;
+    kb.failedResourceCount = failed;
+    kb.bookmarkResourceCount = bookmark;
+    kb.archivedResourceCount = archived;
   }
 
   private recomputeAllKbCounts(): void {
@@ -1052,11 +1184,16 @@ export class MockPlatformStore {
       return this.handleCreateSpace(ctx);
     }
 
-    // GET /api/v1/spaces/{spaceId}
+    // GET, PATCH /api/v1/spaces/{spaceId}
     const spaceDetailMatch = pathname.match(/^\/api\/v1\/spaces\/([^/]+)$/);
-    if (method === 'GET' && spaceDetailMatch) {
+    if (spaceDetailMatch) {
       const spaceId = spaceDetailMatch[1] ?? '';
-      return this.handleGetSpace(actor.id, spaceId);
+      if (method === 'GET') {
+        return this.handleGetSpace(actor.id, spaceId);
+      }
+      if (method === 'PATCH') {
+        return this.handleUpdateSpace(actor.id, spaceId, ctx.body);
+      }
     }
 
     // GET, POST /api/v1/spaces/{spaceId}/members
@@ -1115,6 +1252,11 @@ export class MockPlatformStore {
       }
     }
 
+    const webImportMatch = pathname.match(/^\/api\/v1\/knowledge-bases\/([^/]+)\/resources\/web-import$/);
+    if (method === 'POST' && webImportMatch) {
+      return this.handleWebImport(ctx, webImportMatch[1]!);
+    }
+
     // POST /api/v1/knowledge-bases/{knowledgeBaseId}/resources/upload
     const kbUploadMatch = pathname.match(/^\/api\/v1\/knowledge-bases\/([^/]+)\/resources\/upload$/);
     if (method === 'POST' && kbUploadMatch) {
@@ -1144,10 +1286,65 @@ export class MockPlatformStore {
       return this.handleListResourceVersions(actor.id, resourceId, url);
     }
 
+    // POST /api/v1/resources/{resourceId}/refresh
+    const resourceRefreshMatch = pathname.match(/^\/api\/v1\/resources\/([^/]+)\/refresh$/);
+    if (method === 'POST' && resourceRefreshMatch) {
+      const resourceId = resourceRefreshMatch[1] ?? '';
+      return this.handleRefreshResource(actor.id, resourceId, ctx.body);
+    }
+
+    // GET /api/v1/resources/{resourceId}/revisions
+    const resourceRevisionsMatch = pathname.match(/^\/api\/v1\/resources\/([^/]+)\/revisions$/);
+    if (method === 'GET' && resourceRevisionsMatch) {
+      const resourceId = resourceRevisionsMatch[1] ?? '';
+      return this.handleListResourceRevisions(actor.id, resourceId, url);
+    }
+
+    // POST /api/v1/resources/{resourceId}/diff
+    const resourceDiffMatch = pathname.match(/^\/api\/v1\/resources\/([^/]+)\/diff$/);
+    if (method === 'POST' && resourceDiffMatch) {
+      const resourceId = resourceDiffMatch[1] ?? '';
+      return this.handleDiffResourceVersions(actor.id, resourceId, ctx.body);
+    }
+
+    // GET /api/v1/resources/{resourceId}/outline
+    const resourceOutlineMatch = pathname.match(/^\/api\/v1\/resources\/([^/]+)\/outline$/);
+    if (method === 'GET' && resourceOutlineMatch) {
+      const resourceId = resourceOutlineMatch[1] ?? '';
+      return this.handleGetResourceOutline(actor.id, resourceId);
+    }
+
+    // POST /api/v1/resources/{resourceId}/context/read
+    const resourceContextMatch = pathname.match(/^\/api\/v1\/resources\/([^/]+)\/context\/read$/);
+    if (method === 'POST' && resourceContextMatch) {
+      const resourceId = resourceContextMatch[1] ?? '';
+      return this.handleReadResourceContext(actor.id, resourceId, ctx.body);
+    }
+
+    // POST /api/v1/resources/{resourceId}/grep
+    const resourceGrepMatch = pathname.match(/^\/api\/v1\/resources\/([^/]+)\/grep$/);
+    if (method === 'POST' && resourceGrepMatch) {
+      const resourceId = resourceGrepMatch[1] ?? '';
+      return this.handleGrepResourceText(actor.id, resourceId, ctx.body);
+    }
+
+    // GET /api/v1/resources/{resourceId}/call-graph
+    const resourceCallGraphMatch = pathname.match(/^\/api\/v1\/resources\/([^/]+)\/call-graph$/);
+    if (method === 'GET' && resourceCallGraphMatch) {
+      const resourceId = resourceCallGraphMatch[1] ?? '';
+      return this.handleTraceResourceCallGraph(actor.id, resourceId, url);
+    }
+
     // Sessions & Tasks (B05 contract). Task cancel is intentionally not routed.
     if (pathname === '/api/v1/sessions') {
       if (method === 'GET') return this.handleListSessions(actor.id, url);
       if (method === 'POST') return this.handleCreateSession(ctx);
+    }
+    const sessionDetailMatch = pathname.match(/^\/api\/v1\/sessions\/([^/]+)$/);
+    if (sessionDetailMatch) {
+      const sessionId = sessionDetailMatch[1] ?? '';
+      if (method === 'GET') return this.handleGetSession(actor.id, sessionId);
+      if (method === 'PATCH') return this.handleUpdateSession(actor.id, sessionId, ctx.body);
     }
     const sessionTasksMatch = pathname.match(/^\/api\/v1\/sessions\/([^/]+)\/tasks$/);
     if (method === 'GET' && sessionTasksMatch) {
@@ -1323,6 +1520,59 @@ export class MockPlatformStore {
       return { status: 403, body: cloneJson(errorFixtures.cases.forbidden403.response) };
     }
     return { status: 200, body: { ...cloneJson(space), role: membership.role } };
+  }
+
+  private handleUpdateSpace(
+    actorId: string,
+    spaceId: string,
+    body: unknown
+  ): { status: number; body: unknown } {
+    if (!UUID_REGEX.test(spaceId)) {
+      return makeError(400, 'INVALID_ARGUMENT', 'spaceId 必须是有效 UUID', this.nextRequestId());
+    }
+    const space = this.spaces.get(spaceId);
+    if (!space) {
+      return { status: 404, body: cloneJson(errorFixtures.cases.notFound404.response) };
+    }
+    const membership = this.getActiveMembership(spaceId, actorId);
+    if (!membership) {
+      return { status: 404, body: cloneJson(errorFixtures.cases.notFound404.response) };
+    }
+    if (membership.role !== 'OWNER' && membership.role !== 'ADMIN') {
+      return { status: 403, body: cloneJson(errorFixtures.cases.forbidden403.response) };
+    }
+    const raw = (body ?? {}) as Record<string, unknown>;
+    const hasName = raw.name !== undefined && raw.name !== null;
+    const hasStatus = raw.status !== undefined && raw.status !== null;
+    if (!hasName && !hasStatus) {
+      return makeError(400, 'INVALID_ARGUMENT', '至少需要提供 name 或 status 中的一项更新字段', this.nextRequestId());
+    }
+    let nextName = space.name;
+    if (hasName) {
+      const trimmed = typeof raw.name === 'string' ? raw.name.trim() : '';
+      if (!trimmed || trimmed.length > 120) {
+        return makeError(400, 'INVALID_ARGUMENT', '空间名称长度必须在 1 到 120 个字符之间', this.nextRequestId());
+      }
+      nextName = trimmed;
+    }
+    let nextStatus: SpaceStatus = space.status;
+    if (hasStatus) {
+      if (raw.status !== 'ACTIVE' && raw.status !== 'ARCHIVED') {
+        return makeError(400, 'INVALID_ARGUMENT', '无效的空间状态', this.nextRequestId());
+      }
+      if (raw.status === 'ARCHIVED' && space.type === 'PERSONAL') {
+        return makeError(422, 'INVALID_STATE', '个人空间不支持归档', this.nextRequestId());
+      }
+      nextStatus = raw.status;
+    }
+    const updated: Space = {
+      ...space,
+      name: nextName,
+      status: nextStatus,
+      updatedAt: this.nowIso(),
+    };
+    this.spaces.set(spaceId, updated);
+    return { status: 200, body: { ...cloneJson(updated), role: membership.role } };
   }
 
   private handleListSpaceMembers(
@@ -1893,12 +2143,39 @@ export class MockPlatformStore {
       };
     } else {
       const repositoryUrl = typeof source.repositoryUrl === 'string' ? source.repositoryUrl.trim() : '';
+      const rawRefKind =
+        typeof source.refKind === 'string' && source.refKind.trim()
+          ? source.refKind.trim()
+          : null;
+      if (rawRefKind && !VALID_GIT_REF_KINDS.includes(rawRefKind as GitRefKind)) {
+        return makeError(
+          400,
+          'INVALID_ARGUMENT',
+          'refKind 仅支持 branch、tag 或 commit',
+          this.nextRequestId()
+        );
+      }
+      const refKind = (rawRefKind as GitRefKind | null) ?? null;
+      const refName =
+        typeof source.refName === 'string' && source.refName.trim()
+          ? source.refName.trim()
+          : null;
       const branch =
-        typeof source.branch === 'string' && source.branch.trim() ? source.branch.trim() : null;
+        typeof source.branch === 'string' && source.branch.trim()
+          ? source.branch.trim()
+          : refKind === 'branch'
+            ? refName
+            : null;
       const revisionHint =
         typeof source.revisionHint === 'string' && source.revisionHint.trim()
           ? source.revisionHint.trim()
-          : null;
+          : refKind === 'tag' || refKind === 'commit'
+            ? refName
+            : null;
+      const isPrivate = typeof source.isPrivate === 'boolean' ? source.isPrivate : null;
+      if (isPrivate) {
+        return makeError(400, 'INVALID_ARGUMENT', '当前仅支持导入公开 GitHub 仓库。', this.nextRequestId());
+      }
 
       if (!repositoryUrl || !HTTP_URI_REGEX.test(repositoryUrl)) {
         return makeError(
@@ -1927,7 +2204,7 @@ export class MockPlatformStore {
               field: 'source.repositoryUrl',
               reason: 'CREDENTIAL_FORBIDDEN',
               code: 'URI_CREDENTIAL_REJECTED',
-              message: '平台首期不支持托管私有仓库凭据，请移除 URL 内嵌凭据',
+              message: '请移除 URL 内嵌凭据；私有仓库通过 KnowledgeWeaver 服务端环境 Token 鉴权',
             },
           ]
         );
@@ -1938,9 +2215,19 @@ export class MockPlatformStore {
       if (revisionHint && revisionHint.length > 128) {
         return makeError(400, 'INVALID_ARGUMENT', 'revisionHint 长度不能超过 128 字符', this.nextRequestId());
       }
+      if (refName && refName.length > 256) {
+        return makeError(400, 'INVALID_ARGUMENT', 'refName 长度不能超过 256 字符', this.nextRequestId());
+      }
+
+      const newId = this.nextUuid('66666666-6666');
+      const kwSourceId = `kw-src-${newId.slice(-4)}`;
+      const initialCommitSha = `${String(this.sequence).padStart(8, '0')}9abcdef0123456789abcdef012345678`;
+      const effectiveRefKind: GitRefKind = refKind ?? 'branch';
+      const effectiveRefName = refName ?? branch ?? revisionHint ?? 'main';
+      const isKwSynced = Boolean(refKind || refName || isPrivate !== null || /github\.com/i.test(repositoryUrl));
 
       created = {
-        id: this.nextUuid('66666666-6666'),
+        id: newId,
         knowledgeBaseId: kb.id,
         spaceId: kb.spaceId,
         type: 'GIT_REPOSITORY',
@@ -1949,12 +2236,22 @@ export class MockPlatformStore {
         sourceMetadata: {
           url: null,
           repositoryUrl,
-          branch,
+          branch: branch ?? (effectiveRefKind === 'branch' ? effectiveRefName : null),
           revisionHint,
-          registrationMode: 'METADATA_ONLY',
+          registrationMode: isKwSynced ? 'KW_SYNCED' : 'METADATA_ONLY',
+          ...(isKwSynced
+            ? {
+                refKind: effectiveRefKind,
+                refName: effectiveRefName,
+                isPrivate: Boolean(isPrivate),
+                kwSourceId,
+                latestCommitSha: initialCommitSha,
+                lastSyncedAt: now,
+              }
+            : {}),
         },
         status: 'REGISTERED',
-        agentSyncStatus: 'NOT_APPLICABLE',
+        agentSyncStatus: isKwSynced ? 'SYNCED' : 'NOT_APPLICABLE',
         latestVersion: null,
         createdBy: ctx.actor.id,
         createdAt: now,
@@ -1962,6 +2259,27 @@ export class MockPlatformStore {
         archivedAt: null,
         deletedAt: null,
       };
+      this.revisionsByResource.set(newId, [
+        {
+          revisionId: `rev-${newId.slice(-4)}-1`,
+          sourceId: kwSourceId,
+          sourceVersionId: null,
+          originType: 'github',
+          commitSha: initialCommitSha,
+          treeSha: '22334455667788990011aabbccddeeff22334455',
+          branch: effectiveRefKind === 'branch' ? effectiveRefName : null,
+          tag: effectiveRefKind === 'tag' ? effectiveRefName : null,
+          parentCommit: null,
+          parentRevisionId: null,
+          manifestHash: 'e'.repeat(64),
+          importedAt: now,
+          revisionStatus: 'ready',
+          fileCount: 12,
+          isCurrent: true,
+          generationIds: [`gen-${newId.slice(-4)}-1`],
+          metadata: { repositoryUrl },
+        },
+      ]);
     }
 
     this.resources.set(created.id, created);
@@ -1976,6 +2294,133 @@ export class MockPlatformStore {
       created
     );
     return { status: 201, body: cloneJson(created) };
+  }
+
+  private handleWebImport(
+    ctx: { actor: UserSummary; idempotencyKey: string | null; body: unknown },
+    knowledgeBaseId: string
+  ): { status: number; body: unknown } {
+    const pathname = `/api/v1/knowledge-bases/${knowledgeBaseId}/resources/web-import`;
+    const idem = this.checkIdempotency(ctx.actor.id, 'POST', pathname, ctx.idempotencyKey, ctx.body);
+    if ('hit' in idem) return idem.hit;
+    if ('conflict' in idem) return idem.conflict;
+    const kb = this.knowledgeBases.get(knowledgeBaseId);
+    if (!kb) return { status: 404, body: cloneJson(errorFixtures.cases.notFound404.response) };
+    const member = this.getActiveMembership(kb.spaceId, ctx.actor.id);
+    if (!member || member.role === 'VIEWER') {
+      return { status: 403, body: cloneJson(errorFixtures.cases.forbidden403.response) };
+    }
+    if (kb.status === 'ARCHIVED') return { status: 422, body: cloneJson(errorFixtures.cases.invalidState422.response) };
+
+    const input = (ctx.body ?? {}) as { url?: string; displayName?: string; resourceId?: string };
+    const now = this.nowIso();
+    let resource: Resource;
+    const status = input.resourceId ? 200 : 201;
+    if (input.resourceId) {
+      const existing = this.resources.get(input.resourceId);
+      if (existing?.knowledgeBaseId !== knowledgeBaseId) {
+        return { status: 404, body: cloneJson(errorFixtures.cases.notFound404.response) };
+      }
+      const isBookmarkTarget =
+        existing.type === 'WEB_PAGE' &&
+        existing.status === 'REGISTERED' &&
+        existing.sourceMetadata?.registrationMode !== 'KW_SYNCED';
+      const isImportedWebTarget =
+        existing.type === 'WEB_PAGE' &&
+        existing.status === 'STORED' &&
+        existing.sourceMetadata?.registrationMode === 'KW_SYNCED';
+      if (!isBookmarkTarget && !isImportedWebTarget) {
+        return { status: 422, body: cloneJson(errorFixtures.cases.invalidState422.response) };
+      }
+      if (isBookmarkTarget) {
+        const version: ResourceVersion = {
+          id: this.nextUuid('77777777-7777'),
+          resourceId: existing.id,
+          versionNo: 1,
+          fileName: 'web-page.html',
+          mediaType: 'text/html',
+          sizeBytes: 64,
+          checksumSha256: '2'.repeat(64),
+          sourceRevision: null,
+          status: 'STORED',
+          createdBy: ctx.actor.id,
+          createdAt: now,
+        };
+        existing.status = 'STORED';
+        existing.agentSyncStatus = 'SYNCED';
+        existing.lastSyncError = null;
+        existing.latestVersion = version;
+        existing.sourceMetadata = {
+          ...(existing.sourceMetadata ?? {
+            url: existing.sourceUri ?? null,
+            repositoryUrl: null,
+            branch: null,
+            revisionHint: null,
+          }),
+          registrationMode: 'KW_SYNCED',
+          kwSourceId: `kw-web-${existing.id.slice(-8)}`,
+          lastSyncedAt: now,
+        };
+        existing.updatedAt = now;
+        this.versionsByResource.set(existing.id, [version]);
+        this.recomputeKbCount(kb.id);
+      } else {
+        if (existing.agentSyncStatus === 'SYNC_PENDING') {
+          return makeError(409, 'CONFLICT', '网页正在建立索引，请等待完成后再重新导入。', this.nextRequestId());
+        }
+        if (existing.agentSyncStatus === 'SYNC_FAILED') {
+          const versions = this.versionsByResource.get(existing.id) ?? [];
+          const nextVersion: ResourceVersion = {
+            id: this.nextUuid('77777777-7777'),
+            resourceId: existing.id,
+            versionNo: (existing.latestVersion?.versionNo ?? versions.length) + 1,
+            fileName: 'web-page.html',
+            mediaType: 'text/html',
+            sizeBytes: 64,
+            checksumSha256: '1'.repeat(64),
+            sourceRevision: null,
+            status: 'STORED',
+            createdBy: ctx.actor.id,
+            createdAt: now,
+          };
+          this.versionsByResource.set(existing.id, [nextVersion, ...versions]);
+          existing.latestVersion = nextVersion;
+          existing.agentSyncStatus = 'SYNC_PENDING';
+          existing.lastSyncError = null;
+          existing.updatedAt = now;
+          this.recomputeKbCount(kb.id);
+        }
+      }
+      resource = existing;
+    } else {
+      const url = input.url?.trim() ?? '';
+      if (!HTTP_URI_REGEX.test(url) || CREDENTIAL_IN_URI_REGEX.test(url)) {
+        return makeError(400, 'INVALID_ARGUMENT', '请输入公开网页的 HTTP 或 HTTPS 网址。', this.nextRequestId());
+      }
+      const id = this.nextUuid('66666666-6666');
+      resource = {
+        id, knowledgeBaseId, spaceId: kb.spaceId, type: 'WEB_PAGE',
+        displayName: input.displayName?.trim() || new URL(url).hostname,
+        sourceUri: url,
+        sourceMetadata: {
+          url, repositoryUrl: null, branch: null, revisionHint: null,
+          registrationMode: 'KW_SYNCED', kwSourceId: `kw-web-${id.slice(-8)}`, lastSyncedAt: now,
+        },
+        status: 'STORED', agentSyncStatus: 'SYNCED', latestVersion: null,
+        createdBy: ctx.actor.id, createdAt: now, updatedAt: now, archivedAt: null, deletedAt: null,
+      };
+      const version: ResourceVersion = {
+        id: this.nextUuid('77777777-7777'), resourceId: id, versionNo: 1, fileName: 'web-page.html',
+        mediaType: 'text/html', sizeBytes: 64, checksumSha256: '0'.repeat(64), sourceRevision: null,
+        status: 'STORED', createdBy: ctx.actor.id, createdAt: now,
+      };
+      resource.latestVersion = version;
+      this.versionsByResource.set(id, [version]);
+      this.resources.set(id, resource);
+      this.recomputeKbCount(kb.id);
+    }
+    this.saveIdempotency(ctx.actor.id, 'POST', pathname, ctx.idempotencyKey, idem.digest, status, resource);
+    return { status, body: cloneJson(resource) };
   }
 
   private handleUploadFileResource(
@@ -2074,6 +2519,36 @@ export class MockPlatformStore {
       }
 
       const existingVersions = this.versionsByResource.get(existingRes.id) ?? [];
+      const latestExisting = existingRes.latestVersion ?? existingVersions[0];
+      if (latestExisting) {
+        const formatFamily = (name: string | null | undefined): string | null => {
+          if (!name) return null;
+          const e = extractExtension(name);
+          if (e === '.pdf') return 'pdf';
+          if (e === '.docx') return 'docx';
+          if (e === '.py') return 'python_repo';
+          if (e === '.md' || e === '.markdown' || e === '.txt' || e === '.html') return 'markdown';
+          return null;
+        };
+        const existingFamily = formatFamily(latestExisting.fileName);
+        const incomingFamily = formatFamily(fileName);
+        if (existingFamily && incomingFamily && existingFamily !== incomingFamily) {
+          return makeError(
+            422,
+            'INVALID_STATE',
+            `追加新版本必须保持与原资源兼容的文件格式（原格式组：${existingFamily}，新文件格式组：${incomingFamily}）；不同格式请作为新资源上传`,
+            this.nextRequestId(),
+            [
+              {
+                field: 'file',
+                reason: 'INCOMPATIBLE_VERSION_FORMAT',
+                code: 'CROSS_FORMAT_VERSION_APPEND_FORBIDDEN',
+                message: '同一文件资源追加版本不支持跨格式切换，以保证历史版本连续可对比',
+              },
+            ]
+          );
+        }
+      }
       const maxVersionNo = existingVersions.reduce((max, v) => Math.max(max, v.versionNo), 0);
       const nextVersion: ResourceVersion = {
         id: this.nextUuid('77777777-7777'),
@@ -2225,12 +2700,13 @@ export class MockPlatformStore {
         res.archivedAt = now;
       } else {
         // Restore active state appropriate for the resource type
-        res.status = res.type === 'FILE' ? 'STORED' : 'REGISTERED';
+        res.status = res.latestVersion ? 'STORED' : 'REGISTERED';
         res.archivedAt = null;
       }
     }
 
     res.updatedAt = now;
+    this.recomputeKbCount(res.knowledgeBaseId);
     return { status: 200, body: cloneJson(res) };
   }
 
@@ -2293,6 +2769,587 @@ export class MockPlatformStore {
     const versions = (this.versionsByResource.get(resourceId) ?? []).map((v) => cloneJson(v));
     const paged: ResourceVersionListResponse = this.paginate(versions, pag.page, pag.pageSize);
     return { status: 200, body: paged };
+  }
+
+  private handleRefreshResource(
+    actorId: string,
+    resourceId: string,
+    rawBody: unknown
+  ): { status: number; body: unknown } {
+    if (!UUID_REGEX.test(resourceId)) {
+      return makeError(400, 'INVALID_ARGUMENT', 'resourceId 必须是有效 UUID', this.nextRequestId());
+    }
+    const res = this.resources.get(resourceId);
+    if (!res) {
+      return { status: 404, body: cloneJson(errorFixtures.cases.notFound404.response) };
+    }
+    const membership = this.getActiveMembership(res.spaceId, actorId);
+    if (!membership) {
+      return { status: 404, body: cloneJson(errorFixtures.cases.notFound404.response) };
+    }
+    if (membership.role === 'VIEWER') {
+      return { status: 403, body: cloneJson(errorFixtures.cases.forbidden403.response) };
+    }
+    if (res.status === 'DELETED' || res.status === 'ARCHIVED') {
+      return makeError(
+        422,
+        'INVALID_STATE',
+        '仅活跃状态的资源支持一键刷新或补同步',
+        this.nextRequestId()
+      );
+    }
+    if (res.type === 'FILE') {
+      if (res.status !== 'STORED' || !res.latestVersion) {
+        return makeError(422, 'INVALID_STATE', '当前文件资源缺少可同步版本', this.nextRequestId());
+      }
+      const now = this.nowIso();
+      res.agentSyncStatus = 'SYNCED';
+      res.lastSyncError = null;
+      res.updatedAt = now;
+      this.recomputeKbCount(res.knowledgeBaseId);
+      const response: ResourceRefreshResponse = {
+        resourceId: res.id,
+        kwSourceId: res.sourceMetadata?.kwSourceId ?? `kw-file-${res.id.slice(-4)}`,
+        syncStatus: 'SYNCED',
+        changed: true,
+        previousCommitSha: null,
+        commitSha: null,
+        treeSha: null,
+        branch: null,
+        tag: null,
+        jobId: null,
+        jobState: 'succeeded',
+        syncedAt: now,
+      };
+      return { status: 202, body: response };
+    }
+    if (res.type !== 'GIT_REPOSITORY') {
+      return makeError(
+        422,
+        'INVALID_STATE',
+        '仅活跃状态的 GIT_REPOSITORY 或 FILE 资源支持一键刷新同步',
+        this.nextRequestId()
+      );
+    }
+
+    const body = (rawBody ?? {}) as Partial<RefreshResourceRequest>;
+    const refKind: GitRefKind =
+      body.refKind && VALID_GIT_REF_KINDS.includes(body.refKind)
+        ? body.refKind
+        : res.sourceMetadata?.refKind ?? 'branch';
+    const refName =
+      typeof body.refName === 'string' && body.refName.trim()
+        ? body.refName.trim()
+        : res.sourceMetadata?.refName ?? res.sourceMetadata?.branch ?? 'main';
+
+    const existing = this.revisionsByResource.get(resourceId) ?? [];
+    const previous = existing[0] ?? null;
+    const kwSourceId =
+      res.sourceMetadata?.kwSourceId ?? previous?.sourceId ?? `kw-src-${resourceId.slice(-4)}`;
+    const now = this.nowIso();
+    this.sequence += 1;
+    const nextCommitSha = `f${String(this.sequence).padStart(7, '0')}c9d8e7f6a5b4c3d2e1f09876543210ab`;
+    const nextRevisionId = `rev-${resourceId.slice(-4)}-${existing.length + 1}`;
+    const branch = refKind === 'branch' ? refName : previous?.branch ?? null;
+    const tag = refKind === 'tag' ? refName : null;
+
+    for (const rev of existing) {
+      rev.isCurrent = false;
+      if (rev.revisionStatus === 'ready') {
+        rev.revisionStatus = 'superseded';
+      }
+    }
+
+    const newRevision: SourceRevisionItem = {
+      revisionId: nextRevisionId,
+      sourceId: kwSourceId,
+      sourceVersionId: null,
+      originType: 'github',
+      commitSha: nextCommitSha,
+      treeSha: `3344556677889900aabbccddeeff${String(this.sequence).padStart(12, '0')}`,
+      branch,
+      tag,
+      parentCommit: previous?.commitSha ?? null,
+      parentRevisionId: previous?.revisionId ?? null,
+      manifestHash: 'f'.repeat(64),
+      importedAt: now,
+      revisionStatus: 'ready',
+      fileCount: (previous?.fileCount ?? 12) + 1,
+      isCurrent: true,
+      generationIds: [`gen-kw-${this.sequence}`],
+      metadata: { triggeredBy: actorId },
+    };
+    this.revisionsByResource.set(resourceId, [newRevision, ...existing]);
+
+    res.agentSyncStatus = 'SYNCED';
+    res.updatedAt = now;
+    if (res.sourceMetadata) {
+      res.sourceMetadata = {
+        ...res.sourceMetadata,
+        registrationMode: 'KW_SYNCED',
+        refKind,
+        refName,
+        branch: branch ?? res.sourceMetadata.branch,
+        kwSourceId,
+        latestCommitSha: nextCommitSha,
+        lastSyncedAt: now,
+      };
+    }
+
+    const response: ResourceRefreshResponse = {
+      resourceId: res.id,
+      kwSourceId,
+      syncStatus: 'SYNCED',
+      changed: true,
+      previousCommitSha: previous?.commitSha ?? null,
+      commitSha: nextCommitSha,
+      treeSha: newRevision.treeSha,
+      branch,
+      tag,
+      jobId: `job-refresh-${this.sequence}`,
+      jobState: 'succeeded',
+      syncedAt: now,
+    };
+    return { status: 202, body: response };
+  }
+
+  private handleListResourceRevisions(
+    actorId: string,
+    resourceId: string,
+    url: URL
+  ): { status: number; body: unknown } {
+    if (!UUID_REGEX.test(resourceId)) {
+      return makeError(400, 'INVALID_ARGUMENT', 'resourceId 必须是有效 UUID', this.nextRequestId());
+    }
+    const res = this.resources.get(resourceId);
+    if (!res) {
+      return { status: 404, body: cloneJson(errorFixtures.cases.notFound404.response) };
+    }
+    const membership = this.getActiveMembership(res.spaceId, actorId);
+    if (!membership) {
+      return { status: 404, body: cloneJson(errorFixtures.cases.notFound404.response) };
+    }
+
+    const branchFilter = url.searchParams.get('branch')?.trim() || null;
+    const commitPrefix = url.searchParams.get('commitPrefix')?.trim().toLowerCase() || null;
+    const sinceRaw = url.searchParams.get('since')?.trim() || null;
+    const untilRaw = url.searchParams.get('until')?.trim() || null;
+    const rawOffset = Number(url.searchParams.get('offset') ?? '0');
+    const offset = Number.isFinite(rawOffset) && rawOffset >= 0 ? Math.floor(rawOffset) : 0;
+    const rawLimit = Number(url.searchParams.get('limit') ?? '50');
+    const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(rawLimit, 100) : 50;
+
+    const sinceMs = sinceRaw
+      ? Date.parse(sinceRaw.length === 10 ? `${sinceRaw}T00:00:00.000Z` : sinceRaw)
+      : Number.NaN;
+    const untilMs = untilRaw
+      ? Date.parse(untilRaw.length === 10 ? `${untilRaw}T23:59:59.999Z` : untilRaw)
+      : Number.NaN;
+
+    const allRevs = this.revisionsByResource.get(resourceId) ?? [];
+    const current = allRevs.find((r) => r.isCurrent) ?? allRevs[0] ?? null;
+    const filtered = allRevs.filter((rev) => {
+      if (branchFilter && rev.branch !== branchFilter) return false;
+      if (commitPrefix && !(rev.commitSha ?? '').toLowerCase().startsWith(commitPrefix)) return false;
+      const revMs = Date.parse(rev.importedAt);
+      if (Number.isFinite(sinceMs) && Number.isFinite(revMs) && revMs < sinceMs) return false;
+      if (Number.isFinite(untilMs) && Number.isFinite(revMs) && revMs > untilMs) return false;
+      return true;
+    });
+    const pageItems = filtered.slice(offset, offset + limit).map((r) => cloneJson(r));
+    const hasMore = offset + pageItems.length < filtered.length;
+    const kwSourceId =
+      res.sourceMetadata?.kwSourceId ?? current?.sourceId ?? `kw-src-${resourceId.slice(-4)}`;
+
+    const response: SourceRevisionListResponse = {
+      resourceId: res.id,
+      kwSourceId,
+      sourceName: res.displayName,
+      totalRevisions: filtered.length,
+      offset,
+      limit,
+      hasMore,
+      nextOffset: hasMore ? offset + pageItems.length : null,
+      currentRevisionId: current?.revisionId ?? null,
+      revisions: pageItems,
+    };
+    return { status: 200, body: response };
+  }
+
+  private handleDiffResourceVersions(
+    actorId: string,
+    resourceId: string,
+    rawBody: unknown
+  ): { status: number; body: unknown } {
+    if (!UUID_REGEX.test(resourceId)) {
+      return makeError(400, 'INVALID_ARGUMENT', 'resourceId 必须是有效 UUID', this.nextRequestId());
+    }
+    const res = this.resources.get(resourceId);
+    if (!res) {
+      return { status: 404, body: cloneJson(errorFixtures.cases.notFound404.response) };
+    }
+    const membership = this.getActiveMembership(res.spaceId, actorId);
+    if (!membership) {
+      return { status: 404, body: cloneJson(errorFixtures.cases.notFound404.response) };
+    }
+
+    const revisions = this.revisionsByResource.get(resourceId) ?? [];
+    if (revisions.length === 0) {
+      return makeError(404, 'NOT_FOUND', '该资源暂无可对比的修订记录', this.nextRequestId());
+    }
+
+    const body = (rawBody ?? {}) as Partial<ResourceVersionDiffRequest>;
+    const toRev =
+      (body.toRevisionId ? revisions.find((r) => r.revisionId === body.toRevisionId) : null) ??
+      revisions[0]!;
+    const fromRev =
+      (body.fromRevisionId ? revisions.find((r) => r.revisionId === body.fromRevisionId) : null) ??
+      revisions[1] ??
+      revisions[0]!;
+    const detailLevel: DiffDetailLevel =
+      body.detailLevel === 'summary' || body.detailLevel === 'full' ? body.detailLevel : 'standard';
+    const pathFilter = body.path?.trim().toLowerCase() || null;
+    const includeImpact = body.includeImpact !== false;
+    const useLlmSummary = Boolean(body.useLlmSummary);
+
+    const kwSourceId = res.sourceMetadata?.kwSourceId ?? toRev.sourceId;
+
+    const allFileDiffs: ResourceVersionDiffResponse['fileDiffs'] = [
+      {
+        path: 'src/engine/conv.py',
+        previousPath: null,
+        changeType: 'modified',
+        linesAdded: 18,
+        linesRemoved: 5,
+        fromDocumentId: 'doc-old-1',
+        toDocumentId: 'doc-new-1',
+        fromEvidenceIds: ['ev-hist-001'],
+        toEvidenceIds: ['ev-curr-001'],
+      },
+      {
+        path: 'src/engine/winograd.py',
+        previousPath: null,
+        changeType: 'added',
+        linesAdded: 42,
+        linesRemoved: 0,
+        fromDocumentId: null,
+        toDocumentId: 'doc-new-2',
+        fromEvidenceIds: [],
+        toEvidenceIds: ['ev-curr-002'],
+      },
+    ];
+    const filteredFiles = pathFilter
+      ? allFileDiffs.filter((f) => f.path.toLowerCase().includes(pathFilter))
+      : allFileDiffs;
+
+    const allHunks: ResourceVersionDiffResponse['textHunks'] =
+      detailLevel === 'summary'
+        ? []
+        : [
+            {
+              path: 'src/engine/conv.py',
+              previousPath: null,
+              oldStart: 24,
+              oldCount: 5,
+              newStart: 24,
+              newCount: 9,
+              lines: [
+                ' class Conv2d:',
+                '-    def forward(self, x):',
+                '-        return self._direct_conv(x)',
+                '+    def forward(self, x, use_winograd: bool = True):',
+                '+        if use_winograd and can_use_winograd(x):',
+                '+            return winograd_conv2d(x, self.weight)',
+                '+        return self._direct_conv(x)',
+              ],
+              fromEvidenceId: 'ev-hist-001',
+              toEvidenceId: 'ev-curr-001',
+            },
+          ].filter((h) => !pathFilter || h.path.toLowerCase().includes(pathFilter));
+
+    const allCodeChanges: ResourceVersionDiffResponse['codeChanges'] = [
+      {
+        path: 'src/engine/conv.py',
+        symbolKind: 'method',
+        symbolName: 'Conv2d.forward',
+        changeType: 'modified',
+        detail: '新增可选参数 use_winograd 并增加 Winograd 快速路径分支',
+        oldSignature: 'def Conv2d.forward(self, x)',
+        newSignature: 'def Conv2d.forward(self, x, use_winograd: bool = True)',
+        oldLineStart: 25,
+        oldLineEnd: 27,
+        newLineStart: 25,
+        newLineEnd: 31,
+        fromEvidenceId: 'ev-hist-001',
+        toEvidenceId: 'ev-curr-001',
+      },
+      {
+        path: 'src/engine/winograd.py',
+        symbolKind: 'function',
+        symbolName: 'winograd_conv2d',
+        changeType: 'added',
+        detail: '新增 Winograd 3x3 卷积实现函数',
+        oldSignature: null,
+        newSignature: 'def winograd_conv2d(x, weight)',
+        oldLineStart: null,
+        oldLineEnd: null,
+        newLineStart: 10,
+        newLineEnd: 38,
+        fromEvidenceId: null,
+        toEvidenceId: 'ev-curr-002',
+      },
+    ];
+    const codeChanges = pathFilter
+      ? allCodeChanges.filter((c) => c.path.toLowerCase().includes(pathFilter))
+      : allCodeChanges;
+
+    const allCallChanges: ResourceVersionDiffResponse['callChanges'] = [
+      {
+        path: 'src/engine/conv.py',
+        caller: 'Conv2d.forward',
+        callee: 'winograd.winograd_conv2d',
+        changeType: 'added',
+        previousCallee: null,
+        fromEvidenceId: null,
+        toEvidenceId: 'ev-curr-001',
+      },
+    ];
+    const callChanges = pathFilter
+      ? allCallChanges.filter((c) => c.path.toLowerCase().includes(pathFilter))
+      : allCallChanges;
+
+    const response: ResourceVersionDiffResponse = {
+      resourceId: res.id,
+      kwSourceId,
+      sourceName: res.displayName,
+      fromRevisionId: fromRev.revisionId,
+      toRevisionId: toRev.revisionId,
+      fromCommitSha: fromRev.commitSha ?? null,
+      toCommitSha: toRev.commitSha ?? null,
+      detailLevel,
+      fileCountBefore: fromRev.fileCount,
+      fileCountAfter: toRev.fileCount,
+      filesAdded: filteredFiles.filter((f) => f.changeType === 'added').length,
+      filesDeleted: filteredFiles.filter((f) => f.changeType === 'deleted').length,
+      filesModified: filteredFiles.filter((f) => f.changeType === 'modified').length,
+      filesRenamed: filteredFiles.filter((f) => f.changeType === 'renamed').length,
+      fileDiffs: filteredFiles,
+      textHunks: allHunks,
+      codeChanges,
+      callChanges,
+      semanticSummary: {
+        functionalChanges: ['Conv2d.forward 引入可选 Winograd 卷积加速路径'],
+        structuralChanges: ['新增 src/engine/winograd.py 模块与 winograd_conv2d 函数'],
+        dependencyChanges: ['src/engine/conv.py 新增对 winograd.winograd_conv2d 的调用'],
+        compatibilityRisks: ['use_winograd 默认值为 True，历史调用方行为保持向后兼容但需留意浮点精度容差'],
+        narrative: useLlmSummary
+          ? '[LLM 语义总结] 本次修订在保持 Conv2d.forward 接口向后兼容的前提下，引入 Winograd 卷积加速模块，共影响 2 个核心模块与 1 处上游推理调用链。'
+          : '本次修订修改 1 个文件、新增 1 个文件；更新 Conv2d.forward 签名并新增 winograd_conv2d 调用路径。',
+        llmGenerated: useLlmSummary,
+      },
+      impactAnalysis: includeImpact
+        ? {
+            sourceId: kwSourceId,
+            fromRevisionId: fromRev.revisionId,
+            toRevisionId: toRev.revisionId,
+            changedSymbols: ['Conv2d.forward', 'winograd_conv2d'],
+            directCallers: [
+              {
+                caller: 'ResNetBlock.forward',
+                callee: 'Conv2d.forward',
+                direction: 'caller',
+                depth: 1,
+                path: 'src/models/resnet.py',
+                lineStart: 42,
+                lineEnd: 42,
+                evidenceId: 'ev-curr-003',
+              },
+            ],
+            affectedModules: ['src/engine/conv.py', 'src/engine/winograd.py', 'src/models/resnet.py'],
+            addedDependencies: ['Conv2d.forward->winograd.winograd_conv2d'],
+            removedDependencies: [],
+            summary:
+              '共识别 2 个变更符号、1 条上游调用边与 3 个受影响模块；新增依赖 1 项，无移除依赖。',
+            evidenceIds: ['ev-hist-001', 'ev-curr-001', 'ev-curr-002', 'ev-curr-003'],
+          }
+        : null,
+      evidenceIds: ['ev-hist-001', 'ev-curr-001', 'ev-curr-002'],
+    };
+    return { status: 200, body: response };
+  }
+
+  private handleGetResourceOutline(
+    actorId: string,
+    resourceId: string
+  ): { status: number; body: unknown } {
+    const res = this.resources.get(resourceId);
+    if (!res || !this.getActiveMembership(res.spaceId, actorId)) {
+      return { status: 404, body: cloneJson(errorFixtures.cases.notFound404.response) };
+    }
+    const kwSourceId = res.sourceMetadata?.kwSourceId ?? `kw-src-${resourceId.slice(-4)}`;
+    const response: ResourceOutlineResponse = {
+      resourceId: res.id,
+      kwSourceId,
+      totalDocuments: 1,
+      documents: [
+        {
+          sourceId: kwSourceId,
+          sourceName: res.displayName,
+          sourceKind: res.type === 'GIT_REPOSITORY' ? 'python_repo' : 'markdown',
+          documentId: 'doc-new-1',
+          relativePath: res.type === 'GIT_REPOSITORY' ? 'src/engine/conv.py' : res.displayName,
+          pageCount: null,
+          lineCount: 64,
+          entries: [
+            {
+              structureId: 'struct-1',
+              kind: 'class',
+              title: 'Conv2d',
+              level: 1,
+              qualname: 'Conv2d',
+              page: null,
+              lineStart: 24,
+              lineEnd: 60,
+              evidenceId: 'ev-curr-001',
+            },
+          ],
+        },
+      ],
+    };
+    return { status: 200, body: response };
+  }
+
+  private handleReadResourceContext(
+    actorId: string,
+    resourceId: string,
+    rawBody: unknown
+  ): { status: number; body: unknown } {
+    const res = this.resources.get(resourceId);
+    if (!res || !this.getActiveMembership(res.spaceId, actorId)) {
+      return { status: 404, body: cloneJson(errorFixtures.cases.notFound404.response) };
+    }
+    const body = (rawBody ?? {}) as Partial<ResourceContextReadRequest>;
+    const kwSourceId = res.sourceMetadata?.kwSourceId ?? `kw-src-${resourceId.slice(-4)}`;
+    const response: ResourceContextReadResponse = {
+      resourceId: res.id,
+      kwSourceId,
+      mode: body.mode ?? 'surrounding',
+      sourceId: kwSourceId,
+      sourceName: res.displayName,
+      relativePath: body.path ?? 'src/engine/conv.py',
+      anchorEvidenceId: body.evidenceId ?? null,
+      truncated: false,
+      passages: [
+        {
+          chunkId: 'chk-1',
+          evidenceId: body.evidenceId ?? 'ev-curr-001',
+          sourceId: kwSourceId,
+          sourceName: res.displayName,
+          relativePath: body.path ?? 'src/engine/conv.py',
+          isParent: true,
+          locator: { path: body.path ?? 'src/engine/conv.py', line_start: 24, line_end: 34 },
+          text: 'def forward(self, x, use_winograd: bool = True):\n    return winograd_conv2d(x, self.weight)',
+        },
+      ],
+    };
+    return { status: 200, body: response };
+  }
+
+  private handleGrepResourceText(
+    actorId: string,
+    resourceId: string,
+    rawBody: unknown
+  ): { status: number; body: unknown } {
+    const res = this.resources.get(resourceId);
+    if (!res || !this.getActiveMembership(res.spaceId, actorId)) {
+      return { status: 404, body: cloneJson(errorFixtures.cases.notFound404.response) };
+    }
+    const body = (rawBody ?? {}) as Partial<ResourceGrepRequest>;
+    const pattern = typeof body.pattern === 'string' ? body.pattern : '';
+    const kwSourceId = res.sourceMetadata?.kwSourceId ?? `kw-src-${resourceId.slice(-4)}`;
+    const response: ResourceGrepResponse = {
+      resourceId: res.id,
+      kwSourceId,
+      pattern,
+      regex: Boolean(body.regex),
+      caseSensitive: body.caseSensitive !== false,
+      totalMatches: pattern ? 1 : 0,
+      truncated: false,
+      matches: pattern
+        ? [
+            {
+              sourceId: kwSourceId,
+              sourceName: res.displayName,
+              documentId: 'doc-new-1',
+              relativePath: 'src/engine/conv.py',
+              revisionId: body.revisionId ?? 'rev-git-0002',
+              lineNumber: 26,
+              columnStart: 12,
+              columnEnd: 12 + pattern.length,
+              lineText: `        if ${pattern}:`,
+              contextBefore: ['    def forward(self, x, use_winograd: bool = True):'],
+              contextAfter: ['            return winograd_conv2d(x, self.weight)'],
+              evidenceId: 'ev-curr-001',
+              locator: { path: 'src/engine/conv.py', line_start: 26, line_end: 26 },
+            },
+          ]
+        : [],
+    };
+    return { status: 200, body: response };
+  }
+
+  private handleTraceResourceCallGraph(
+    actorId: string,
+    resourceId: string,
+    url: URL
+  ): { status: number; body: unknown } {
+    const res = this.resources.get(resourceId);
+    if (!res || !this.getActiveMembership(res.spaceId, actorId)) {
+      return { status: 404, body: cloneJson(errorFixtures.cases.notFound404.response) };
+    }
+    const symbol = url.searchParams.get('symbol')?.trim() || '';
+    if (!symbol) {
+      return makeError(400, 'INVALID_ARGUMENT', 'symbol 参数必填', this.nextRequestId());
+    }
+    const direction = (url.searchParams.get('direction') || 'both') as CallGraphDirection;
+    const kwSourceId = res.sourceMetadata?.kwSourceId ?? `kw-src-${resourceId.slice(-4)}`;
+    const response: ResourceCallGraphResponse = {
+      resourceId: res.id,
+      kwSourceId,
+      symbol,
+      resolvedSymbols: [symbol],
+      sourceId: kwSourceId,
+      revisionId: url.searchParams.get('revisionId') ?? 'rev-git-0002',
+      direction,
+      maxDepth: Number(url.searchParams.get('maxDepth') ?? '2') || 2,
+      callers: [
+        {
+          caller: 'ResNetBlock.forward',
+          callee: symbol,
+          direction: 'caller',
+          depth: 1,
+          path: 'src/models/resnet.py',
+          lineStart: 42,
+          lineEnd: 42,
+          evidenceId: 'ev-curr-003',
+        },
+      ],
+      callees: [
+        {
+          caller: symbol,
+          callee: 'winograd.winograd_conv2d',
+          direction: 'callee',
+          depth: 1,
+          path: 'src/engine/conv.py',
+          lineStart: 27,
+          lineEnd: 27,
+          evidenceId: 'ev-curr-001',
+        },
+      ],
+      affectedModules: ['src/engine/conv.py', 'src/models/resnet.py'],
+      evidenceIds: ['ev-curr-001', 'ev-curr-003'],
+    };
+    return { status: 200, body: response };
   }
 
   // ---------------------------------------------------------------------------
@@ -2445,6 +3502,27 @@ export class MockPlatformStore {
     return record;
   }
 
+  /** Test/demo hook: inserts or replaces a task directly (e.g., KW 13-tool investigation with historical citations). */
+  seedTask(task: Task): void {
+    this.tasks.set(task.id, cloneJson(task));
+    this.taskEvents.set(task.id, [
+      {
+        seq: 1,
+        id: 'evt_0001',
+        event: 'task.snapshot',
+        data: {
+          taskId: task.id,
+          status: task.status,
+          executionMode: task.executionMode,
+          latestEventId: 'evt_0001',
+          result: cloneJson(task.result),
+          error: cloneJson(task.error),
+          occurredAt: task.updatedAt,
+        },
+      },
+    ]);
+  }
+
   /** Test/demo hook: moves a user-created task through the whole FakeAgent lifecycle. */
   advanceTaskToTerminal(taskId: string): void {
     const task = this.tasks.get(taskId);
@@ -2573,7 +3651,67 @@ export class MockPlatformStore {
       if (status && s.status !== status) continue;
       list.push(cloneJson(s));
     }
-    return list.reverse();
+    return list
+      .reverse()
+      .sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
+  }
+
+  private handleGetSession(actorId: string, sessionId: string): { status: number; body: unknown } {
+    if (!UUID_REGEX.test(sessionId)) {
+      return makeError(400, 'INVALID_ARGUMENT', 'sessionId 必须是有效 UUID', this.nextRequestId());
+    }
+    const session = this.sessions.get(sessionId);
+    if (!session) {
+      return { status: 404, body: cloneJson(errorFixtures.cases.notFound404.response) };
+    }
+    if (!this.getActiveMembership(session.spaceId, actorId)) {
+      return { status: 403, body: cloneJson(errorFixtures.cases.forbidden403.response) };
+    }
+    return { status: 200, body: cloneJson(session) };
+  }
+
+  private handleUpdateSession(
+    actorId: string,
+    sessionId: string,
+    rawBody: unknown
+  ): { status: number; body: unknown } {
+    if (!UUID_REGEX.test(sessionId)) {
+      return makeError(400, 'INVALID_ARGUMENT', 'sessionId 必须是有效 UUID', this.nextRequestId());
+    }
+    const session = this.sessions.get(sessionId);
+    if (!session) {
+      return { status: 404, body: cloneJson(errorFixtures.cases.notFound404.response) };
+    }
+    const space = this.spaces.get(session.spaceId);
+    if (!space) {
+      return { status: 404, body: cloneJson(errorFixtures.cases.notFound404.response) };
+    }
+    const membership = this.getActiveMembership(space.id, actorId);
+    if (!membership || membership.role === 'VIEWER') {
+      return { status: 403, body: cloneJson(errorFixtures.cases.forbidden403.response) };
+    }
+    if (space.status === 'ARCHIVED') {
+      return makeError(422, 'INVALID_STATE', '已归档空间不可修改会话', this.nextRequestId());
+    }
+    const input = (rawBody ?? {}) as Partial<UpdateSessionRequest>;
+    if (input.title === undefined && input.status === undefined) {
+      return makeError(400, 'INVALID_ARGUMENT', '必须至少提供 title 或 status', this.nextRequestId());
+    }
+    if (input.title !== undefined) {
+      const trimmed = typeof input.title === 'string' ? input.title.trim() : '';
+      if (trimmed.length < 1 || trimmed.length > 200) {
+        return makeError(400, 'INVALID_ARGUMENT', '会话标题长度必须在 1 到 200 之间', this.nextRequestId());
+      }
+      session.title = trimmed;
+    }
+    if (input.status !== undefined) {
+      if (input.status !== 'ACTIVE' && input.status !== 'ARCHIVED') {
+        return makeError(400, 'INVALID_ARGUMENT', 'status 取值无效', this.nextRequestId());
+      }
+      session.status = input.status as SessionStatus;
+    }
+    session.updatedAt = new Date().toISOString();
+    return { status: 200, body: cloneJson(session) };
   }
 
   private handleListSessions(actorId: string, url: URL): { status: number; body: unknown } {

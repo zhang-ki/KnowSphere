@@ -76,7 +76,7 @@ describe('Fast space switching race-condition protection (no stale cache leakage
       </MemoryRouter>
     );
 
-    const spaceSelect = screen.getByLabelText('当前空间上下文');
+    const spaceSelect = screen.getByLabelText('当前空间');
     await waitFor(() => expect(spaceSelect).toBeEnabled());
     await waitForInFlight(`/api/v1/spaces/${SPACE_A_ID}`);
     expect(screen.queryByTestId(`space-detail-${SPACE_A_ID}`)).not.toBeInTheDocument();
@@ -112,14 +112,14 @@ describe('Fast space switching race-condition protection (no stale cache leakage
       </MemoryRouter>
     );
 
-    const spaceSelect = screen.getByLabelText('当前空间上下文');
+    const spaceSelect = screen.getByLabelText('当前空间');
     await waitFor(() => expect(spaceSelect).toBeEnabled());
     await waitForInFlight(`/api/v1/spaces/${SPACE_A_ID}`);
     await waitForInFlight(`/api/v1/spaces/${SPACE_A_ID}/members`);
     await releaseSpace(SPACE_A_ID);
 
     expect(await screen.findByTestId(`space-members-${SPACE_A_ID}`)).toBeInTheDocument();
-    expect(screen.getByText('我的个人空间 — 成员与角色')).toBeInTheDocument();
+    expect(screen.getByText('我的个人空间 · 成员管理')).toBeInTheDocument();
 
     await user.selectOptions(spaceSelect, SPACE_B_ID);
 
@@ -151,7 +151,7 @@ describe('Fast space switching race-condition protection (no stale cache leakage
       </MemoryRouter>
     );
 
-    const spaceSelect = screen.getByLabelText('当前空间上下文');
+    const spaceSelect = screen.getByLabelText('当前空间');
     await waitFor(() => expect(spaceSelect).toBeEnabled());
     await waitForInFlight(`/api/v1/spaces/${SPACE_A_ID}`);
     await waitForInFlight(`/api/v1/spaces/${SPACE_A_ID}/members`);

@@ -57,6 +57,15 @@ public class ResultReferenceEntity {
     @Column(name = "authorization_required", nullable = false, updatable = false)
     private boolean authorizationRequired;
 
+    @Column(name = "is_historical", updatable = false)
+    private Boolean isHistorical;
+
+    @Column(name = "source_revision_id", length = 128, updatable = false)
+    private String sourceRevisionId;
+
+    @Column(name = "commit_sha", length = 64, updatable = false)
+    private String commitSha;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
@@ -80,6 +89,48 @@ public class ResultReferenceEntity {
             boolean authorizationRequired,
             Instant createdAt
     ) {
+        this(
+                id,
+                taskResultId,
+                taskId,
+                spaceId,
+                ordinal,
+                referenceType,
+                knowledgeBaseId,
+                resourceId,
+                resourceVersionId,
+                displayLabel,
+                excerptSummary,
+                locatorHint,
+                opaqueRef,
+                authorizationRequired,
+                null,
+                null,
+                null,
+                createdAt
+        );
+    }
+
+    public ResultReferenceEntity(
+            UUID id,
+            UUID taskResultId,
+            UUID taskId,
+            UUID spaceId,
+            int ordinal,
+            ReferenceType referenceType,
+            UUID knowledgeBaseId,
+            UUID resourceId,
+            UUID resourceVersionId,
+            String displayLabel,
+            String excerptSummary,
+            String locatorHint,
+            String opaqueRef,
+            boolean authorizationRequired,
+            Boolean isHistorical,
+            String sourceRevisionId,
+            String commitSha,
+            Instant createdAt
+    ) {
         this.id = id;
         this.taskResultId = taskResultId;
         this.taskId = taskId;
@@ -94,6 +145,9 @@ public class ResultReferenceEntity {
         this.locatorHint = locatorHint;
         this.opaqueRef = opaqueRef;
         this.authorizationRequired = authorizationRequired;
+        this.isHistorical = isHistorical;
+        this.sourceRevisionId = sourceRevisionId;
+        this.commitSha = commitSha;
         this.createdAt = createdAt;
     }
 
@@ -151,6 +205,18 @@ public class ResultReferenceEntity {
 
     public boolean isAuthorizationRequired() {
         return authorizationRequired;
+    }
+
+    public Boolean getIsHistorical() {
+        return isHistorical;
+    }
+
+    public String getSourceRevisionId() {
+        return sourceRevisionId;
+    }
+
+    public String getCommitSha() {
+        return commitSha;
     }
 
     public Instant getCreatedAt() {

@@ -43,7 +43,7 @@ public class SessionQueryRepository {
             where.append(" AND s.status = :status");
         }
 
-        String selectJpql = "SELECT s " + where + " ORDER BY s.createdAt DESC, s.id ASC";
+        String selectJpql = "SELECT s " + where + " ORDER BY s.updatedAt DESC, s.createdAt DESC, s.id ASC";
         String countJpql = "SELECT COUNT(s.id) " + where;
 
         TypedQuery<SessionEntity> selectQuery = entityManager.createQuery(selectJpql, SessionEntity.class);

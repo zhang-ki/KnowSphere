@@ -2,6 +2,7 @@ import type { PlatformFetchClient } from './client';
 import { toPlatformApiError } from './errors';
 import type {
   AddSpaceMemberRequest,
+  CallGraphDirection,
   CreateKnowledgeBaseRequest,
   CreateOrganizationRequest,
   CreateSessionRequest,
@@ -11,6 +12,8 @@ import type {
   Session,
   SessionListResponse,
   SessionStatus,
+  UpdateSessionRequest,
+  SourceRevisionListResponse,
   Task,
   TaskListResponse,
   TaskOperation,
@@ -21,11 +24,21 @@ import type {
   MembershipStatus,
   Organization,
   OrganizationListResponse,
+  RefreshResourceRequest,
   RegisterResourceRequest,
   Resource,
+  ResourceCallGraphResponse,
+  ResourceContextReadRequest,
+  ResourceContextReadResponse,
+  ResourceGrepRequest,
+  ResourceGrepResponse,
   ResourceListResponse,
+  ResourceOutlineResponse,
+  ResourceRefreshResponse,
   ResourceStatus,
   ResourceType,
+  ResourceVersionDiffRequest,
+  ResourceVersionDiffResponse,
   ResourceVersionListResponse,
   Space,
   SpaceListResponse,
@@ -33,6 +46,7 @@ import type {
   SpaceMemberListResponse,
   SpaceStatus,
   SpaceType,
+  UpdateSpaceRequest,
   UpdateKnowledgeBaseRequest,
   UpdateResourceRequest,
   UpdateSpaceMemberRequest,
@@ -89,6 +103,29 @@ export interface ListTasksParams extends PageParams {
   sessionId?: string;
   operation?: TaskOperation;
   status?: TaskStatus;
+}
+
+export interface ListResourceRevisionsParams {
+  branch?: string;
+  commitPrefix?: string;
+  since?: string;
+  until?: string;
+  offset?: number;
+  limit?: number;
+}
+
+export interface GetResourceOutlineParams {
+  path?: string;
+  revisionId?: string;
+  maxDepth?: number;
+  limit?: number;
+}
+
+export interface TraceResourceCallGraphParams {
+  symbol: string;
+  revisionId?: string;
+  direction?: CallGraphDirection;
+  maxDepth?: number;
 }
 
 export interface OpenTaskEventStreamOptions {
@@ -245,6 +282,21 @@ export class PlatformApi {
     return unwrap(res);
   }
 
+  async updateSpace(
+    spaceId: string,
+    body: UpdateSpaceRequest,
+    signal?: AbortSignal
+  ): Promise<Space> {
+    const res = await this.client.PATCH('/api/v1/spaces/{spaceId}', {
+      params: {
+        path: { spaceId },
+      },
+      body,
+      signal,
+    });
+    return unwrap(res);
+  }
+
   async listSpaceMembers(
     spaceId: string,
     params: ListMembersParams = {},
@@ -395,6 +447,19 @@ export class PlatformApi {
       signal,
     });
     return unwrap(res);
+  }
+
+  async importWebPage(
+    knowledgeBaseId: string,
+    body: { url: string; displayName?: string } | { resourceId: string },
+    idempotencyKey: string,
+    signal?: AbortSignal
+  ): Promise<Resource> {
+    return unwrap(await this.client.POST('/api/v1/knowledge-bases/{knowledgeBaseId}/resources/web-import', {
+      params: { path: { knowledgeBaseId }, header: { 'Idempotency-Key': idempotencyKey } },
+      body,
+      signal,
+    }));
   }
 
   async uploadFileResource(
@@ -554,6 +619,128 @@ export class PlatformApi {
     return unwrap(res);
   }
 
+  async refreshResource(
+    resourceId: string,
+    body?: RefreshResourceRequest,
+    signal?: AbortSignal
+  ): Promise<ResourceRefreshResponse> {
+    const res = await this.client.POST('/api/v1/resources/{resourceId}/refresh', {
+      params: {
+        path: { resourceId },
+      },
+      body: body ?? {},
+      signal,
+    });
+    return unwrap(res);
+  }
+
+  async listResourceRevisions(
+    resourceId: string,
+    params: ListResourceRevisionsParams = {},
+    signal?: AbortSignal
+  ): Promise<SourceRevisionListResponse> {
+    const res = await this.client.GET('/api/v1/resources/{resourceId}/revisions', {
+      params: {
+        path: { resourceId },
+        query: {
+          branch: params.branch,
+          commitPrefix: params.commitPrefix,
+          since: params.since,
+          until: params.until,
+          offset: params.offset,
+          limit: params.limit ?? 50,
+        },
+      },
+      signal,
+    });
+    return unwrap(res);
+  }
+
+  async diffResourceVersions(
+    resourceId: string,
+    body: ResourceVersionDiffRequest = {},
+    signal?: AbortSignal
+  ): Promise<ResourceVersionDiffResponse> {
+    const res = await this.client.POST('/api/v1/resources/{resourceId}/diff', {
+      params: {
+        path: { resourceId },
+      },
+      body,
+      signal,
+    });
+    return unwrap(res);
+  }
+
+  async getResourceOutline(
+    resourceId: string,
+    params: GetResourceOutlineParams = {},
+    signal?: AbortSignal
+  ): Promise<ResourceOutlineResponse> {
+    const res = await this.client.GET('/api/v1/resources/{resourceId}/outline', {
+      params: {
+        path: { resourceId },
+        query: {
+          path: params.path,
+          revisionId: params.revisionId,
+          maxDepth: params.maxDepth,
+          limit: params.limit,
+        },
+      },
+      signal,
+    });
+    return unwrap(res);
+  }
+
+  async readResourceContext(
+    resourceId: string,
+    body: ResourceContextReadRequest,
+    signal?: AbortSignal
+  ): Promise<ResourceContextReadResponse> {
+    const res = await this.client.POST('/api/v1/resources/{resourceId}/context/read', {
+      params: {
+        path: { resourceId },
+      },
+      body,
+      signal,
+    });
+    return unwrap(res);
+  }
+
+  async grepResourceText(
+    resourceId: string,
+    body: ResourceGrepRequest,
+    signal?: AbortSignal
+  ): Promise<ResourceGrepResponse> {
+    const res = await this.client.POST('/api/v1/resources/{resourceId}/grep', {
+      params: {
+        path: { resourceId },
+      },
+      body,
+      signal,
+    });
+    return unwrap(res);
+  }
+
+  async traceResourceCallGraph(
+    resourceId: string,
+    params: TraceResourceCallGraphParams,
+    signal?: AbortSignal
+  ): Promise<ResourceCallGraphResponse> {
+    const res = await this.client.GET('/api/v1/resources/{resourceId}/call-graph', {
+      params: {
+        path: { resourceId },
+        query: {
+          symbol: params.symbol,
+          revisionId: params.revisionId,
+          direction: params.direction ?? 'both',
+          maxDepth: params.maxDepth ?? 2,
+        },
+      },
+      signal,
+    });
+    return unwrap(res);
+  }
+
   async listSessions(params: ListSessionsParams = {}, signal?: AbortSignal): Promise<SessionListResponse> {
     const res = await this.client.GET('/api/v1/sessions', {
       params: {
@@ -577,6 +764,31 @@ export class PlatformApi {
     const res = await this.client.POST('/api/v1/sessions', {
       params: {
         header: idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined,
+      },
+      body,
+      signal,
+    });
+    return unwrap(res);
+  }
+
+  async getSession(sessionId: string, signal?: AbortSignal): Promise<Session> {
+    const res = await this.client.GET('/api/v1/sessions/{sessionId}', {
+      params: {
+        path: { sessionId },
+      },
+      signal,
+    });
+    return unwrap(res);
+  }
+
+  async updateSession(
+    sessionId: string,
+    body: UpdateSessionRequest,
+    signal?: AbortSignal
+  ): Promise<Session> {
+    const res = await this.client.PATCH('/api/v1/sessions/{sessionId}', {
+      params: {
+        path: { sessionId },
       },
       body,
       signal,

@@ -34,16 +34,28 @@ public class MessagingConfiguration {
         Queue commandQueue = QueueBuilder.durable("kw.commands")
                 .withArgument("x-dead-letter-exchange", "knowsphere.agent.dlx")
                 .build();
-        return new Declarables(
-                exchange,
-                dlx,
-                dlq,
-                inboundQueue,
-                commandQueue,
-                BindingBuilder.bind(dlq).to(dlx).with("#"),
-                BindingBuilder.bind(inboundQueue).to(exchange).with("kw.event.#"),
-                BindingBuilder.bind(commandQueue).to(exchange).with("kw.command.#")
-        );
+        Queue mutationCommandQueue = QueueBuilder.durable("kw.commands.mutations")
+                .withArgument("x-dead-letter-exchange", "knowsphere.agent.dlx")
+                .build();
+        java.util.List<org.springframework.amqp.core.Declarable> declarables = new java.util.ArrayList<>();
+        declarables.add(exchange);
+        declarables.add(dlx);
+        declarables.add(dlq);
+        declarables.add(inboundQueue);
+        declarables.add(commandQueue);
+        declarables.add(mutationCommandQueue);
+        declarables.add(BindingBuilder.bind(dlq).to(dlx).with("#"));
+        declarables.add(BindingBuilder.bind(inboundQueue).to(exchange).with("kw.event.#"));
+        declarables.add(BindingBuilder.bind(commandQueue).to(exchange).with("kw.command.task.#"));
+        declarables.add(BindingBuilder.bind(mutationCommandQueue).to(exchange).with("kw.command.resource.#"));
+        String configuredRoutingKey = props.getRoutingKey();
+        if (configuredRoutingKey != null
+                && !configuredRoutingKey.isBlank()
+                && !configuredRoutingKey.startsWith("kw.command.task.")
+                && !configuredRoutingKey.startsWith("kw.command.resource.")) {
+            declarables.add(BindingBuilder.bind(commandQueue).to(exchange).with(configuredRoutingKey));
+        }
+        return new Declarables(declarables);
     }
 
     @Bean
@@ -55,7 +67,9 @@ public class MessagingConfiguration {
             com.knowsphere.task.TaskRepository taskRepository,
             com.knowsphere.task.TaskResultRepository taskResultRepository,
             com.knowsphere.session.SessionRepository sessionRepository,
-            SessionContextSummaryService sessionContextSummaryService
+            SessionContextSummaryService sessionContextSummaryService,
+            com.knowsphere.resource.ResourceRepository resourceRepository,
+            com.knowsphere.task.ResultReferenceRepository resultReferenceRepository
     ) {
         return new RabbitMqOutboxTransport(
                 props,
@@ -64,7 +78,9 @@ public class MessagingConfiguration {
                 taskRepository,
                 taskResultRepository,
                 sessionRepository,
-                sessionContextSummaryService
+                sessionContextSummaryService,
+                resourceRepository,
+                resultReferenceRepository
         );
     }
 

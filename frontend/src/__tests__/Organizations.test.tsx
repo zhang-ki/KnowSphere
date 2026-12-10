@@ -45,7 +45,7 @@ describe('Organizations list, pagination, creation with Idempotency-Key & empty 
 
     // Navigate to empty organization detail
     await user.click(screen.getByRole('link', { name: '未来探索实验室' }));
-    expect(await screen.findByTestId('empty-state')).toHaveTextContent('该组织下暂无可见团队空间');
+    expect(await screen.findByTestId('empty-state')).toHaveTextContent('暂无团队空间');
   });
 
   it('creates an organization with Idempotency-Key and surfaces 409 CONFLICT cleanly', async () => {
@@ -55,8 +55,9 @@ describe('Organizations list, pagination, creation with Idempotency-Key & empty 
     await screen.findByTestId('org-card-22222222-2222-4222-8222-222222222201');
 
     const nameInput = screen.getByLabelText('组织名称');
-    const slugInput = screen.getByLabelText('组织标识（slug）');
-    const idemInput = screen.getByLabelText('Idempotency-Key（幂等键）') as HTMLInputElement;
+    const slugInput = screen.getByLabelText('组织短标识');
+    await user.click(screen.getByText('高级选项'));
+    const idemInput = screen.getByLabelText('请求幂等键（Idempotency-Key）') as HTMLInputElement;
 
     await user.clear(idemInput);
     await user.type(idemInput, 'fixed-org-idem-key');
@@ -65,7 +66,7 @@ describe('Organizations list, pagination, creation with Idempotency-Key & empty 
     await user.click(screen.getByRole('button', { name: '创建组织' }));
 
     expect(await screen.findByText(/已创建组织「光子研究院」/)).toBeInTheDocument();
-    expect(await screen.findByText('photon-research')).toBeInTheDocument();
+    expect(await screen.findByText(/photon-research/)).toBeInTheDocument();
 
     // Reuse same Idempotency-Key with a DIFFERENT payload -> 409 CONFLICT
     await user.clear(idemInput);
@@ -79,7 +80,7 @@ describe('Organizations list, pagination, creation with Idempotency-Key & empty 
     expect(conflictAlert).toHaveTextContent('req_01j8a000409a');
 
     // Click recovery button to rotate key and clear conflict alert
-    await user.click(screen.getByRole('button', { name: '生成新 Idempotency-Key' }));
+    await user.click(screen.getByRole('button', { name: '重试提交' }));
     expect(screen.queryByTestId('error-conflict')).not.toBeInTheDocument();
     expect(idemInput.value).not.toBe('fixed-org-idem-key');
   });

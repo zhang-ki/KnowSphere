@@ -1,6 +1,11 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
-import { generateIdempotencyKey, isAbortError, PlatformApiError, toPlatformApiError } from '../api/errors';
+import {
+  generateIdempotencyKey,
+  isAbortError,
+  PlatformApiError,
+  toPlatformApiError,
+} from '../api/errors';
 import type { OrganizationListResponse } from '../api/types';
 import { Pagination } from '../components/Pagination';
 import { StatusBadge } from '../components/RoleBadge';
@@ -79,7 +84,6 @@ export function OrganizationsPage(): React.ReactElement {
       ? listState
       : { key: requestKey, status: 'loading', data: null, error: null };
 
-  // Create organization form state
   const [orgName, setOrgName] = useState('');
   const [orgSlug, setOrgSlug] = useState('');
   const [idempotencyKey, setIdempotencyKey] = useState(() => generateIdempotencyKey());
@@ -102,7 +106,7 @@ export function OrganizationsPage(): React.ReactElement {
           },
           trimmedKey || undefined
         );
-        setCreatedBanner(`已创建组织「${created.name}」（slug: ${created.slug}）`);
+        setCreatedBanner(`已创建组织「${created.name}」`);
         setOrgName('');
         setOrgSlug('');
         setIdempotencyKey(generateIdempotencyKey());
@@ -124,16 +128,14 @@ export function OrganizationsPage(): React.ReactElement {
       <div className={styles.pageHeader}>
         <div>
           <h1 className={styles.pageTitle}>组织管理</h1>
-          <p className={styles.pageSubtitle}>
-            查看当前用户可见组织，创建团队组织并管理其下属团队空间。
-          </p>
+          <p className={styles.pageSubtitle}>管理你的团队组织、下属团队空间与成员邀请。</p>
         </div>
       </div>
 
       <div className={styles.gridTwo}>
         <section className={styles.listStack} aria-labelledby="org-list-heading">
           <h2 id="org-list-heading" className={styles.cardTitle}>
-            组织列表
+            我的组织
           </h2>
 
           {effectiveState.status === 'loading' ? (
@@ -145,8 +147,8 @@ export function OrganizationsPage(): React.ReactElement {
             />
           ) : effectiveState.data && effectiveState.data.items.length === 0 ? (
             <EmptyState
-              title="暂无可见组织"
-              description="当前账号下还没有组织记录，可在右侧表单创建一个团队组织。"
+              title="还没有组织"
+              description="在右侧创建一个团队组织，用于协作管理团队空间和成员。"
             />
           ) : effectiveState.data ? (
             <>
@@ -158,16 +160,13 @@ export function OrganizationsPage(): React.ReactElement {
                         <h3 className={styles.itemTitle}>
                           <Link to={`/organizations/${org.id}`}>{org.name}</Link>
                         </h3>
-                        <StatusBadge status={org.status} />
+                        {org.status !== 'ACTIVE' ? <StatusBadge status={org.status} /> : null}
                       </div>
-                      <p className={styles.itemMeta}>
-                        slug: <code className={styles.mono}>{org.slug}</code> · ID:{' '}
-                        <code className={styles.mono}>{org.id}</code>
-                      </p>
+                      <p className={styles.itemMeta}>标识：{org.slug}</p>
                     </div>
                     <div className={styles.itemActions}>
                       <Link to={`/organizations/${org.id}`} className={styles.btnSecondary}>
-                        查看详情与团队空间
+                        进入组织
                       </Link>
                     </div>
                   </article>
@@ -210,7 +209,7 @@ export function OrganizationsPage(): React.ReactElement {
                       setSubmitError(null);
                     }}
                   >
-                    生成新 Idempotency-Key
+                    重试提交
                   </button>
                 ) : undefined
               }
@@ -236,7 +235,7 @@ export function OrganizationsPage(): React.ReactElement {
 
             <div className={styles.field}>
               <label htmlFor="org-slug" className={styles.label}>
-                组织标识（slug）
+                组织短标识
               </label>
               <input
                 id="org-slug"
@@ -251,35 +250,37 @@ export function OrganizationsPage(): React.ReactElement {
                 value={orgSlug}
                 onChange={(e) => setOrgSlug(e.target.value)}
               />
-              <p className={styles.hint}>仅支持小写字母、数字和连字符（2–64 字符）。</p>
+              <p className={styles.hint}>仅支持小写字母、数字和连字符（2–64 个字符）。</p>
             </div>
 
-            <div className={styles.field}>
-              <label htmlFor="org-idempotency-key" className={styles.label}>
-                Idempotency-Key（幂等键）
-              </label>
-              <div className={styles.inlineInputRow}>
-                <input
-                  id="org-idempotency-key"
-                  name="idempotencyKey"
-                  type="text"
-                  maxLength={128}
-                  className={`${styles.input} ${styles.mono}`}
-                  value={idempotencyKey}
-                  onChange={(e) => setIdempotencyKey(e.target.value)}
-                />
-                <button
-                  type="button"
-                  className={styles.btnSecondary}
-                  onClick={() => setIdempotencyKey(generateIdempotencyKey())}
-                >
-                  生成新 Key
-                </button>
+            <details className={styles.advancedOptions}>
+              <summary className={styles.linkBtn}>高级选项</summary>
+              <div className={styles.advancedBody}>
+                <div className={styles.field}>
+                  <label htmlFor="org-idempotency-key" className={styles.label}>
+                    请求幂等键（Idempotency-Key）
+                  </label>
+                  <div className={styles.inlineInputRow}>
+                    <input
+                      id="org-idempotency-key"
+                      name="idempotencyKey"
+                      type="text"
+                      maxLength={128}
+                      className={`${styles.input} ${styles.mono}`}
+                      value={idempotencyKey}
+                      onChange={(e) => setIdempotencyKey(e.target.value)}
+                    />
+                    <button
+                      type="button"
+                      className={styles.btnSecondary}
+                      onClick={() => setIdempotencyKey(generateIdempotencyKey())}
+                    >
+                      重新生成
+                    </button>
+                  </div>
+                </div>
               </div>
-              <p className={styles.hint}>
-                同键同内容返回已有组织；同键不同内容将触发 409 CONFLICT。
-              </p>
-            </div>
+            </details>
 
             <button type="submit" className={styles.btnPrimary} disabled={submitting}>
               {submitting ? '创建中...' : '创建组织'}

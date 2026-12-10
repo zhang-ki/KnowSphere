@@ -85,4 +85,10 @@ public class OrganizationMemberEntity {
     public Instant getUpdatedAt() {
         return updatedAt;
     }
+
+    public void reactivate(OrganizationMemberRole role, Instant now) {
+        this.role = role;
+        this.status = OrganizationMemberStatus.ACTIVE;
+        this.updatedAt = now;
+    }
 }

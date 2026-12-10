@@ -7,6 +7,11 @@ import styles from './AppShell.module.css';
 import { AuthPanel } from './AuthPanel';
 import { ErrorAlert, LoadingSkeleton } from './StatusFeedback';
 
+const SPACE_TYPE_SHORT: Record<string, string> = {
+  PERSONAL: '个人',
+  TEAM: '团队',
+};
+
 export function AppShell(): React.ReactElement {
   const {
     mode,
@@ -42,8 +47,17 @@ export function AppShell(): React.ReactElement {
   const navLinkClass = ({ isActive }: { isActive: boolean }) =>
     isActive ? `${styles.navLink} ${styles.navLinkActive}` : styles.navLink;
 
-  const spaces = actorState.data?.spaces ?? [];
+  const allSpaces = actorState.data?.spaces ?? [];
+  const spaces = allSpaces.filter((space) => space.status === 'ACTIVE');
+  const selectedSidebarSpaceId =
+    activeSpaceId && spaces.some((space) => space.id === activeSpaceId)
+      ? activeSpaceId
+      : (spaces[0]?.id ?? '');
   const currentUser = actorState.data?.user ?? null;
+  const isUnauthenticated =
+    mode === 'live' &&
+    actorState.status === 'error' &&
+    actorState.error?.code === 'UNAUTHENTICATED';
 
   return (
     <div className={styles.shell}>
@@ -51,12 +65,14 @@ export function AppShell(): React.ReactElement {
         跳转到主内容
       </a>
 
-      <header className={styles.header}>
-        <div className={styles.headerInner}>
-          <div className={styles.brandGroup}>
+      <aside className={styles.sidebar}>
+        <header className={styles.sidebarHeader}>
+          <div className={styles.brandRow}>
             <NavLink to="/" className={styles.brandLink}>
+              <span className={styles.brandLogo} aria-hidden="true">
+                K
+              </span>
               <span>KnowSphere</span>
-              <span className={styles.brandSub}>平台应用壳</span>
             </NavLink>
 
             {mode === 'mock' ? (
@@ -64,178 +80,177 @@ export function AppShell(): React.ReactElement {
                 className={styles.modeBadgeMock}
                 role="status"
                 data-testid="api-mode-badge"
-                title="本地使用 contracts/platform/fixtures/*.json 驱动 Mock API，未连接真实 Spring Boot 后端"
+                title="演示模式：使用本地模拟数据"
               >
-                Mock 模式（未连接真实后端）
+                演示模式
               </span>
             ) : (
               <span
                 className={styles.modeBadgeLive}
                 role="status"
                 data-testid="api-mode-badge"
+                title="已连接在线知识服务"
               >
-                Live 模式（直连后端 API）
+                在线
               </span>
             )}
           </div>
 
-          <div className={styles.contextBar}>
-            {mode === 'mock' ? (
-              <div className={styles.controlGroup}>
-                <label htmlFor="identity-switcher" className={styles.controlLabel}>
-                  身份切换器（演示/401态）
-                </label>
-                <select
-                  id="identity-switcher"
-                  className={styles.select}
-                  value={persona}
-                  onChange={(e) => setPersona(e.target.value as MockPersonaId)}
-                >
-                  {MOCK_PERSONA_OPTIONS.map((option) => (
-                    <option key={option.id} value={option.id}>
-                      {option.label} [{option.roleSummary}]
-                    </option>
-                  ))}
-                </select>
-              </div>
-            ) : (
-              <div className={styles.controlGroup}>
-                <span className={styles.controlLabel}>账号会话</span>
-                <div className={styles.liveAuthRow}>
-                  {currentUser ? (
-                    <>
-                      <span>{currentUser.email || currentUser.displayName}</span>
-                      <button
-                        type="button"
-                        className={styles.refreshBtn}
-                        onClick={() => {
-                          setLiveBearerToken('');
-                          void logoutSession().finally(() => {
-                            void refreshActor();
-                          });
-                        }}
-                      >
-                        退出登录
-                      </button>
-                    </>
-                  ) : (
-                    <span>请在下方面板注册或登录</span>
-                  )}
-                </div>
-              </div>
-            )}
+          <div className={styles.spaceBox}>
+            <label htmlFor="space-context-switcher" className={styles.controlLabel}>
+              当前空间
+            </label>
+            <select
+              id="space-context-switcher"
+              className={styles.select}
+              value={selectedSidebarSpaceId}
+              disabled={actorState.status !== 'ready' || spaces.length === 0}
+              onChange={(e) => handleSpaceSwitch(e.target.value)}
+            >
+              {spaces.length === 0 ? (
+                <option value="">暂无可用空间</option>
+              ) : (
+                spaces.map((space) => (
+                  <option key={space.id} value={space.id}>
+                    {space.name}（{SPACE_TYPE_SHORT[space.type] ?? space.type}）
+                  </option>
+                ))
+              )}
+            </select>
+          </div>
+        </header>
 
-            <div className={styles.controlGroup}>
-              <label htmlFor="space-context-switcher" className={styles.controlLabel}>
-                当前空间上下文
+        <nav className={styles.navSection} aria-label="主导航">
+          <div>
+            <div className={styles.navGroupLabel}>工作台</div>
+            <ul className={styles.navList}>
+              <li>
+                <NavLink to="/" end className={navLinkClass}>
+                  概览
+                </NavLink>
+              </li>
+              {activeSpaceId ? (
+                <>
+                  <li>
+                    <NavLink to={`/spaces/${activeSpaceId}/sessions`} className={navLinkClass}>
+                      问答会话
+                    </NavLink>
+                  </li>
+                  <li>
+                    <NavLink to={`/spaces/${activeSpaceId}`} end className={navLinkClass}>
+                      知识库
+                    </NavLink>
+                  </li>
+                  <li>
+                    <NavLink to={`/spaces/${activeSpaceId}/tasks`} className={navLinkClass}>
+                      提问记录
+                    </NavLink>
+                  </li>
+                </>
+              ) : null}
+            </ul>
+          </div>
+
+          <div>
+            <div className={styles.navGroupLabel}>空间与组织</div>
+            <ul className={styles.navList}>
+              {activeSpaceId ? (
+                <li>
+                  <NavLink to={`/spaces/${activeSpaceId}/members`} className={navLinkClass}>
+                    成员管理
+                  </NavLink>
+                </li>
+              ) : null}
+              <li>
+                <NavLink to="/spaces" end className={navLinkClass}>
+                  所有空间
+                </NavLink>
+              </li>
+              <li>
+                <NavLink to="/organizations" className={navLinkClass}>
+                  组织管理
+                </NavLink>
+              </li>
+            </ul>
+          </div>
+        </nav>
+
+        <footer className={styles.sidebarFooter}>
+          {mode === 'mock' ? (
+            <div className={styles.spaceBox}>
+              <label htmlFor="identity-switcher" className={styles.controlLabel}>
+                切换演示身份
               </label>
               <select
-                id="space-context-switcher"
+                id="identity-switcher"
                 className={styles.select}
-                value={activeSpaceId ?? ''}
-                disabled={actorState.status !== 'ready' || spaces.length === 0}
-                onChange={(e) => handleSpaceSwitch(e.target.value)}
+                value={persona}
+                onChange={(e) => setPersona(e.target.value as MockPersonaId)}
               >
-                {spaces.length === 0 ? (
-                  <option value="">暂无可用空间</option>
-                ) : (
-                  spaces.map((space) => (
-                    <option key={space.id} value={space.id}>
-                      {space.name} ({space.type} · {space.role})
-                    </option>
-                  ))
-                )}
+                {MOCK_PERSONA_OPTIONS.map((option) => (
+                  <option key={option.id} value={option.id}>
+                    {option.label}
+                  </option>
+                ))}
               </select>
             </div>
-          </div>
-        </div>
+          ) : null}
 
-        <div className={styles.navWrap}>
-          <div className={styles.navInner}>
-            <nav aria-label="主导航">
-              <ul className={styles.navList}>
-                <li>
-                  <NavLink to="/" end className={navLinkClass}>
-                    概览
-                  </NavLink>
-                </li>
-                <li>
-                  <NavLink to="/organizations" className={navLinkClass}>
-                    组织管理
-                  </NavLink>
-                </li>
-                <li>
-                  <NavLink to="/spaces" end className={navLinkClass}>
-                    空间列表
-                  </NavLink>
-                </li>
-                {activeSpaceId ? (
-                  <>
-                    <li>
-                      <NavLink to={`/spaces/${activeSpaceId}`} end className={navLinkClass}>
-                        空间详情
-                      </NavLink>
-                    </li>
-                    <li>
-                      <NavLink to={`/spaces/${activeSpaceId}/members`} className={navLinkClass}>
-                        成员与角色
-                      </NavLink>
-                    </li>
-                    <li>
-                      <NavLink to={`/spaces/${activeSpaceId}/sessions`} className={navLinkClass}>
-                        会话工作台
-                      </NavLink>
-                    </li>
-                    <li>
-                      <NavLink to={`/spaces/${activeSpaceId}/tasks`} className={navLinkClass}>
-                        任务与结果
-                      </NavLink>
-                    </li>
-                  </>
+          <div className={styles.userCard} data-testid="current-actor-summary">
+            {currentUser ? (
+              <>
+                <div className={styles.userInfo}>
+                  <span className={styles.avatar} aria-hidden="true">
+                    {(currentUser.displayName || currentUser.email || 'U').slice(0, 1).toUpperCase()}
+                  </span>
+                  <div className={styles.userMeta}>
+                    <span className={styles.userName}>{currentUser.displayName}</span>
+                    <span className={styles.userSub}>
+                      {activeSpace ? activeSpace.name : (currentUser.email ?? '')}
+                    </span>
+                  </div>
+                </div>
+                {mode === 'live' ? (
+                  <button
+                    type="button"
+                    className={styles.logoutBtn}
+                    onClick={() => {
+                      setLiveBearerToken('');
+                      void logoutSession().finally(() => {
+                        void refreshActor();
+                      });
+                    }}
+                  >
+                    退出
+                  </button>
                 ) : null}
-              </ul>
-            </nav>
-
-            <div className={styles.actorPill} data-testid="current-actor-summary">
-              {currentUser ? (
-                <span>
-                  当前用户：<strong>{currentUser.displayName}</strong>
-                  {activeSpace ? ` · 当前空间：${activeSpace.name} (${activeSpace.role})` : ''}
-                </span>
-              ) : actorState.status === 'loading' ? (
-                <span>正在加载用户身份...</span>
-              ) : (
-                <span>未认证会话</span>
-              )}
-            </div>
+              </>
+            ) : actorState.status === 'loading' ? (
+              <span className={styles.userSub}>正在加载账号...</span>
+            ) : (
+              <span className={styles.userSub}>未登录</span>
+            )}
           </div>
-        </div>
-      </header>
+        </footer>
+      </aside>
 
-      <main id="main-content" className={styles.main} tabIndex={-1}>
-        {mode === 'live' &&
-        actorState.status === 'error' &&
-        actorState.error?.code === 'UNAUTHENTICATED' ? (
-          <AuthPanel onAuthenticated={() => void refreshActor()} />
-        ) : actorState.status === 'error' && actorState.error ? (
-          <ErrorAlert
-            error={actorState.error}
-            onRecoverAuth={mode === 'mock' ? () => setPersona('alice') : () => void refreshActor()}
-            onRetry={() => void refreshActor()}
-          />
-        ) : actorState.status === 'loading' && !actorState.data ? (
-          <LoadingSkeleton label="正在加载当前认证主体与可见空间..." rows={2} />
-        ) : (
-          <Outlet />
-        )}
-      </main>
-
-      <footer className={styles.footer}>
-        KnowSphere Platform API <code>KS-PLATFORM-API-v1.0-DRAFT</code> ·{' '}
-        {mode === 'mock'
-          ? 'Mock 模式（基于 contracts/platform/fixtures，未连接真实后端与 KnowledgeWeaver）'
-          : 'Live 模式（邮箱注册登录 + KnowledgeWeaver kw-external-v1）'}
-      </footer>
+      <div className={styles.contentColumn}>
+        <main id="main-content" className={styles.main} tabIndex={-1}>
+          {isUnauthenticated ? (
+            <AuthPanel onAuthenticated={() => void refreshActor()} />
+          ) : actorState.status === 'error' && actorState.error ? (
+            <ErrorAlert
+              error={actorState.error}
+              onRecoverAuth={mode === 'mock' ? () => setPersona('alice') : () => void refreshActor()}
+              onRetry={() => void refreshActor()}
+            />
+          ) : actorState.status === 'loading' && !actorState.data ? (
+            <LoadingSkeleton label="正在加载工作台..." rows={2} />
+          ) : (
+            <Outlet />
+          )}
+        </main>
+      </div>
     </div>
   );
 }

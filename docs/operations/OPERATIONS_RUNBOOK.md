@@ -5,7 +5,7 @@
 Spring Boot Actuator exposes:
 - `GET /actuator/health` — overall application status (`UP` when DB, disk, and messaging health indicators pass)
 - `GET /actuator/health/liveness` — Kubernetes/Compose liveness probe
-- `GET /actuator/health/readiness` — readiness probe (includes Flyway **V1–V4** schema validation)
+- `GET /actuator/health/readiness` — readiness probe (includes Flyway **V1–V9** schema validation)
 - `GET /actuator/health/messaging` — non-sensitive messaging seam status (`local` details enabled; `prod` hides details behind `show-details: never`)
 
 Example `/actuator/health/messaging` details (joint RabbitMQ mode):
@@ -56,7 +56,7 @@ Example `/actuator/health/messaging` details (joint RabbitMQ mode):
 - **Checks**:
   1. `docker compose ps` and `docker compose logs postgres`
   2. Verify `KNOWSPHERE_DB_URL`, `KNOWSPHERE_DB_USERNAME`, `KNOWSPHERE_DB_PASSWORD`.
-  3. Confirm migrations `V1__init_identity_org_space.sql`, `V2__init_kb_resource_storage.sql`, `V3__init_sessions_tasks_outbox.sql`, `V4__init_email_auth_and_invites.sql` have not been altered.
+  3. Confirm the applied migrations from `V1__init_identity_org_space.sql` through `V9__allow_indexed_web_pages.sql` have not been altered.
 - **Recovery**: Restore PostgreSQL container/service or recover from backup (`docs/operations/BACKUP_AND_RESTORE.md`), then restart `backend`.
 
 ### B. RabbitMQ Down / Unroutable Outbox Messages (`DEAD_LETTERED`)
@@ -84,9 +84,9 @@ Example `/actuator/health/messaging` details (joint RabbitMQ mode):
   - **Check**: Verify `deploy/nginx.conf` maps `$http_host` (preserving `:3000`) into `Host` and `X-Forwarded-Host` rather than stripping the port with `$host`.
 
 ### E. KnowledgeWeaver Joint Integration (`kw-external-v1`, `CONFIRMED_BOTH`)
-- **Active Topology**: KnowSphere publishes `PLATFORM_TASK_SUBMITTED` (`kw.command.task.dispatch`) and `RESOURCE_UPLOADED` (`kw.command.resource.sync`) to `knowsphere.agent.exchange` → `kw.commands`; KnowledgeWeaver `kw mq-bridge` processes commands and returns `RUNNING` / `COMPLETED` / `FAILED` to `knowsphere.agent.events`.
+- **Active Topology**: KnowSphere publishes `PLATFORM_TASK_SUBMITTED` (`kw.command.task.dispatch`) to `knowsphere.agent.exchange` → `kw.commands` (`kw.command.task.#`) and `RESOURCE_UPLOADED` / `RESOURCE_DELETED` / `RESOURCE_GITHUB_SYNC` (`kw.command.resource.*`) to `knowsphere.agent.exchange` → `kw.commands.mutations` (`kw.command.resource.#`); KnowledgeWeaver `kw mq-bridge` consumes both queues on independent AMQP channels (so 8 concurrent resource mutations never starve Q&A/investigation tasks) and returns `RUNNING` / `COMPLETED` / `FAILED` / `RESOURCE_SYNCED` to `knowsphere.agent.events`.
 - **Common Joint Checks**:
-  1. **Consumers**: Confirm `kw.commands` has `1` active consumer (if `0`, run `D:\agent\KnowledgeWeaver\scripts\start-kw.ps1 -WithMqBridge` or check `.kw\run\mq-bridge.err.log`).
+  1. **Consumers**: Confirm both `kw.commands` and `kw.commands.mutations` each have `1` active consumer (if `0`, run `D:\agent\KnowledgeWeaver\scripts\start-kw.ps1 -WithMqBridge` or check `.kw\run\mq-bridge.err.log`).
   2. **Controlled File Sync `403` / DLQ**: Confirm both `knowsphere-backend` (`KNOWSPHERE_INTERNAL_SYNC_TOKEN`) and `kw mq-bridge` (`KW_KS_INTERNAL_SYNC_TOKEN`) share the same token (auto-persisted at `D:\agent\KnowSphere\var\internal_sync_token` when started via `start-ks.ps1` / `start-kw.ps1`). Never expose `/api/v1/internal/` through Nginx.
   3. **Fail-Closed KB Scope DLQ**: Both `PLATFORM_TASK_SUBMITTED` and `TASK_DISPATCHED` require explicit `sourceIds` or a valid non-empty UUID array in `knowledgeBaseIds` / `knowledgeBaseIdsJson`; malformed/missing scope messages are intentionally rejected (`nack(requeue=False)`) into `knowsphere.agent.dlq` and never fall back to full-space search. Valid KBs with zero synced files return `COMPLETED / INSUFFICIENT`.
   4. **Controlled Fallback**: If KnowledgeWeaver requires maintenance, KnowSphere metadata/upload operations remain functional; you can temporarily switch `KNOWSPHERE_AGENT_MODE=unbound` (or `fake` in local dev) and restart `backend` without altering stored data.

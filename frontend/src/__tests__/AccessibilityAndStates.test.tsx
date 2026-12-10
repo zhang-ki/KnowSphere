@@ -37,8 +37,8 @@ describe('Accessibility landmarks, keyboard navigation & standard ErrorResponse 
 
     // Form inputs are reachable by accessible labels
     expect(await screen.findByLabelText('组织名称')).toBeInTheDocument();
-    expect(screen.getByLabelText('组织标识（slug）')).toBeInTheDocument();
-    expect(screen.getByLabelText('Idempotency-Key（幂等键）')).toBeInTheDocument();
+    expect(screen.getByLabelText('组织短标识')).toBeInTheDocument();
+    expect(screen.getByLabelText('请求幂等键（Idempotency-Key）')).toBeInTheDocument();
   });
 
   it('renders loading skeleton first and then renders generic 500 ErrorResponse with code, message, and requestId', async () => {

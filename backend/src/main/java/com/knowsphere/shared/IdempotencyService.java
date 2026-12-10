@@ -14,6 +14,7 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -64,8 +65,33 @@ public class IdempotencyService {
             Class<T> responseType,
             Supplier<T> action
     ) {
+        return executePrepared(
+                actorUserId,
+                httpMethod,
+                requestPath,
+                rawIdempotencyKey,
+                requestPayload,
+                createdStatus,
+                responseType,
+                () -> null,
+                ignored -> action.get()
+        );
+    }
+
+    public <P, T> ResponseEntity<T> executePrepared(
+            UUID actorUserId,
+            String httpMethod,
+            String requestPath,
+            String rawIdempotencyKey,
+            Object requestPayload,
+            HttpStatus createdStatus,
+            Class<T> responseType,
+            Supplier<P> prepareOutsideTx,
+            Function<P, T> actionInTx
+    ) {
         if (rawIdempotencyKey == null) {
-            T created = requiresNewTx.execute(status -> action.get());
+            P prepared = prepareOutsideTx.get();
+            T created = requiresNewTx.execute(status -> actionInTx.apply(prepared));
             return ResponseEntity.status(createdStatus).body(created);
         }
 
@@ -84,9 +110,11 @@ public class IdempotencyService {
             return ResponseEntity.status(createdStatus).body(existing.get());
         }
 
+        P prepared = prepareOutsideTx.get();
+
         try {
             T created = requiresNewTx.execute(status -> {
-                T result = action.get();
+                T result = actionInTx.apply(prepared);
                 saveRecord(
                         actorUserId,
                         httpMethod,

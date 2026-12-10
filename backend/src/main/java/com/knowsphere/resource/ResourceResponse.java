@@ -1,5 +1,6 @@
 package com.knowsphere.resource;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import java.time.Instant;
 import java.util.UUID;
 
@@ -13,6 +14,10 @@ public record ResourceResponse(
         ResourceSourceMetadata sourceMetadata,
         ResourceStatus status,
         AgentSyncStatus agentSyncStatus,
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        ResourceSyncStage syncStage,
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        String lastSyncError,
         ResourceVersionResponse latestVersion,
         UUID createdBy,
         Instant createdAt,
@@ -31,6 +36,8 @@ public record ResourceResponse(
                 ResourceSourceMetadata.fromEntity(entity),
                 entity.getStatus(),
                 entity.getAgentSyncStatus(),
+                entity.getSyncStage(),
+                entity.getLastSyncError(),
                 latestVersion == null ? null : ResourceVersionResponse.from(latestVersion),
                 entity.getCreatedBy(),
                 entity.getCreatedAt(),

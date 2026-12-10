@@ -43,13 +43,15 @@ public class TaskSseBroadcaster {
         }
         for (SseEmitter emitter : list) {
             try {
-                emitter.send(SseEmitter.event()
-                        .id(eventId)
-                        .name(sseEventType)
-                        .data(payloadJson));
-                if (terminal) {
-                    emitter.complete();
-                    remove(taskId, emitter);
+                synchronized (emitter) {
+                    emitter.send(SseEmitter.event()
+                            .id(eventId)
+                            .name(sseEventType)
+                            .data(payloadJson));
+                    if (terminal) {
+                        emitter.complete();
+                        remove(taskId, emitter);
+                    }
                 }
             } catch (Exception ex) {
                 log.debug("Removing disconnected SSE emitter for taskId={}", taskId, ex);

@@ -87,6 +87,10 @@ public class UserCredentialEntity {
     }
 
     public void recordLoginFailure(int maxFailures, Instant lockUntil, Instant now) {
+        if (this.lockedUntil != null && !this.lockedUntil.isAfter(now)) {
+            this.failedLoginAttempts = 0;
+            this.lockedUntil = null;
+        }
         this.failedLoginAttempts += 1;
         if (this.failedLoginAttempts >= maxFailures) {
             this.lockedUntil = lockUntil;

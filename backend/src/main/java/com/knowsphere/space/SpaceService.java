@@ -198,6 +198,68 @@ public class SpaceService {
         return SpaceResponse.from(context.space(), context.role());
     }
 
+    @Transactional
+    public SpaceResponse updateSpace(ActorPrincipal actor, UUID spaceId, UpdateSpaceRequest rawRequest) {
+        if (rawRequest == null || (rawRequest.name() == null && rawRequest.status() == null)) {
+            throw ApiException.invalidArgument(
+                    "至少需要提供 name 或 status 中的一项更新字段",
+                    List.of(new ErrorDetail("body", "EMPTY_PATCH", "EMPTY_SPACE_PATCH", "未提供可更新字段"))
+            );
+        }
+
+        SpaceAuthorizationService.SpaceAccessContext context =
+                spaceAuthorizationService.requireManageSpace(spaceId, actor.userId());
+        SpaceEntity space = context.space();
+
+        String normalizedName = null;
+        if (rawRequest.name() != null) {
+            normalizedName = rawRequest.name().trim();
+            if (normalizedName.isEmpty() || normalizedName.length() > 120) {
+                throw ApiException.invalidArgument(
+                        "空间名称长度必须在 1 到 120 个字符之间",
+                        List.of(new ErrorDetail("name", "INVALID_LENGTH", "INVALID_SPACE_NAME", "空间名称不合法"))
+                );
+            }
+        }
+
+        SpaceStatus nextStatus = rawRequest.status();
+        if (nextStatus == SpaceStatus.ARCHIVED && space.getType() == SpaceType.PERSONAL) {
+            throw ApiException.invalidState(
+                    "个人空间不支持归档",
+                    List.of(new ErrorDetail(
+                            "status",
+                            "INVALID_STATE",
+                            "PERSONAL_SPACE_CANNOT_ARCHIVE",
+                            "个人空间不可归档"
+                    ))
+            );
+        }
+
+        SpaceStatus previousStatus = space.getStatus();
+        Instant now = Instant.now();
+        space.update(normalizedName, nextStatus, now);
+        spaceRepository.save(space);
+
+        String auditAction = "SPACE_UPDATED";
+        if (nextStatus != null && nextStatus != previousStatus) {
+            auditAction = nextStatus == SpaceStatus.ARCHIVED ? "SPACE_ARCHIVED" : "SPACE_RESTORED";
+        }
+        auditService.record(
+                actor.userId(),
+                auditAction,
+                "SPACE",
+                spaceId,
+                spaceId,
+                Map.of(
+                        "name", space.getName(),
+                        "type", space.getType().name(),
+                        "previousStatus", previousStatus.name(),
+                        "status", space.getStatus().name()
+                )
+        );
+        return SpaceResponse.from(space, context.role());
+    }
+
     private void validateSpaceOrgConsistency(SpaceType type, UUID organizationId) {
         if (type == SpaceType.PERSONAL && organizationId != null) {
             throw ApiException.invalidArgument(

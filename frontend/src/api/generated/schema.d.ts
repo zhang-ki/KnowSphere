@@ -4,6 +4,91 @@
  */
 
 export interface paths {
+    "/api/v1/auth/send-code": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 发送邮箱注册或登录 6 位数字验证码 */
+        post: operations["sendEmailVerificationCode"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/register": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 通过邮箱验证码与密码注册账号并签发 ks_session Cookie */
+        post: operations["registerWithEmail"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/login": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 使用邮箱与密码登录并签发 ks_session Cookie */
+        post: operations["loginWithPassword"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/login-code": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 使用邮箱验证码登录并签发 ks_session Cookie */
+        post: operations["loginWithEmailCode"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/logout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 撤销当前浏览器会话并清除 ks_session Cookie */
+        post: operations["logoutSession"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me": {
         parameters: {
             query?: never;
@@ -50,6 +135,27 @@ export interface paths {
         get: operations["getOrganization"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{organizationId}/invitations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 查询组织下的邮箱邀请记录列表 */
+        get: operations["listOrganizationInvitations"];
+        put?: never;
+        /**
+         * 按邮箱邀请成员加入组织（可选同时授予团队空间角色）
+         * @description 仅组织 OWNER / ADMIN 可创建邀请。若目标邮箱已注册，系统会立即授予对应组织（及可选团队空间）成员权限并返回 `status=ACCEPTED`；否则写入 `status=PENDING` 并在对方注册或登录时自动接受。
+         */
+        post: operations["createOrganizationInvitation"];
         delete?: never;
         options?: never;
         head?: never;
@@ -105,7 +211,11 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * 更新空间（重命名、归档或恢复团队空间）
+         * @description 仅空间 OWNER 或 ADMIN 可操作；PERSONAL 空间不允许归档（返回 422）。
+         */
+        patch: operations["updateSpace"];
         trace?: never;
     };
     "/api/v1/spaces/{spaceId}/members": {
@@ -189,8 +299,28 @@ export interface paths {
         /** 分页查询知识库下的资源目录 */
         get: operations["listResources"];
         put?: never;
-        /** 登记网页或 Git 仓库来源元数据（不抓网页、不 clone、不存凭据） */
+        /** 保存网页书签或导入公开 GitHub 仓库 */
         post: operations["registerResource"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/knowledge-bases/{knowledgeBaseId}/resources/web-import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 导入公开单页正文或重新导入已索引网页
+         * @description 首次导入提供 url，可另填 displayName。重新导入只提供 resourceId，并使用之前保存的网址。成功后通过现有索引队列处理正文。
+         */
+        post: operations["importWebPage"];
         delete?: never;
         options?: never;
         head?: never;
@@ -231,7 +361,7 @@ export interface paths {
         post?: never;
         /**
          * 平台侧逻辑删除（软删除）资源
-         * @description 仅执行 KnowSphere 平台侧逻辑删除并记录待同步意图；KnowledgeWeaver 侧同步清理待外部契约冻结后在 B08 实施。
+         * @description 执行 KnowSphere 平台侧逻辑删除；在 KnowledgeWeaver 模式下同步向 Agent 发送 `RESOURCE_DELETED` 清理对应知识源。
          */
         delete: operations["deleteResource"];
         options?: never;
@@ -257,6 +387,128 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/resources/{resourceId}/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 触发 GitHub 仓库资源增量刷新与重新入库
+         * @description 校验空间写权限后向 KnowledgeWeaver 发起 GitHub 仓库增量刷新（或入队异步刷新命令），更新提交 SHA 与同步状态。
+         */
+        post: operations["refreshResource"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/resources/{resourceId}/revisions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 查询资源在 KnowledgeWeaver 中的 SourceRevision 版本历史 */
+        get: operations["listResourceRevisions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/resources/{resourceId}/diff": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 执行资源的 5 层历史版本差异对比与影响分析 */
+        post: operations["diffResourceVersions"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/resources/{resourceId}/outline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 查询资源文档标题或 Python 代码 AST 结构大纲 */
+        get: operations["getResourceOutline"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/resources/{resourceId}/context/read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 按证据锚点、行号或页码范围精读资源上下文 */
+        post: operations["readResourceContext"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/resources/{resourceId}/grep": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 在资源当前或历史修订中执行精确字面/正则检索 */
+        post: operations["grepResourceText"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/resources/{resourceId}/call-graph": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 追踪资源内 Python 符号的上下游跨文件调用图 */
+        get: operations["traceResourceCallGraph"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sessions": {
         parameters: {
             query?: never;
@@ -273,6 +525,42 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/v1/spaces/{spaceId}/sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 分页查询指定空间下的会话列表 */
+        get: operations["listSpaceSessions"];
+        put?: never;
+        /** 在指定空间下创建平台会话容器 */
+        post: operations["createSpaceSession"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sessions/{sessionId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 获取指定会话详情 */
+        get: operations["getSession"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** 更新会话标题或归档/恢复状态 */
+        patch: operations["updateSession"];
         trace?: never;
     };
     "/api/v1/sessions/{sessionId}/tasks": {
@@ -315,6 +603,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/spaces/{spaceId}/tasks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 分页查询指定空间下的任务列表 */
+        get: operations["listSpaceTasks"];
+        put?: never;
+        /** 在指定空间下提交平台问答或调查任务（异步受理返回 202） */
+        post: operations["createSpaceTask"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/tasks/{taskId}": {
         parameters: {
             query?: never;
@@ -326,6 +632,40 @@ export interface paths {
         get: operations["getTask"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/tasks/{taskId}/result": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 获取任务持久化结果投影、13 工具调查轨迹与受控引用 */
+        get: operations["getTaskResult"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/tasks/{taskId}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 登记平台本地任务取消请求意图（不伪标远端 Agent 已取消） */
+        post: operations["cancelTask"];
         delete?: never;
         options?: never;
         head?: never;
@@ -385,7 +725,20 @@ export interface components {
         /** @enum {string} */
         ResourceVersionStatus: "STORED" | "REGISTERED" | "FAILED" | "DELETED";
         /** @enum {string} */
-        AgentSyncStatus: "NOT_APPLICABLE" | "SYNC_PENDING_CONTRACT";
+        AgentSyncStatus: "NOT_APPLICABLE" | "SYNC_PENDING_CONTRACT" | "SYNC_PENDING" | "SYNCED" | "SYNC_FAILED";
+        /**
+         * @description 同步进行中时的细粒度阶段（QUEUED 表示排队等待处理，INDEXING 表示正在建立索引）
+         * @enum {string}
+         */
+        ResourceSyncStage: "QUEUED" | "INDEXING";
+        /** @enum {string} */
+        GitRefKind: "branch" | "tag" | "commit";
+        /** @enum {string} */
+        DiffDetailLevel: "summary" | "standard" | "full";
+        /** @enum {string} */
+        ContextReadMode: "parent" | "surrounding" | "range";
+        /** @enum {string} */
+        CallGraphDirection: "callers" | "callees" | "both";
         /** @enum {string} */
         SessionStatus: "ACTIVE" | "ARCHIVED";
         /** @enum {string} */
@@ -469,6 +822,10 @@ export interface components {
              */
             organizationId?: string | null;
         };
+        UpdateSpaceRequest: {
+            name?: string;
+            status?: components["schemas"]["SpaceStatus"];
+        };
         SpaceListResponse: {
             items: components["schemas"]["Space"][];
             page: number;
@@ -525,6 +882,11 @@ export interface components {
             description: string | null;
             status: components["schemas"]["KnowledgeBaseStatus"];
             resourceCount: number;
+            searchableResourceCount?: number;
+            indexingResourceCount?: number;
+            failedResourceCount?: number;
+            bookmarkResourceCount?: number;
+            archivedResourceCount?: number;
             /** Format: uuid */
             createdBy: string;
             /** Format: date-time */
@@ -555,6 +917,9 @@ export interface components {
             repositoryUrl?: string | null;
             branch?: string | null;
             revisionHint?: string | null;
+            refKind?: components["schemas"]["GitRefKind"] | null;
+            refName?: string | null;
+            isPrivate?: boolean | null;
         };
         ResourceSourceMetadata: {
             /** Format: uri */
@@ -564,7 +929,14 @@ export interface components {
             branch?: string | null;
             revisionHint?: string | null;
             /** @enum {string} */
-            registrationMode: "METADATA_ONLY";
+            registrationMode: "METADATA_ONLY" | "KW_SYNCED";
+            refKind?: components["schemas"]["GitRefKind"] | null;
+            refName?: string | null;
+            isPrivate?: boolean | null;
+            kwSourceId?: string | null;
+            latestCommitSha?: string | null;
+            /** Format: date-time */
+            lastSyncedAt?: string | null;
         };
         /** @description 平台受控资源版本元数据。注意：不返回私有对象键（objectKey）、主机绝对路径或永久下载 URL。 */
         ResourceVersion: {
@@ -604,6 +976,9 @@ export interface components {
             sourceMetadata: components["schemas"]["ResourceSourceMetadata"] | null;
             status: components["schemas"]["ResourceStatus"];
             agentSyncStatus: components["schemas"]["AgentSyncStatus"];
+            syncStage?: components["schemas"]["ResourceSyncStage"] | null;
+            /** @description 最近一次索引/同步失败时的可读错误原因（同步成功或重试排队时自动清空） */
+            lastSyncError?: string | null;
             latestVersion: components["schemas"]["ResourceVersion"] | null;
             /** Format: uuid */
             createdBy: string;
@@ -665,6 +1040,10 @@ export interface components {
             spaceId: string;
             title: string;
         };
+        UpdateSessionRequest: {
+            title?: string;
+            status?: components["schemas"]["SessionStatus"];
+        };
         SessionListResponse: {
             items: components["schemas"]["Session"][];
             page: number;
@@ -705,8 +1084,27 @@ export interface components {
             locatorHint: string | null;
             opaqueRef: string | null;
             authorizationRequired: boolean;
+            isHistorical?: boolean | null;
+            sourceRevisionId?: string | null;
+            commitSha?: string | null;
         };
-        /** @description 平台保存的最小结果展示投影与受控引用；在 KW 外部协议冻结前可由 FakeAgentPort 填充占位投影。 */
+        /** @description KnowledgeWeaver 13 工具原生 Function Calling 调查追踪条目。 */
+        ToolTraceItem: {
+            step?: number | null;
+            turn?: number | null;
+            toolName: string;
+            arguments?: {
+                [key: string]: unknown;
+            } | null;
+            hitCount?: number | null;
+            offeredEvidenceIds?: string[] | null;
+            newEvidenceCount?: number | null;
+            /** Format: int64 */
+            elapsedMs?: number | null;
+            errorCode?: string | null;
+            stopReason?: string | null;
+        };
+        /** @description 平台保存的最小结果展示投影、13 工具调查轨迹与受控引用；在 Mock 模式下由 FakeAgentPort 填充占位投影。 */
         TaskResultProjection: {
             /** Format: uuid */
             id: string;
@@ -722,6 +1120,7 @@ export interface components {
             storageRef: string | null;
             /** Format: date-time */
             createdAt: string;
+            toolTraces?: components["schemas"]["ToolTraceItem"][] | null;
         };
         TaskErrorSummary: {
             code: string;
@@ -819,6 +1218,416 @@ export interface components {
             /** @enum {string} */
             event: "task.snapshot" | "task.status" | "task.progress" | "task.completed" | "task.failed";
             data: components["schemas"]["TaskSnapshotEventPayload"] | components["schemas"]["TaskStatusEventPayload"] | components["schemas"]["TaskProgressEventPayload"] | components["schemas"]["TaskCompletedEventPayload"] | components["schemas"]["TaskFailedEventPayload"];
+        };
+        RefreshResourceRequest: {
+            refKind?: components["schemas"]["GitRefKind"] | null;
+            refName?: string | null;
+            strict?: boolean | null;
+            retryFailed?: boolean | null;
+        };
+        ResourceRefreshResponse: {
+            /** Format: uuid */
+            resourceId: string;
+            kwSourceId?: string | null;
+            syncStatus: components["schemas"]["AgentSyncStatus"];
+            changed: boolean;
+            previousCommitSha?: string | null;
+            commitSha?: string | null;
+            treeSha?: string | null;
+            branch?: string | null;
+            tag?: string | null;
+            jobId?: string | null;
+            jobState?: string | null;
+            /** Format: date-time */
+            syncedAt?: string | null;
+        };
+        SourceRevisionItem: {
+            revisionId: string;
+            sourceId: string;
+            sourceVersionId?: string | null;
+            /** @enum {string} */
+            originType: "local" | "github";
+            commitSha?: string | null;
+            treeSha?: string | null;
+            branch?: string | null;
+            tag?: string | null;
+            parentCommit?: string | null;
+            parentRevisionId?: string | null;
+            manifestHash: string;
+            /** Format: date-time */
+            importedAt: string;
+            /** @enum {string} */
+            revisionStatus: "ready" | "building" | "failed" | "superseded";
+            fileCount: number;
+            isCurrent: boolean;
+            generationIds: string[];
+            metadata: {
+                [key: string]: unknown;
+            };
+        };
+        SourceRevisionListResponse: {
+            /** Format: uuid */
+            resourceId: string;
+            kwSourceId: string;
+            sourceName: string;
+            totalRevisions: number;
+            offset: number;
+            limit: number;
+            hasMore: boolean;
+            nextOffset: number | null;
+            currentRevisionId: string | null;
+            revisions: components["schemas"]["SourceRevisionItem"][];
+        };
+        ResourceVersionDiffRequest: {
+            fromRevisionId?: string | null;
+            toRevisionId?: string | null;
+            detailLevel?: components["schemas"]["DiffDetailLevel"] | null;
+            path?: string | null;
+            includeImpact?: boolean | null;
+            useLlmSummary?: boolean | null;
+        };
+        FileDiffItem: {
+            path: string;
+            previousPath?: string | null;
+            /** @enum {string} */
+            changeType: "added" | "deleted" | "modified" | "renamed";
+            linesAdded: number;
+            linesRemoved: number;
+            fromDocumentId?: string | null;
+            toDocumentId?: string | null;
+            fromEvidenceIds: string[];
+            toEvidenceIds: string[];
+        };
+        TextDiffHunkItem: {
+            path: string;
+            previousPath?: string | null;
+            oldStart: number;
+            oldCount: number;
+            newStart: number;
+            newCount: number;
+            lines: string[];
+            fromEvidenceId?: string | null;
+            toEvidenceId?: string | null;
+        };
+        CodeStructureChangeItem: {
+            path: string;
+            /** @enum {string} */
+            symbolKind: "class" | "function" | "method" | "import" | "attribute";
+            symbolName: string;
+            /** @enum {string} */
+            changeType: "added" | "deleted" | "modified";
+            detail: string;
+            oldSignature?: string | null;
+            newSignature?: string | null;
+            oldLineStart?: number | null;
+            oldLineEnd?: number | null;
+            newLineStart?: number | null;
+            newLineEnd?: number | null;
+            fromEvidenceId?: string | null;
+            toEvidenceId?: string | null;
+        };
+        CallRelationChangeItem: {
+            path: string;
+            caller: string;
+            callee: string;
+            /** @enum {string} */
+            changeType: "added" | "deleted" | "target_changed";
+            previousCallee?: string | null;
+            fromEvidenceId?: string | null;
+            toEvidenceId?: string | null;
+        };
+        SemanticChangeSummaryItem: {
+            functionalChanges: string[];
+            structuralChanges: string[];
+            dependencyChanges: string[];
+            compatibilityRisks: string[];
+            narrative: string;
+            llmGenerated: boolean;
+        };
+        CallGraphEdgeItem: {
+            caller: string;
+            callee: string;
+            /** @enum {string} */
+            direction: "caller" | "callee";
+            depth: number;
+            path: string;
+            lineStart?: number | null;
+            lineEnd?: number | null;
+            evidenceId?: string | null;
+        };
+        ImpactAnalysisItem: {
+            sourceId: string;
+            fromRevisionId: string;
+            toRevisionId: string;
+            changedSymbols: string[];
+            directCallers: components["schemas"]["CallGraphEdgeItem"][];
+            affectedModules: string[];
+            addedDependencies: string[];
+            removedDependencies: string[];
+            summary: string;
+            evidenceIds: string[];
+        };
+        ResourceVersionDiffResponse: {
+            /** Format: uuid */
+            resourceId: string;
+            kwSourceId: string;
+            sourceName: string;
+            fromRevisionId: string;
+            toRevisionId: string;
+            fromCommitSha?: string | null;
+            toCommitSha?: string | null;
+            detailLevel: components["schemas"]["DiffDetailLevel"];
+            fileCountBefore: number;
+            fileCountAfter: number;
+            filesAdded: number;
+            filesDeleted: number;
+            filesModified: number;
+            filesRenamed: number;
+            fileDiffs: components["schemas"]["FileDiffItem"][];
+            textHunks: components["schemas"]["TextDiffHunkItem"][];
+            codeChanges: components["schemas"]["CodeStructureChangeItem"][];
+            callChanges: components["schemas"]["CallRelationChangeItem"][];
+            semanticSummary: components["schemas"]["SemanticChangeSummaryItem"];
+            impactAnalysis?: components["schemas"]["ImpactAnalysisItem"] | null;
+            evidenceIds: string[];
+        };
+        OutlineEntryItem: {
+            structureId: string;
+            kind: string;
+            title: string;
+            level: number;
+            qualname?: string | null;
+            page?: number | null;
+            lineStart?: number | null;
+            lineEnd?: number | null;
+            evidenceId?: string | null;
+        };
+        DocumentOutlineItem: {
+            sourceId: string;
+            sourceName: string;
+            sourceKind: string;
+            documentId: string;
+            relativePath: string;
+            pageCount?: number | null;
+            lineCount?: number | null;
+            entries: components["schemas"]["OutlineEntryItem"][];
+        };
+        ResourceOutlineResponse: {
+            /** Format: uuid */
+            resourceId: string;
+            kwSourceId: string;
+            totalDocuments: number;
+            documents: components["schemas"]["DocumentOutlineItem"][];
+        };
+        ResourceContextReadRequest: {
+            mode: components["schemas"]["ContextReadMode"];
+            evidenceId?: string | null;
+            path?: string | null;
+            revisionId?: string | null;
+            lineStart?: number | null;
+            lineEnd?: number | null;
+            pageStart?: number | null;
+            pageEnd?: number | null;
+            window?: number | null;
+            maxChars?: number | null;
+        };
+        ContextPassageItem: {
+            chunkId?: string | null;
+            evidenceId?: string | null;
+            sourceId: string;
+            sourceName: string;
+            relativePath: string;
+            isParent: boolean;
+            locator: {
+                [key: string]: unknown;
+            };
+            text: string;
+        };
+        ResourceContextReadResponse: {
+            /** Format: uuid */
+            resourceId: string;
+            kwSourceId: string;
+            mode: components["schemas"]["ContextReadMode"];
+            sourceId: string;
+            sourceName: string;
+            relativePath: string;
+            anchorEvidenceId?: string | null;
+            truncated: boolean;
+            passages: components["schemas"]["ContextPassageItem"][];
+        };
+        ResourceGrepRequest: {
+            pattern: string;
+            regex?: boolean | null;
+            caseSensitive?: boolean | null;
+            pathGlob?: string | null;
+            revisionId?: string | null;
+            contextLines?: number | null;
+            maxMatches?: number | null;
+        };
+        GrepMatchItem: {
+            sourceId: string;
+            sourceName: string;
+            documentId: string;
+            relativePath: string;
+            revisionId?: string | null;
+            lineNumber: number;
+            columnStart: number;
+            columnEnd: number;
+            lineText: string;
+            contextBefore: string[];
+            contextAfter: string[];
+            evidenceId?: string | null;
+            locator: {
+                [key: string]: unknown;
+            };
+        };
+        ResourceGrepResponse: {
+            /** Format: uuid */
+            resourceId: string;
+            kwSourceId: string;
+            pattern: string;
+            regex: boolean;
+            caseSensitive: boolean;
+            totalMatches: number;
+            truncated: boolean;
+            matches: components["schemas"]["GrepMatchItem"][];
+        };
+        ResourceCallGraphResponse: {
+            /** Format: uuid */
+            resourceId: string;
+            kwSourceId: string;
+            symbol: string;
+            resolvedSymbols: string[];
+            sourceId?: string | null;
+            revisionId?: string | null;
+            direction: components["schemas"]["CallGraphDirection"];
+            maxDepth: number;
+            callers: components["schemas"]["CallGraphEdgeItem"][];
+            callees: components["schemas"]["CallGraphEdgeItem"][];
+            affectedModules: string[];
+            evidenceIds: string[];
+        };
+        /** @enum {string} */
+        VerificationCodePurpose: "REGISTER" | "LOGIN";
+        SendEmailCodeRequest: {
+            /** Format: email */
+            email: string;
+            purpose: components["schemas"]["VerificationCodePurpose"];
+        };
+        SendEmailCodeResponse: {
+            /** Format: email */
+            email: string;
+            purpose: components["schemas"]["VerificationCodePurpose"];
+            expiresInSeconds: number;
+            cooldownSeconds: number;
+            message: string;
+        };
+        RegisterWithEmailRequest: {
+            /** Format: email */
+            email: string;
+            code: string;
+            /** Format: password */
+            password: string;
+            displayName?: string | null;
+            organizationName?: string | null;
+        };
+        LoginWithPasswordRequest: {
+            /** Format: email */
+            email: string;
+            /** Format: password */
+            password: string;
+        };
+        LoginWithEmailCodeRequest: {
+            /** Format: email */
+            email: string;
+            code: string;
+        };
+        AuthSessionResponse: {
+            actor: components["schemas"]["CurrentActorResponse"];
+            /** Format: date-time */
+            sessionExpiresAt: string;
+            acceptedInvitations: number;
+        };
+        LogoutResponse: {
+            loggedOut: boolean;
+        };
+        /** @enum {string} */
+        OrganizationInvitationRole: "ADMIN" | "MEMBER";
+        /** @enum {string} */
+        InvitationSpaceRole: "ADMIN" | "EDITOR" | "CONTRIBUTOR" | "VIEWER";
+        /** @enum {string} */
+        OrganizationInvitationStatus: "PENDING" | "ACCEPTED";
+        CreateOrganizationInvitationRequest: {
+            /** Format: email */
+            email: string;
+            orgRole?: components["schemas"]["OrganizationInvitationRole"] | null;
+            /** Format: uuid */
+            spaceId?: string | null;
+            spaceRole?: components["schemas"]["InvitationSpaceRole"] | null;
+        };
+        OrganizationInvitation: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            organizationId: string;
+            /** Format: uuid */
+            spaceId: string | null;
+            /** Format: email */
+            email: string;
+            orgRole: components["schemas"]["OrganizationInvitationRole"];
+            spaceRole: components["schemas"]["InvitationSpaceRole"] | null;
+            status: components["schemas"]["OrganizationInvitationStatus"];
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            acceptedAt: string | null;
+        };
+        CreateSpaceSessionRequest: {
+            /** Format: uuid */
+            spaceId?: string | null;
+            title: string;
+        };
+        CreateSpaceTaskRequest: {
+            operation: components["schemas"]["TaskOperation"];
+            /** Format: uuid */
+            spaceId?: string | null;
+            knowledgeBaseIds: string[];
+            /** Format: uuid */
+            sessionId?: string | null;
+            input: components["schemas"]["TaskInput"];
+        };
+        TaskResultResponse: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            taskId: string;
+            /** @enum {string} */
+            resultType: "ANSWER_SUMMARY" | "INVESTIGATION_REPORT" | "MOCK_PLACEHOLDER";
+            title: string | null;
+            summary: string;
+            /** @enum {string} */
+            statusDetail: "ANSWERED" | "INSUFFICIENT" | "CONFLICTED" | "MOCK_RESULT";
+            unansweredItems: string[];
+            references: components["schemas"]["ResultReferenceItem"][];
+            storageRef: string | null;
+            executionMode: components["schemas"]["ExecutionMode"];
+            isMockResult: boolean;
+            contractStatus: string | null;
+            agentContractVersion: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            toolTraces?: components["schemas"]["ToolTraceItem"][] | null;
+        };
+        TaskCancelResponse: {
+            /** Format: uuid */
+            taskId: string;
+            status: components["schemas"]["TaskStatus"];
+            cancelRequested: boolean;
+            /** Format: date-time */
+            cancelRequestedAt: string | null;
+            remoteCancelSupported: boolean;
+            remoteCancelStatus: string;
+            message: string;
         };
     };
     responses: {
@@ -943,6 +1752,157 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    sendEmailVerificationCode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SendEmailCodeRequest"];
+            };
+        };
+        responses: {
+            /** @description 验证码已发送 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SendEmailCodeResponse"];
+                };
+            };
+            400: components["responses"]["InvalidArgumentError"];
+            404: components["responses"]["NotFoundError"];
+            409: components["responses"]["ConflictError"];
+            429: components["responses"]["RateLimitedError"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["DependencyUnavailableError"];
+        };
+    };
+    registerWithEmail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RegisterWithEmailRequest"];
+            };
+        };
+        responses: {
+            /** @description 注册成功并签发会话 Cookie，同时自动接受该邮箱的待处理组织邀请 */
+            201: {
+                headers: {
+                    /** @description HttpOnly SameSite=Lax 会话 Cookie（默认 ks_session） */
+                    "Set-Cookie"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthSessionResponse"];
+                };
+            };
+            400: components["responses"]["InvalidArgumentError"];
+            409: components["responses"]["ConflictError"];
+            429: components["responses"]["RateLimitedError"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["DependencyUnavailableError"];
+        };
+    };
+    loginWithPassword: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LoginWithPasswordRequest"];
+            };
+        };
+        responses: {
+            /** @description 登录成功并签发会话 Cookie */
+            200: {
+                headers: {
+                    /** @description HttpOnly SameSite=Lax 会话 Cookie（默认 ks_session） */
+                    "Set-Cookie"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthSessionResponse"];
+                };
+            };
+            400: components["responses"]["InvalidArgumentError"];
+            401: components["responses"]["UnauthorizedError"];
+            403: components["responses"]["ForbiddenError"];
+            429: components["responses"]["RateLimitedError"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["DependencyUnavailableError"];
+        };
+    };
+    loginWithEmailCode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LoginWithEmailCodeRequest"];
+            };
+        };
+        responses: {
+            /** @description 登录成功并签发会话 Cookie */
+            200: {
+                headers: {
+                    /** @description HttpOnly SameSite=Lax 会话 Cookie（默认 ks_session） */
+                    "Set-Cookie"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthSessionResponse"];
+                };
+            };
+            400: components["responses"]["InvalidArgumentError"];
+            401: components["responses"]["UnauthorizedError"];
+            403: components["responses"]["ForbiddenError"];
+            404: components["responses"]["NotFoundError"];
+            429: components["responses"]["RateLimitedError"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["DependencyUnavailableError"];
+        };
+    };
+    logoutSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已退出当前会话 */
+            200: {
+                headers: {
+                    /** @description 清除 ks_session Cookie（Max-Age=0） */
+                    "Set-Cookie"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LogoutResponse"];
+                };
+            };
+            429: components["responses"]["RateLimitedError"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["DependencyUnavailableError"];
+        };
+    };
     getCurrentActor: {
         parameters: {
             query?: never;
@@ -1050,6 +2010,68 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Organization"];
+                };
+            };
+            400: components["responses"]["InvalidArgumentError"];
+            401: components["responses"]["UnauthorizedError"];
+            403: components["responses"]["ForbiddenError"];
+            404: components["responses"]["NotFoundError"];
+            429: components["responses"]["RateLimitedError"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["DependencyUnavailableError"];
+        };
+    };
+    listOrganizationInvitations: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                organizationId: components["parameters"]["OrganizationIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 组织邀请列表（按创建时间倒序） */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrganizationInvitation"][];
+                };
+            };
+            400: components["responses"]["InvalidArgumentError"];
+            401: components["responses"]["UnauthorizedError"];
+            403: components["responses"]["ForbiddenError"];
+            404: components["responses"]["NotFoundError"];
+            429: components["responses"]["RateLimitedError"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["DependencyUnavailableError"];
+        };
+    };
+    createOrganizationInvitation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                organizationId: components["parameters"]["OrganizationIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateOrganizationInvitationRequest"];
+            };
+        };
+        responses: {
+            /** @description 组织邀请已创建 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrganizationInvitation"];
                 };
             };
             400: components["responses"]["InvalidArgumentError"];
@@ -1189,6 +2211,40 @@ export interface operations {
             401: components["responses"]["UnauthorizedError"];
             403: components["responses"]["ForbiddenError"];
             404: components["responses"]["NotFoundError"];
+            429: components["responses"]["RateLimitedError"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["DependencyUnavailableError"];
+        };
+    };
+    updateSpace: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                spaceId: components["parameters"]["SpaceIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateSpaceRequest"];
+            };
+        };
+        responses: {
+            /** @description 更新后的空间详情 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Space"];
+                };
+            };
+            400: components["responses"]["InvalidArgumentError"];
+            401: components["responses"]["UnauthorizedError"];
+            403: components["responses"]["ForbiddenError"];
+            404: components["responses"]["NotFoundError"];
+            422: components["responses"]["InvalidStateError"];
             429: components["responses"]["RateLimitedError"];
             500: components["responses"]["InternalError"];
             503: components["responses"]["DependencyUnavailableError"];
@@ -1517,6 +2573,56 @@ export interface operations {
             503: components["responses"]["DependencyUnavailableError"];
         };
     };
+    importWebPage: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 客户端生成的幂等键（建议 UUIDv4，最长 128 字符）。同键同摘要返回既有记录，同键异摘要返回 409 CONFLICT。 */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKeyHeader"];
+            };
+            path: {
+                knowledgeBaseId: components["parameters"]["KnowledgeBaseIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    url?: string;
+                    displayName?: string;
+                    /** Format: uuid */
+                    resourceId?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description 现有网页已重新导入，或正文未变化 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource"];
+                };
+            };
+            /** @description 网页正文已保存，等待建立索引 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resource"];
+                };
+            };
+            400: components["responses"]["InvalidArgumentError"];
+            401: components["responses"]["UnauthorizedError"];
+            403: components["responses"]["ForbiddenError"];
+            404: components["responses"]["NotFoundError"];
+            409: components["responses"]["ConflictError"];
+            422: components["responses"]["InvalidStateError"];
+            503: components["responses"]["DependencyUnavailableError"];
+        };
+    };
     uploadFileResource: {
         parameters: {
             query?: never;
@@ -1686,6 +2792,246 @@ export interface operations {
             503: components["responses"]["DependencyUnavailableError"];
         };
     };
+    refreshResource: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                resourceId: components["parameters"]["ResourceIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["RefreshResourceRequest"];
+            };
+        };
+        responses: {
+            /** @description 仓库刷新已触发或已入队 */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResourceRefreshResponse"];
+                };
+            };
+            400: components["responses"]["InvalidArgumentError"];
+            401: components["responses"]["UnauthorizedError"];
+            403: components["responses"]["ForbiddenError"];
+            404: components["responses"]["NotFoundError"];
+            409: components["responses"]["ConflictError"];
+            422: components["responses"]["InvalidStateError"];
+            429: components["responses"]["RateLimitedError"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["DependencyUnavailableError"];
+        };
+    };
+    listResourceRevisions: {
+        parameters: {
+            query?: {
+                branch?: string;
+                commitPrefix?: string;
+                /** @description 起始日期或时间（含，ISO-8601，如 2026-12-01 或 2026-12-01T00:00:00Z） */
+                since?: string;
+                /** @description 截止日期或时间（含，ISO-8601，如 2026-12-09 或 2026-12-09T23:59:59Z） */
+                until?: string;
+                offset?: number;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                resourceId: components["parameters"]["ResourceIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 知识源历史修订列表 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SourceRevisionListResponse"];
+                };
+            };
+            400: components["responses"]["InvalidArgumentError"];
+            401: components["responses"]["UnauthorizedError"];
+            403: components["responses"]["ForbiddenError"];
+            404: components["responses"]["NotFoundError"];
+            422: components["responses"]["InvalidStateError"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["DependencyUnavailableError"];
+        };
+    };
+    diffResourceVersions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                resourceId: components["parameters"]["ResourceIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ResourceVersionDiffRequest"];
+            };
+        };
+        responses: {
+            /** @description 5 层版本差异与影响分析报告 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResourceVersionDiffResponse"];
+                };
+            };
+            400: components["responses"]["InvalidArgumentError"];
+            401: components["responses"]["UnauthorizedError"];
+            403: components["responses"]["ForbiddenError"];
+            404: components["responses"]["NotFoundError"];
+            422: components["responses"]["InvalidStateError"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["DependencyUnavailableError"];
+        };
+    };
+    getResourceOutline: {
+        parameters: {
+            query?: {
+                path?: string;
+                revisionId?: string;
+                maxDepth?: number;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                resourceId: components["parameters"]["ResourceIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 文档/代码大纲 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResourceOutlineResponse"];
+                };
+            };
+            400: components["responses"]["InvalidArgumentError"];
+            401: components["responses"]["UnauthorizedError"];
+            403: components["responses"]["ForbiddenError"];
+            404: components["responses"]["NotFoundError"];
+            422: components["responses"]["InvalidStateError"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["DependencyUnavailableError"];
+        };
+    };
+    readResourceContext: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                resourceId: components["parameters"]["ResourceIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResourceContextReadRequest"];
+            };
+        };
+        responses: {
+            /** @description 精读上下文片段 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResourceContextReadResponse"];
+                };
+            };
+            400: components["responses"]["InvalidArgumentError"];
+            401: components["responses"]["UnauthorizedError"];
+            403: components["responses"]["ForbiddenError"];
+            404: components["responses"]["NotFoundError"];
+            422: components["responses"]["InvalidStateError"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["DependencyUnavailableError"];
+        };
+    };
+    grepResourceText: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                resourceId: components["parameters"]["ResourceIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResourceGrepRequest"];
+            };
+        };
+        responses: {
+            /** @description 精确文本匹配列表 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResourceGrepResponse"];
+                };
+            };
+            400: components["responses"]["InvalidArgumentError"];
+            401: components["responses"]["UnauthorizedError"];
+            403: components["responses"]["ForbiddenError"];
+            404: components["responses"]["NotFoundError"];
+            422: components["responses"]["InvalidStateError"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["DependencyUnavailableError"];
+        };
+    };
+    traceResourceCallGraph: {
+        parameters: {
+            query: {
+                symbol: string;
+                revisionId?: string;
+                direction?: components["schemas"]["CallGraphDirection"];
+                maxDepth?: number;
+            };
+            header?: never;
+            path: {
+                resourceId: components["parameters"]["ResourceIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 调用图分析报告 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResourceCallGraphResponse"];
+                };
+            };
+            400: components["responses"]["InvalidArgumentError"];
+            401: components["responses"]["UnauthorizedError"];
+            403: components["responses"]["ForbiddenError"];
+            404: components["responses"]["NotFoundError"];
+            422: components["responses"]["InvalidStateError"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["DependencyUnavailableError"];
+        };
+    };
     listSessions: {
         parameters: {
             query?: {
@@ -1755,6 +3101,142 @@ export interface operations {
             503: components["responses"]["DependencyUnavailableError"];
         };
     };
+    listSpaceSessions: {
+        parameters: {
+            query?: {
+                status?: components["schemas"]["SessionStatus"];
+                /** @description 页码（从 1 开始） */
+                page?: components["parameters"]["PageQuery"];
+                /** @description 每页条数（默认 20，最大 100） */
+                pageSize?: components["parameters"]["PageSizeQuery"];
+            };
+            header?: never;
+            path: {
+                spaceId: components["parameters"]["SpaceIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 空间会话分页列表 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionListResponse"];
+                };
+            };
+            400: components["responses"]["InvalidArgumentError"];
+            401: components["responses"]["UnauthorizedError"];
+            403: components["responses"]["ForbiddenError"];
+            404: components["responses"]["NotFoundError"];
+            429: components["responses"]["RateLimitedError"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["DependencyUnavailableError"];
+        };
+    };
+    createSpaceSession: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 客户端生成的幂等键（建议 UUIDv4，最长 128 字符）。同键同摘要返回既有记录，同键异摘要返回 409 CONFLICT。 */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKeyHeader"];
+            };
+            path: {
+                spaceId: components["parameters"]["SpaceIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateSpaceSessionRequest"];
+            };
+        };
+        responses: {
+            /** @description 会话已创建 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Session"];
+                };
+            };
+            400: components["responses"]["InvalidArgumentError"];
+            401: components["responses"]["UnauthorizedError"];
+            403: components["responses"]["ForbiddenError"];
+            404: components["responses"]["NotFoundError"];
+            409: components["responses"]["ConflictError"];
+            422: components["responses"]["InvalidStateError"];
+            429: components["responses"]["RateLimitedError"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["DependencyUnavailableError"];
+        };
+    };
+    getSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                sessionId: components["parameters"]["SessionIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 会话详情 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Session"];
+                };
+            };
+            400: components["responses"]["InvalidArgumentError"];
+            401: components["responses"]["UnauthorizedError"];
+            403: components["responses"]["ForbiddenError"];
+            404: components["responses"]["NotFoundError"];
+            429: components["responses"]["RateLimitedError"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["DependencyUnavailableError"];
+        };
+    };
+    updateSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                sessionId: components["parameters"]["SessionIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateSessionRequest"];
+            };
+        };
+        responses: {
+            /** @description 更新后的会话详情 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Session"];
+                };
+            };
+            400: components["responses"]["InvalidArgumentError"];
+            401: components["responses"]["UnauthorizedError"];
+            403: components["responses"]["ForbiddenError"];
+            404: components["responses"]["NotFoundError"];
+            422: components["responses"]["InvalidStateError"];
+            429: components["responses"]["RateLimitedError"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["DependencyUnavailableError"];
+        };
+    };
     listSessionTasks: {
         parameters: {
             query?: {
@@ -1795,7 +3277,10 @@ export interface operations {
             query?: {
                 spaceId?: string;
                 sessionId?: string;
+                knowledgeBaseId?: string;
                 operation?: components["schemas"]["TaskOperation"];
+                /** @description operation 查询参数的兼容别名 */
+                taskType?: components["schemas"]["TaskOperation"];
                 status?: components["schemas"]["TaskStatus"];
                 /** @description 页码（从 1 开始） */
                 page?: components["parameters"]["PageQuery"];
@@ -1861,6 +3346,84 @@ export interface operations {
             503: components["responses"]["DependencyUnavailableError"];
         };
     };
+    listSpaceTasks: {
+        parameters: {
+            query?: {
+                sessionId?: string;
+                knowledgeBaseId?: string;
+                operation?: components["schemas"]["TaskOperation"];
+                /** @description operation 查询参数的兼容别名 */
+                taskType?: components["schemas"]["TaskOperation"];
+                status?: components["schemas"]["TaskStatus"];
+                /** @description 页码（从 1 开始） */
+                page?: components["parameters"]["PageQuery"];
+                /** @description 每页条数（默认 20，最大 100） */
+                pageSize?: components["parameters"]["PageSizeQuery"];
+            };
+            header?: never;
+            path: {
+                spaceId: components["parameters"]["SpaceIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 空间任务分页列表 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskListResponse"];
+                };
+            };
+            400: components["responses"]["InvalidArgumentError"];
+            401: components["responses"]["UnauthorizedError"];
+            403: components["responses"]["ForbiddenError"];
+            404: components["responses"]["NotFoundError"];
+            429: components["responses"]["RateLimitedError"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["DependencyUnavailableError"];
+        };
+    };
+    createSpaceTask: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 客户端生成的幂等键（建议 UUIDv4，最长 128 字符）。同键同摘要返回既有记录，同键异摘要返回 409 CONFLICT。 */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKeyHeader"];
+            };
+            path: {
+                spaceId: components["parameters"]["SpaceIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateSpaceTaskRequest"];
+            };
+        };
+        responses: {
+            /** @description 任务已被平台受理排队 */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Task"];
+                };
+            };
+            400: components["responses"]["InvalidArgumentError"];
+            401: components["responses"]["UnauthorizedError"];
+            403: components["responses"]["ForbiddenError"];
+            404: components["responses"]["NotFoundError"];
+            409: components["responses"]["ConflictError"];
+            422: components["responses"]["InvalidStateError"];
+            429: components["responses"]["RateLimitedError"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["DependencyUnavailableError"];
+        };
+    };
     getTask: {
         parameters: {
             query?: never;
@@ -1890,9 +3453,71 @@ export interface operations {
             503: components["responses"]["DependencyUnavailableError"];
         };
     };
-    streamTaskEvents: {
+    getTaskResult: {
         parameters: {
             query?: never;
+            header?: never;
+            path: {
+                taskId: components["parameters"]["TaskIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 任务结果详情 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskResultResponse"];
+                };
+            };
+            400: components["responses"]["InvalidArgumentError"];
+            401: components["responses"]["UnauthorizedError"];
+            403: components["responses"]["ForbiddenError"];
+            404: components["responses"]["NotFoundError"];
+            429: components["responses"]["RateLimitedError"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["DependencyUnavailableError"];
+        };
+    };
+    cancelTask: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                taskId: components["parameters"]["TaskIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已记录本地取消请求 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskCancelResponse"];
+                };
+            };
+            400: components["responses"]["InvalidArgumentError"];
+            401: components["responses"]["UnauthorizedError"];
+            403: components["responses"]["ForbiddenError"];
+            404: components["responses"]["NotFoundError"];
+            422: components["responses"]["InvalidStateError"];
+            429: components["responses"]["RateLimitedError"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["DependencyUnavailableError"];
+        };
+    };
+    streamTaskEvents: {
+        parameters: {
+            query?: {
+                /** @description 可选事件序号游标（等价于按序号重放该序号之后的增量事件） */
+                afterSeq?: number;
+            };
             header?: {
                 /** @description 上一次成功接收的 SSE 事件 `id`，用于断线续接重放 */
                 "Last-Event-ID"?: string;

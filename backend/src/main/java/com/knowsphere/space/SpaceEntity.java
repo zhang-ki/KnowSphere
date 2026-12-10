@@ -103,4 +103,14 @@ public class SpaceEntity {
     public Instant getUpdatedAt() {
         return updatedAt;
     }
+
+    public void update(String name, SpaceStatus status, Instant updatedAt) {
+        if (name != null) {
+            this.name = name;
+        }
+        if (status != null) {
+            this.status = status;
+        }
+        this.updatedAt = updatedAt;
+    }
 }

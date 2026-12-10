@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useParams } from 'react-router';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { isAbortError, PlatformApiError, toPlatformApiError } from '../api/errors';
 import {
   applyTaskSnapshot,
@@ -10,25 +10,31 @@ import {
 } from '../api/taskEvents';
 import type {
   KnowledgeBase,
+  ResultReferenceItem,
   Session,
   Space,
   Task,
   TaskListResponse,
   TaskStatus,
 } from '../api/types';
+import {
+  CitationSourceList,
+  InvestigationTracePanel,
+} from '../components/InvestigationTracePanel';
+import { MarkdownContent } from '../components/MarkdownContent';
 import { Pagination } from '../components/Pagination';
 import {
-  ExecutionModeBadge,
   ResultStatusDetailBadge,
-  RoleBadge,
-  SpaceTypeBadge,
   StatusBadge,
   TaskOperationBadge,
   TaskStatusBadge,
 } from '../components/RoleBadge';
 import { EmptyState, ErrorAlert, LoadingSkeleton } from '../components/StatusFeedback';
 import { TaskLaunchForm } from '../components/TaskLaunchForm';
-import { useAppContext } from '../context/AppContext';
+import { TechnicalDetails } from '../components/TechnicalDetails';
+import { canWriteSpaceContent, useAppContext } from '../context/AppContext';
+import { buildCitationJumpUrl } from '../utils/citations';
+import { formatFriendlyTime } from '../utils/format';
 import styles from './Pages.module.css';
 
 interface SessionHeadState {
@@ -47,25 +53,14 @@ interface SessionTasksState {
   error: PlatformApiError | null;
 }
 
-async function findSessionInSpace(
+async function loadSessionInSpace(
   api: ReturnType<typeof useAppContext>['api'],
   spaceId: string,
   sessionId: string,
   signal: AbortSignal
 ): Promise<Session | null> {
-  let page = 1;
-  const pageSize = 100;
-  for (;;) {
-    const res = await api.listSessions({ spaceId, page, pageSize }, signal);
-    const hit = res.items.find((s) => s.id === sessionId);
-    if (hit) {
-      return hit;
-    }
-    if (page * pageSize >= res.total || res.items.length === 0) {
-      return null;
-    }
-    page += 1;
-  }
+  const session = await api.getSession(sessionId, signal);
+  return session.spaceId === spaceId ? session : null;
 }
 
 export function SessionDetailPage(): React.ReactElement {
@@ -73,17 +68,38 @@ export function SessionDetailPage(): React.ReactElement {
     spaceId: string;
     sessionId: string;
   }>();
-  const { api, mode, persona, selectSpace } = useAppContext();
+  const [searchParams] = useSearchParams();
+  const { api, persona, selectSpace } = useAppContext();
+  const navigate = useNavigate();
 
   const [headReloadTick, setHeadReloadTick] = useState(0);
   const [statusFilter, setStatusFilter] = useState<'ALL' | TaskStatus>('ALL');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
   const [tasksReloadTick, setTasksReloadTick] = useState(0);
-  const [createdTaskNotice, setCreatedTaskNotice] = useState<{ key: string; task: Task } | null>(
+  const [liveTasks, setLiveTasks] = useState<Record<string, TaskViewState>>({});
+  const [prefillQuestion, setPrefillQuestion] = useState(
+    () => searchParams.get('prefill')?.trim() ?? ''
+  );
+  const [checkingRefId, setCheckingRefId] = useState<string | null>(null);
+  const [refAuthError, setRefAuthError] = useState<{ key: string; error: PlatformApiError } | null>(
     null
   );
-  const [liveTasks, setLiveTasks] = useState<Record<string, TaskViewState>>({});
+  const [renaming, setRenaming] = useState(false);
+  const [renameInput, setRenameInput] = useState('');
+  const [mutatingSession, setMutatingSession] = useState(false);
+  const [sessionActionError, setSessionActionError] = useState<{
+    key: string;
+    error: PlatformApiError;
+  } | null>(null);
+  const [sessionActionNotice, setSessionActionNotice] = useState<{
+    key: string;
+    text: string;
+  } | null>(null);
+
+  const refCheckAbortRef = useRef<AbortController | null>(null);
+  const questionInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const scopeSectionRef = useRef<HTMLDivElement | null>(null);
 
   const headKey = `${persona}:${spaceId}:${sessionId}:${headReloadTick}`;
   const tasksBaseKey = `${persona}:${spaceId}:${sessionId}:${statusFilter}:${page}:${pageSize}`;
@@ -113,13 +129,85 @@ export function SessionDetailPage(): React.ReactElement {
   currentTasksKeyRef.current = tasksKey;
   const selectSpaceRef = useRef(selectSpace);
   selectSpaceRef.current = selectSpace;
-  const chatStreamRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     setPage(1);
-    setCreatedTaskNotice(null);
     setLiveTasks({});
+    setCheckingRefId(null);
+    setRefAuthError(null);
+    setRenaming(false);
+    setRenameInput('');
+    setMutatingSession(false);
+    setSessionActionError(null);
+    setSessionActionNotice(null);
+    return () => {
+      refCheckAbortRef.current?.abort();
+    };
   }, [spaceId, sessionId, persona]);
+
+  const handleFocusQuestion = useCallback((text?: string) => {
+    if (text !== undefined) {
+      setPrefillQuestion(text);
+    }
+    window.setTimeout(() => {
+      questionInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      questionInputRef.current?.focus();
+    }, 30);
+  }, []);
+
+  const handleFocusScope = useCallback(() => {
+    scopeSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }, []);
+
+  const handleAuthorizedReferenceOpen = useCallback(
+    async (ref: ResultReferenceItem) => {
+      if (!ref.knowledgeBaseId || !ref.resourceId || checkingRefId) {
+        return;
+      }
+      const keySnapshot = headKey;
+      refCheckAbortRef.current?.abort();
+      const controller = new AbortController();
+      refCheckAbortRef.current = controller;
+      setCheckingRefId(ref.id);
+      setRefAuthError(null);
+
+      try {
+        const resource = await api.getResource(ref.resourceId, controller.signal);
+        if (controller.signal.aborted || currentHeadKeyRef.current !== keySnapshot) {
+          return;
+        }
+        if (resource.spaceId !== spaceId || resource.knowledgeBaseId !== ref.knowledgeBaseId) {
+          setRefAuthError({
+            key: keySnapshot,
+            error: new PlatformApiError(403, {
+              code: 'FORBIDDEN',
+              message: '引用目标资源不属于当前授权空间或知识库，已阻止跨空间跳转。',
+              requestId: 'client-session-ref-auth-check',
+              details: [],
+            }),
+          });
+          return;
+        }
+        const targetUrl = buildCitationJumpUrl(spaceId, ref);
+        if (targetUrl) {
+          navigate(targetUrl);
+        }
+      } catch (err) {
+        if (
+          !isAbortError(err) &&
+          !controller.signal.aborted &&
+          currentHeadKeyRef.current === keySnapshot
+        ) {
+          setRefAuthError({ key: keySnapshot, error: toPlatformApiError(err) });
+        }
+      } finally {
+        if (currentHeadKeyRef.current === keySnapshot) {
+          setCheckingRefId(null);
+        }
+      }
+    },
+    [api, spaceId, headKey, checkingRefId, navigate]
+  );
 
   useEffect(() => {
     const controller = new AbortController();
@@ -138,7 +226,7 @@ export function SessionDetailPage(): React.ReactElement {
 
     Promise.all([
       api.getSpace(spaceId, controller.signal),
-      findSessionInSpace(api, spaceId, sessionId, controller.signal),
+      loadSessionInSpace(api, spaceId, sessionId, controller.signal),
       api.listKnowledgeBases(spaceId, { page: 1, pageSize: 100 }, controller.signal),
     ])
       .then(([space, session, kbRes]) => {
@@ -153,13 +241,13 @@ export function SessionDetailPage(): React.ReactElement {
           setHeadState({
             key: keySnapshot,
             status: 'error',
-            space,
+            space: null,
             session: null,
-            knowledgeBases: kbRes.items,
+            knowledgeBases: [],
             error: new PlatformApiError(404, {
               code: 'NOT_FOUND',
               message: '请求的会话不存在或不属于当前空间',
-              requestId: 'client-session-scope',
+              requestId: 'client-session-not-found',
               details: [],
             }),
           });
@@ -205,9 +293,10 @@ export function SessionDetailPage(): React.ReactElement {
     );
 
     api
-      .listSessionTasks(
-        sessionId,
+      .listTasks(
         {
+          spaceId,
+          sessionId,
           status: statusFilter === 'ALL' ? undefined : statusFilter,
           page,
           pageSize,
@@ -237,7 +326,7 @@ export function SessionDetailPage(): React.ReactElement {
       });
 
     return () => controller.abort();
-  }, [api, sessionId, statusFilter, page, pageSize, tasksBaseKey, tasksKey]);
+  }, [api, spaceId, sessionId, statusFilter, page, pageSize, tasksBaseKey, tasksKey]);
 
   const effectiveHead: SessionHeadState =
     headState.key === headKey
@@ -256,118 +345,162 @@ export function SessionDetailPage(): React.ReactElement {
       ? tasksState
       : { key: tasksKey, status: 'loading', data: null, error: null };
 
-  // Subscribe inline to live SSE streams for any non-terminal tasks in this session
-  const activeTaskIdsKey = useMemo(() => {
+  // Stream active non-terminal tasks inline via SSE
+  const nonTerminalTasks = useMemo(() => {
     const items = effectiveTasks.data?.items ?? [];
-    return items
-      .filter((t) => {
-        const live = liveTasks[t.id];
-        const status = live ? live.status : t.status;
-        return !isTerminalStatus(status);
-      })
-      .map((t) => t.id)
-      .sort()
-      .join(',');
+    return items.filter((item) => {
+      const live = liveTasks[item.id];
+      return !isTerminalStatus(live ? live.status : item.status);
+    });
   }, [effectiveTasks.data, liveTasks]);
 
+  const nonTerminalIdsKey = nonTerminalTasks.map((t) => t.id).join(',');
+
   useEffect(() => {
-    if (!activeTaskIdsKey) {
+    if (nonTerminalTasks.length === 0) {
       return;
     }
-    const items = effectiveTasks.data?.items ?? [];
-    const ids = activeTaskIdsKey.split(',').filter(Boolean);
+    const keySnapshot = tasksKey;
     const controllers: AbortController[] = [];
 
-    const startStreams = () => {
-      for (const id of ids) {
-        const baseTask = items.find((t) => t.id === id);
-        if (!baseTask || isTerminalStatus(baseTask.status)) {
-          continue;
-        }
-        const controller = new AbortController();
-        controllers.push(controller);
-        const initialView = createTaskViewState(baseTask);
+    for (const task of nonTerminalTasks) {
+      const controller = new AbortController();
+      controllers.push(controller);
+      const initial = liveTasks[task.id] ?? createTaskViewState(task);
 
-        void runTaskEventStream({
-          api,
-          initial: initialView,
-          signal: controller.signal,
-          onState: (nextView: TaskViewState) => {
-            if (controller.signal.aborted) {
-              return;
-            }
-            setLiveTasks((prev) => ({ ...prev, [id]: nextView }));
-            if (isTerminalStatus(nextView.status)) {
-              void api
-                .getTask(id, controller.signal)
-                .then((fresh) => {
-                  if (!controller.signal.aborted) {
-                    setLiveTasks((prev) => ({
-                      ...prev,
-                      [id]: {
-                        ...applyTaskSnapshot(nextView, fresh),
-                        status: fresh.status,
-                        result: fresh.result ?? nextView.result,
-                        error: fresh.error ?? nextView.error,
-                        updatedAt: fresh.updatedAt,
-                      },
-                    }));
-                  }
-                })
-                .catch(() => {
-                  // ignore background refresh error; SSE state is already rendered
-                });
-            }
-          },
-        });
-      }
-    };
-
-    // In live mode, attach SSE immediately; in mock mode, avoid mutating mock task state before an immediate navigation click.
-    const timer = mode === 'mock' ? window.setTimeout(startStreams, 500) : null;
-    if (timer === null) {
-      startStreams();
+      void runTaskEventStream({
+        api,
+        initial,
+        signal: controller.signal,
+        onState: (next) => {
+          if (controller.signal.aborted || currentTasksKeyRef.current !== keySnapshot) {
+            return;
+          }
+          setLiveTasks((prev) => ({ ...prev, [task.id]: next }));
+          if (isTerminalStatus(next.status)) {
+            setTasksReloadTick((t) => t + 1);
+          }
+        },
+        onConnection: () => {
+          // Inline stream recovers on next reload or task detail page
+        },
+      });
     }
 
     return () => {
-      if (timer !== null) {
-        window.clearTimeout(timer);
-      }
       for (const c of controllers) {
         c.abort();
       }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [api, mode, activeTaskIdsKey, sessionId]);
+  }, [api, nonTerminalIdsKey, tasksKey]);
 
-  const latestChatSignature = useMemo(() => {
-    const items = effectiveTasks.data?.items ?? [];
-    if (items.length === 0) {
-      return '';
+  const kbNameMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const kb of effectiveHead.knowledgeBases) {
+      map.set(kb.id, kb.name);
     }
-    return items
-      .map((t) => {
-        const live = liveTasks[t.id];
-        return `${t.id}:${live?.status ?? t.status}:${live?.result?.summary?.length ?? t.result?.summary?.length ?? 0}`;
-      })
-      .join('|');
-  }, [effectiveTasks.data, liveTasks]);
+    return map;
+  }, [effectiveHead.knowledgeBases]);
 
-  useEffect(() => {
-    const el = chatStreamRef.current;
-    if (el) {
-      el.scrollTop = el.scrollHeight;
-    }
-  }, [sessionId, latestChatSignature]);
+  const preselectKbId = searchParams.get('kbId')?.trim() ?? '';
+  const initialSelectedKbIds = useMemo(
+    () => (preselectKbId ? [preselectKbId] : undefined),
+    [preselectKbId]
+  );
+  const lastTaskKbIds = useMemo(
+    () => effectiveTasks.data?.items[0]?.knowledgeBaseIds,
+    [effectiveTasks.data]
+  );
+
+  const handleTaskCreated = (task: Task) => {
+    setPrefillQuestion('');
+    setLiveTasks((prev) => ({ ...prev, [task.id]: createTaskViewState(task) }));
+    setPage(1);
+    setStatusFilter('ALL');
+    setTasksReloadTick((t) => t + 1);
+  };
+
+  const handleRenameSubmit = useCallback(
+    async (e: React.FormEvent<HTMLFormElement>) => {
+      e.preventDefault();
+      if (mutatingSession) return;
+      const trimmed = renameInput.trim();
+      if (!trimmed) return;
+      const keySnapshot = headKey;
+      setMutatingSession(true);
+      setSessionActionError(null);
+      setSessionActionNotice(null);
+      try {
+        const updated = await api.updateSession(sessionId, { title: trimmed });
+        if (currentHeadKeyRef.current !== keySnapshot) return;
+        setHeadState((prev) =>
+          prev.key === keySnapshot && prev.status === 'ready'
+            ? { ...prev, session: updated }
+            : prev
+        );
+        setRenaming(false);
+        setSessionActionNotice({ key: keySnapshot, text: `已将会话重命名为「${updated.title}」。` });
+      } catch (err) {
+        if (!isAbortError(err) && currentHeadKeyRef.current === keySnapshot) {
+          setSessionActionError({ key: keySnapshot, error: toPlatformApiError(err) });
+        }
+      } finally {
+        if (currentHeadKeyRef.current === keySnapshot) {
+          setMutatingSession(false);
+        }
+      }
+    },
+    [api, headKey, mutatingSession, renameInput, sessionId]
+  );
+
+  const handleSessionStatusChange = useCallback(
+    async (nextStatus: 'ACTIVE' | 'ARCHIVED') => {
+      if (mutatingSession) return;
+      const keySnapshot = headKey;
+      setMutatingSession(true);
+      setSessionActionError(null);
+      setSessionActionNotice(null);
+      try {
+        const updated = await api.updateSession(sessionId, { status: nextStatus });
+        if (currentHeadKeyRef.current !== keySnapshot) return;
+        setHeadState((prev) =>
+          prev.key === keySnapshot && prev.status === 'ready'
+            ? { ...prev, session: updated }
+            : prev
+        );
+        setRenaming(false);
+        setSessionActionNotice({
+          key: keySnapshot,
+          text:
+            updated.status === 'ARCHIVED'
+              ? '已归档当前会话。仍可浏览旧回答并核对原文引用。'
+              : '已恢复会话，可以继续提问。',
+        });
+      } catch (err) {
+        if (!isAbortError(err) && currentHeadKeyRef.current === keySnapshot) {
+          setSessionActionError({ key: keySnapshot, error: toPlatformApiError(err) });
+        }
+      } finally {
+        if (currentHeadKeyRef.current === keySnapshot) {
+          setMutatingSession(false);
+        }
+      }
+    },
+    [api, headKey, mutatingSession, sessionId]
+  );
 
   if (effectiveHead.status === 'loading') {
-    return <LoadingSkeleton label="正在加载会话详情与知识库授权列表..." rows={3} />;
+    return <LoadingSkeleton label="正在加载会话..." rows={3} />;
   }
 
   if (effectiveHead.status === 'error' && effectiveHead.error) {
     return (
       <div className={styles.page}>
-        <ErrorAlert error={effectiveHead.error} onRetry={() => setHeadReloadTick((t) => t + 1)} />
+        <ErrorAlert
+          error={effectiveHead.error}
+          onRetry={() => setHeadReloadTick((t) => t + 1)}
+        />
         <div>
           <Link to={`/spaces/${spaceId}/sessions`} className={styles.btnSecondary}>
             返回会话列表
@@ -379,252 +512,381 @@ export function SessionDetailPage(): React.ReactElement {
 
   const { space, session, knowledgeBases } = effectiveHead;
   if (!space || !session) {
-    return <EmptyState title="未找到会话" description="目标会话不可用或不属于当前空间。" />;
+    return <EmptyState title="未找到会话" description="目标会话不可用或已被移除。" />;
   }
 
-  const scopedCreated =
-    createdTaskNotice && createdTaskNotice.key === headKey ? createdTaskNotice.task : null;
+  const orderedTurns = [...(effectiveTasks.data?.items ?? [])]
+    .map((task) => {
+      const live = liveTasks[task.id];
+      return {
+        task,
+        view: live ? applyTaskSnapshot(live, task) : createTaskViewState(task),
+      };
+    })
+    .reverse();
 
-  const kbNameMap = new Map(knowledgeBases.map((kb) => [kb.id, kb.name]));
-  // Display turns chronologically (oldest -> newest) for continuous chat reading
-  const chronologicalTasks: Task[] = effectiveTasks.data
-    ? [...effectiveTasks.data.items]
-        .map((t) => {
-          const live = liveTasks[t.id];
-          if (!live) {
-            return t;
-          }
-          return {
-            ...t,
-            status: live.status,
-            executionMode: live.executionMode,
-            result: live.result ?? t.result,
-            error: live.error ?? t.error,
-            updatedAt: live.updatedAt ?? t.updatedAt,
-          };
-        })
-        .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
-    : [];
+  const canManageSession = canWriteSpaceContent(space.role) && space.status === 'ACTIVE';
+  const isArchivedSession = session.status === 'ARCHIVED';
+  const scopedSessionError =
+    sessionActionError && sessionActionError.key === headKey ? sessionActionError.error : null;
+  const scopedSessionNotice =
+    sessionActionNotice && sessionActionNotice.key === headKey ? sessionActionNotice.text : null;
 
   return (
     <div className={styles.page} data-testid={`session-detail-${session.id}`}>
       <div className={styles.pageHeader}>
         <div>
-          <div className={styles.itemTitleRow}>
-            <h1 className={styles.pageTitle}>{session.title}</h1>
-            <StatusBadge status={session.status} />
-            <SpaceTypeBadge type={space.type} />
-            <RoleBadge role={space.role} />
-          </div>
+          {renaming ? (
+            <form
+              className={styles.inlineInputRow}
+              onSubmit={(e) => void handleRenameSubmit(e)}
+              data-testid="session-detail-rename-form"
+            >
+              <label htmlFor="session-detail-rename-input" className="sr-only">
+                重命名会话
+              </label>
+              <input
+                id="session-detail-rename-input"
+                type="text"
+                required
+                minLength={1}
+                maxLength={200}
+                className={styles.input}
+                value={renameInput}
+                disabled={mutatingSession}
+                onChange={(e) => setRenameInput(e.target.value)}
+              />
+              <button
+                type="submit"
+                className={styles.btnPrimary}
+                disabled={mutatingSession || !renameInput.trim()}
+              >
+                {mutatingSession ? '保存中...' : '保存'}
+              </button>
+              <button
+                type="button"
+                className={styles.btnSecondary}
+                disabled={mutatingSession}
+                onClick={() => setRenaming(false)}
+              >
+                取消
+              </button>
+            </form>
+          ) : (
+            <div className={styles.itemTitleRow}>
+              <h1 className={styles.pageTitle}>{session.title}</h1>
+              <StatusBadge status={session.status} />
+            </div>
+          )}
           <p className={styles.pageSubtitle}>
-            连续多轮会话（自动携带本会话历史问答上下文）· 会话 UUID:{' '}
-            <code className={styles.mono}>{session.id}</code> · 所属空间:{' '}
-            <Link to={`/spaces/${space.id}`}>{space.name}</Link>
+            {space.name} · 更新于{' '}
+            <span title={session.updatedAt}>{formatFriendlyTime(session.updatedAt)}</span>
           </p>
         </div>
-
         <div className={styles.headerActions}>
-          <Link to={`/spaces/${space.id}/sessions`} className={styles.btnSecondary}>
-            返回会话列表
+          {canManageSession && !renaming ? (
+            isArchivedSession ? (
+              <button
+                type="button"
+                className={styles.btnPrimary}
+                disabled={mutatingSession}
+                data-testid="session-detail-restore-btn"
+                onClick={() => void handleSessionStatusChange('ACTIVE')}
+              >
+                {mutatingSession ? '处理中...' : '恢复会话'}
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className={styles.btnSecondary}
+                  disabled={mutatingSession}
+                  data-testid="session-detail-rename-btn"
+                  onClick={() => {
+                    setRenameInput(session.title);
+                    setRenaming(true);
+                  }}
+                >
+                  重命名
+                </button>
+                <button
+                  type="button"
+                  className={styles.btnSecondary}
+                  disabled={mutatingSession}
+                  data-testid="session-detail-archive-btn"
+                  onClick={() => void handleSessionStatusChange('ARCHIVED')}
+                >
+                  {mutatingSession ? '处理中...' : '归档'}
+                </button>
+              </>
+            )
+          ) : null}
+          <Link to={`/spaces/${space.id}`} className={styles.btnSecondary}>
+            管理知识库
           </Link>
-          <Link to={`/spaces/${space.id}/tasks`} className={styles.btnSecondary}>
-            查看空间全部任务
+          <Link to={`/spaces/${space.id}/sessions`} className={styles.btnSecondary}>
+            全部会话
           </Link>
         </div>
       </div>
 
-      {scopedCreated ? (
-        <div className={styles.noticeSuccess} role="status" data-testid="task-created-banner">
-          新提问已受理并在下方实时追踪（初始受理状态：
-          <strong>{scopedCreated.status}</strong>，执行模式：
-          <code>{scopedCreated.executionMode}</code>）。{' '}
-          <Link to={`/spaces/${space.id}/tasks/${scopedCreated.id}`}>
-            进入任务详情并订阅实时 SSE 事件流
-          </Link>
+      {scopedSessionNotice ? (
+        <div className={styles.noticeSuccess} role="status" data-testid="session-detail-notice">
+          {scopedSessionNotice}
         </div>
       ) : null}
+      {scopedSessionError ? <ErrorAlert error={scopedSessionError} /> : null}
 
-      <div className={styles.gridTwo}>
-        <section className={styles.listStack} aria-labelledby="session-tasks-heading">
-          <div className={styles.pageHeader}>
-            <div>
-              <h2 id="session-tasks-heading" className={styles.cardTitle}>
-                多轮对话记录
-              </h2>
-              <p className={styles.pageSubtitle}>
-                按时间顺序展示连续问答与实时回答流；后续提问会自动携带同一会话中的近期问答上下文。
-              </p>
-            </div>
-            <div>
-              <label htmlFor="filter-session-task-status" className="sr-only">
-                按任务状态筛选
-              </label>
-              <select
-                id="filter-session-task-status"
-                aria-label="按任务状态筛选"
-                className={styles.select}
-                value={statusFilter}
-                onChange={(e) => {
-                  setStatusFilter(e.target.value as 'ALL' | TaskStatus);
-                  setPage(1);
-                }}
-              >
-                <option value="ALL">全部轮次状态</option>
-                <option value="QUEUED">QUEUED</option>
-                <option value="DISPATCHED">DISPATCHED</option>
-                <option value="RUNNING">RUNNING</option>
-                <option value="SUCCEEDED">SUCCEEDED</option>
-                <option value="FAILED">FAILED</option>
-              </select>
-            </div>
-          </div>
-
-          {effectiveTasks.status === 'loading' ? (
-            <LoadingSkeleton label="正在加载会话对话记录..." rows={2} />
-          ) : effectiveTasks.status === 'error' && effectiveTasks.error ? (
-            <ErrorAlert
-              error={effectiveTasks.error}
-              onRetry={() => setTasksReloadTick((t) => t + 1)}
-            />
-          ) : chronologicalTasks.length === 0 ? (
-            <EmptyState
-              title="当前会话暂无对话"
-              description="在右侧选择已授权的 ACTIVE 知识库并发送第一个问题，后续可直接在同一页面连续追问。"
-            />
-          ) : (
-            <>
-              <div
-                ref={chatStreamRef}
-                className={styles.chatStream}
-                data-testid="session-chat-stream"
-              >
-                {chronologicalTasks.map((task) => {
-                  const kbLabels = task.knowledgeBaseIds
-                    .map((id) => kbNameMap.get(id) ?? id.slice(0, 8))
-                    .join('、');
-                  return (
-                    <article
-                      key={task.id}
-                      className={styles.chatTurn}
-                      data-testid={`task-card-${task.id}`}
-                    >
-                      <div className={styles.chatUserRow}>
-                        <div className={styles.chatUserBubble}>
-                          <div className={styles.itemTitleRow}>
-                            <TaskOperationBadge operation={task.operation} />
-                            <span
-                              className={styles.itemMeta}
-                              title={kbLabels ? `目标知识库: ${kbLabels}` : undefined}
-                            >
-                              目标知识库 ({task.knowledgeBaseIds.length})
-                            </span>
-                          </div>
-                          <p className={styles.chatUserText}>{task.input.question}</p>
-                        </div>
-                      </div>
-
-                      <div className={styles.chatAssistantRow}>
-                        <div className={styles.chatAssistantBubble}>
-                          <div className={styles.itemTitleRow}>
-                            <TaskStatusBadge status={task.status} />
-                            <ExecutionModeBadge mode={task.executionMode} />
-                            {task.result ? (
-                              <ResultStatusDetailBadge detail={task.result.statusDetail} />
-                            ) : null}
-                          </div>
-
-                          {task.status === 'SUCCEEDED' && task.result ? (
-                            <>
-                              <p className={styles.chatAnswerBody}>{task.result.summary}</p>
-                              {task.result.unansweredItems.length > 0 ? (
-                                <p className={styles.itemMeta}>
-                                  待核实 / 未覆盖：{task.result.unansweredItems.join('；')}
-                                </p>
-                              ) : null}
-                              {task.result.references.length > 0 ? (
-                                <details
-                                  className={styles.chatRefDetails}
-                                  data-testid={`chat-references-${task.id}`}
-                                >
-                                  <summary className={styles.chatRefSummary}>
-                                    引用证据 ({task.result.references.length}) · 点击展开
-                                  </summary>
-                                  <div className={styles.chatRefList}>
-                                    {task.result.references.map((ref) => (
-                                      <div key={ref.id} className={styles.chatRefItem}>
-                                        <div>
-                                          <strong>{ref.displayLabel}</strong>
-                                          {ref.locatorHint ? (
-                                            <span className={styles.itemMeta}>
-                                              {' '}
-                                              · {ref.locatorHint}
-                                            </span>
-                                          ) : null}
-                                        </div>
-                                        {ref.excerptSummary ? (
-                                          <span>{ref.excerptSummary}</span>
-                                        ) : null}
-                                      </div>
-                                    ))}
-                                  </div>
-                                </details>
-                              ) : null}
-                            </>
-                          ) : task.status === 'FAILED' ? (
-                            <p className={styles.chatAnswerBody}>
-                              执行失败：{task.error?.code ?? 'FAILED'} —{' '}
-                              {task.error?.message ?? '任务执行未成功'}
-                            </p>
-                          ) : (
-                            <p className={styles.itemMeta}>
-                              Agent 正在处理中（当前服务端状态：{task.status}），完成后会自动展示回答与引用...
-                            </p>
-                          )}
-
-                          <div className={styles.chatTurnFooter}>
-                            <span>
-                              更新时间: {task.updatedAt} · 任务{' '}
-                              <code className={styles.mono}>{task.id.slice(0, 8)}</code>
-                            </span>
-                            <Link to={`/spaces/${space.id}/tasks/${task.id}`}>
-                              查看详情 / SSE
-                            </Link>
-                          </div>
-                        </div>
-                      </div>
-                    </article>
-                  );
-                })}
-              </div>
-
-              {effectiveTasks.data ? (
-                <Pagination
-                  page={effectiveTasks.data.page}
-                  pageSize={effectiveTasks.data.pageSize}
-                  total={effectiveTasks.data.total}
-                  onPageChange={setPage}
-                  onPageSizeChange={(nextSize) => {
-                    setPageSize(nextSize);
-                    setPage(1);
-                  }}
-                  ariaLabel="会话任务列表分页"
-                />
-              ) : null}
-            </>
-          )}
-        </section>
-
+      {isArchivedSession ? (
+        <div
+          className={styles.noticeWarning}
+          role="status"
+          data-testid="session-archived-banner"
+        >
+          当前会话已归档，仍可查看所有历史回答并点击引用核对原文；如需继续追问，请先恢复会话。
+        </div>
+      ) : (
+        /* Primary Q&A Composer with inline KB scope selector */
         <TaskLaunchForm
           space={space}
           knowledgeBases={knowledgeBases}
           fixedSessionId={session.id}
-          onTaskCreated={(task) => {
-            setCreatedTaskNotice({ key: headKey, task });
-            setLiveTasks((prev) => ({ ...prev, [task.id]: createTaskViewState(task) }));
-            setTasksReloadTick((t) => t + 1);
-          }}
+          initialQuestion={prefillQuestion}
+          initialSelectedKbIds={initialSelectedKbIds}
+          fallbackSelectedKbIds={lastTaskKbIds}
+          questionInputRef={questionInputRef}
+          scopeSectionRef={scopeSectionRef}
+          onTaskCreated={handleTaskCreated}
         />
-      </div>
+      )}
+
+      {refAuthError && refAuthError.key === headKey ? (
+        <ErrorAlert error={refAuthError.error} />
+      ) : null}
+
+      {/* Conversation History Stream */}
+      <section className={styles.listStack} aria-labelledby="session-tasks-heading">
+        <div className={styles.pageHeader}>
+          <h2 id="session-tasks-heading" className={styles.cardTitle}>
+            问答记录（{effectiveTasks.data?.total ?? 0}）
+          </h2>
+          {effectiveTasks.data && effectiveTasks.data.total > 0 ? (
+            <select
+              aria-label="按任务状态筛选"
+              className={styles.select}
+              value={statusFilter}
+              onChange={(e) => {
+                setStatusFilter(e.target.value as 'ALL' | TaskStatus);
+                setPage(1);
+              }}
+            >
+              <option value="ALL">全部状态</option>
+              <option value="SUCCEEDED">已完成</option>
+              <option value="RUNNING">检索中</option>
+              <option value="QUEUED">排队中</option>
+              <option value="FAILED">执行失败</option>
+            </select>
+          ) : null}
+        </div>
+
+        {effectiveTasks.status === 'loading' ? (
+          <LoadingSkeleton label="正在加载会话记录..." rows={2} />
+        ) : effectiveTasks.status === 'error' && effectiveTasks.error ? (
+          <ErrorAlert
+            error={effectiveTasks.error}
+            onRetry={() => setTasksReloadTick((t) => t + 1)}
+          />
+        ) : orderedTurns.length === 0 ? (
+          <EmptyState
+            title="还没有提问记录"
+            description="在上方确认要搜索的知识库，输入问题即可开始。回答生成后支持直接追问。"
+          />
+        ) : (
+          <>
+            <div className={styles.chatStream} data-testid="session-chat-stream">
+              {orderedTurns.map(({ task, view }) => {
+                const result = view.result;
+                const kbNames = task.knowledgeBaseIds.map((id) => kbNameMap.get(id) ?? '知识库');
+                const isInsufficient = result?.statusDetail === 'INSUFFICIENT';
+
+                return (
+                  <article
+                    key={task.id}
+                    className={styles.chatTurn}
+                    data-testid={`task-row-${task.id}`}
+                  >
+                    <div className={styles.chatUserRow}>
+                      <div className={styles.chatUserBubble}>
+                        <div className={styles.chatUserMeta}>
+                          <TaskOperationBadge operation={task.operation} />
+                          <span>搜索范围：{kbNames.join('、')}</span>
+                        </div>
+                        <p className={styles.chatQuestionText}>{task.input.question}</p>
+                      </div>
+                    </div>
+
+                    <div className={styles.chatAssistantRow}>
+                      <div className={styles.chatAssistantCard}>
+                        <div className={styles.chatAssistantHeader}>
+                          <div className={styles.itemTitleRow}>
+                            <TaskStatusBadge status={view.status} />
+                            {result ? <ResultStatusDetailBadge detail={result.statusDetail} /> : null}
+                          </div>
+                          <Link
+                            to={`/spaces/${space.id}/tasks/${task.id}`}
+                            className={styles.linkBtn}
+                          >
+                            完整详情 →
+                          </Link>
+                        </div>
+
+                        {view.status === 'SUCCEEDED' && result ? (
+                          <div className={styles.answerBodyStack}>
+                            {isInsufficient ? (
+                              <div
+                                className={styles.insufficientBox}
+                                role="status"
+                                data-testid={`insufficient-notice-${task.id}`}
+                              >
+                                <strong>所选知识库里找不到足够依据</strong>
+                                <p className={styles.hint} style={{ margin: '4px 0 8px' }}>
+                                  建议确认文档已显示「可以提问」，或扩大知识库搜索范围、补充关键词后重试。
+                                </p>
+                                {!isArchivedSession ? (
+                                  <div className={styles.rowActions}>
+                                    <button
+                                      type="button"
+                                      className={styles.btnSecondary}
+                                      onClick={handleFocusScope}
+                                    >
+                                      调整知识库范围
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className={styles.btnPrimary}
+                                      onClick={() => handleFocusQuestion(task.input.question)}
+                                    >
+                                      修改问题重试
+                                    </button>
+                                  </div>
+                                ) : null}
+                              </div>
+                            ) : null}
+
+                            <MarkdownContent
+                              content={result.summary}
+                              testId={`chat-answer-${task.id}`}
+                            />
+
+                            {result.unansweredItems.length > 0 ? (
+                              <p className={styles.hint}>
+                                仍待核实：{result.unansweredItems.join('；')}
+                              </p>
+                            ) : null}
+
+                            {result.references.length > 0 ? (
+                              <div
+                                className={styles.sourcesSection}
+                                data-testid={`chat-references-${task.id}`}
+                              >
+                                <div className={styles.sourcesLabel}>
+                                  参考来源（{result.references.length}）
+                                </div>
+                                <CitationSourceList
+                                  references={result.references}
+                                  checkingRefId={checkingRefId}
+                                  onOpenReference={(ref) => void handleAuthorizedReferenceOpen(ref)}
+                                />
+                              </div>
+                            ) : null}
+
+                            {result.toolTraces && result.toolTraces.length > 0 ? (
+                              <InvestigationTracePanel
+                                toolTraces={result.toolTraces}
+                                testId={`chat-traces-${task.id}`}
+                              />
+                            ) : null}
+                          </div>
+                        ) : view.status === 'FAILED' ? (
+                          <div className={styles.noticeWarning}>
+                            <strong>本次回答未能完成</strong>：
+                            {view.error?.message ?? '服务处理异常，请稍后重试。'}
+                            {!isArchivedSession ? (
+                              <div className={styles.rowActions} style={{ marginTop: 8 }}>
+                                <button
+                                  type="button"
+                                  className={styles.btnSecondary}
+                                  onClick={() => handleFocusQuestion(task.input.question)}
+                                >
+                                  重新提问
+                                </button>
+                              </div>
+                            ) : null}
+                          </div>
+                        ) : (
+                          <div className={styles.liveProgressBox} role="status" aria-live="polite">
+                            <span>
+                              {view.status === 'RUNNING'
+                                ? '正在检索知识库并整理带出处的回答...'
+                                : '提问已提交，正在排队准备检索...'}
+                            </span>
+                            <button
+                              type="button"
+                              className={styles.linkBtn}
+                              onClick={() => setTasksReloadTick((t) => t + 1)}
+                            >
+                              刷新进度
+                            </button>
+                          </div>
+                        )}
+
+                        <div className={styles.chatTurnFooter}>
+                          <span title={task.updatedAt}>{formatFriendlyTime(task.updatedAt)}</span>
+                          {!isArchivedSession ? (
+                            <div className={styles.rowActions}>
+                              <button
+                                type="button"
+                                className={styles.linkBtn}
+                                onClick={() => handleFocusQuestion()}
+                              >
+                                继续追问
+                              </button>
+                            </div>
+                          ) : null}
+                        </div>
+                      </div>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+
+            {effectiveTasks.data && effectiveTasks.data.total > effectiveTasks.data.pageSize ? (
+              <Pagination
+                page={effectiveTasks.data.page}
+                pageSize={effectiveTasks.data.pageSize}
+                total={effectiveTasks.data.total}
+                onPageChange={setPage}
+                onPageSizeChange={(nextSize) => {
+                  setPageSize(nextSize);
+                  setPage(1);
+                }}
+                ariaLabel="会话提问分页"
+              />
+            ) : null}
+          </>
+        )}
+      </section>
+
+      <TechnicalDetails
+        title="技术详情"
+        items={[
+          { label: '会话 ID', value: session.id },
+          { label: '所属空间 ID', value: space.id },
+          { label: '创建时间', value: session.createdAt, copyable: false },
+          { label: '更新时间', value: session.updatedAt, copyable: false },
+        ]}
+      />
     </div>
   );
 }

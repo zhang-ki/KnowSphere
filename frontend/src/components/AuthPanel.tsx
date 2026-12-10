@@ -148,7 +148,7 @@ export function AuthPanel({ onAuthenticated }: AuthPanelProps): React.ReactEleme
             type="email"
             required
             className={styles.input}
-            placeholder="例如：2959129749@qq.com"
+            placeholder="例如：name@example.com"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
           />

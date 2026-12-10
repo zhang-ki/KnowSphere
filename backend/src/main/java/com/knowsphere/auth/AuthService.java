@@ -17,6 +17,7 @@ import com.knowsphere.shared.AuditService;
 import com.knowsphere.shared.ErrorCode;
 import com.knowsphere.space.CurrentActorResponse;
 import com.knowsphere.space.MembershipStatus;
+import com.knowsphere.space.SpaceAuthorizationService;
 import com.knowsphere.space.SpaceEntity;
 import com.knowsphere.space.SpaceMemberEntity;
 import com.knowsphere.space.SpaceMemberRepository;
@@ -60,6 +61,7 @@ public class AuthService {
     private final SpaceRepository spaceRepository;
     private final SpaceMemberRepository spaceMemberRepository;
     private final SpaceService spaceService;
+    private final SpaceAuthorizationService spaceAuthorizationService;
     private final AuditService auditService;
     private final TransactionTemplate requiresNewTx;
 
@@ -78,6 +80,7 @@ public class AuthService {
             SpaceRepository spaceRepository,
             SpaceMemberRepository spaceMemberRepository,
             SpaceService spaceService,
+            SpaceAuthorizationService spaceAuthorizationService,
             AuditService auditService,
             PlatformTransactionManager transactionManager
     ) {
@@ -95,6 +98,7 @@ public class AuthService {
         this.spaceRepository = spaceRepository;
         this.spaceMemberRepository = spaceMemberRepository;
         this.spaceService = spaceService;
+        this.spaceAuthorizationService = spaceAuthorizationService;
         this.auditService = auditService;
         this.requiresNewTx = new TransactionTemplate(transactionManager);
         this.requiresNewTx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
@@ -269,7 +273,7 @@ public class AuthService {
 
         if (!passwordEncoder.matches(request.password(), cred.getPasswordHash())) {
             requiresNewTx.executeWithoutResult(status -> {
-                UserCredentialEntity managed = userCredentialRepository.findById(cred.getUserId()).orElseThrow();
+                UserCredentialEntity managed = userCredentialRepository.findByUserIdForUpdate(cred.getUserId()).orElseThrow();
                 Instant lockUntil = now.plus(Duration.ofMinutes(Math.max(1, authProperties.getLockoutMinutes())));
                 managed.recordLoginFailure(Math.max(1, authProperties.getMaxLoginFailures()), lockUntil, now);
                 userCredentialRepository.saveAndFlush(managed);
@@ -326,6 +330,10 @@ public class AuthService {
             targetSpace = spaceRepository.findById(request.spaceId())
                     .filter(s -> s.getType() == SpaceType.TEAM && organizationId.equals(s.getOrganizationId()))
                     .orElseThrow(() -> ApiException.notFound("目标团队空间不存在或不属于该组织"));
+            spaceAuthorizationService.requireManageMembers(targetSpace.getId(), actor.userId());
+            if (targetSpace.getStatus() != SpaceStatus.ACTIVE) {
+                throw ApiException.invalidState("目标团队空间已归档，无法邀请新成员");
+            }
             spaceRole = parseInviteSpaceRole(request.spaceRole());
         }
 
@@ -387,7 +395,7 @@ public class AuthService {
 
     @Transactional(readOnly = true)
     public List<AuthDtos.OrgInvitationResponse> listOrganizationInvitations(ActorPrincipal actor, UUID organizationId) {
-        organizationService.requireVisibleOrganization(organizationId, actor.userId());
+        organizationService.requireTeamSpaceCreationPermission(organizationId, actor.userId());
         return invitationRepository.findByOrganizationIdOrderByCreatedAtDesc(organizationId).stream()
                 .map(AuthDtos.OrgInvitationResponse::from)
                 .toList();
@@ -560,10 +568,9 @@ public class AuthService {
             UUID invitedBy,
             Instant now
     ) {
-        boolean alreadyInOrg = organizationMemberRepository
-                .findByOrganizationIdAndUserIdAndStatus(organizationId, userId, OrganizationMemberStatus.ACTIVE)
-                .isPresent();
-        if (!alreadyInOrg) {
+        Optional<OrganizationMemberEntity> existingOrgMember = organizationMemberRepository
+                .findByOrganizationIdAndUserId(organizationId, userId);
+        if (existingOrgMember.isEmpty()) {
             organizationMemberRepository.saveAndFlush(new OrganizationMemberEntity(
                     UUID.randomUUID(),
                     organizationId,
@@ -573,6 +580,9 @@ public class AuthService {
                     now,
                     now
             ));
+        } else if (existingOrgMember.get().getStatus() != OrganizationMemberStatus.ACTIVE) {
+            existingOrgMember.get().reactivate(orgRole, now);
+            organizationMemberRepository.saveAndFlush(existingOrgMember.get());
         }
         if (spaceId != null && spaceRole != null) {
             Optional<SpaceMemberEntity> existingSpaceMember =

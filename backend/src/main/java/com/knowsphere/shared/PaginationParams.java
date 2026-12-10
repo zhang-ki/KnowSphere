@@ -9,6 +9,7 @@ public final class PaginationParams {
 
     public static final int DEFAULT_PAGE = 1;
     public static final int DEFAULT_PAGE_SIZE = 20;
+    public static final int MAX_PAGE = 100_000;
     public static final int MAX_PAGE_SIZE = 100;
 
     private PaginationParams() {
@@ -22,6 +23,12 @@ public final class PaginationParams {
             throw ApiException.invalidArgument(
                     "请求参数不合法：page 必须大于或等于 1",
                     List.of(new ErrorDetail("page", "OUT_OF_RANGE", "MIN_VALUE_VIOLATED", "page 不能小于 1"))
+            );
+        }
+        if (page > MAX_PAGE) {
+            throw ApiException.invalidArgument(
+                    "请求参数不合法：page 超出最大分页范围",
+                    List.of(new ErrorDetail("page", "OUT_OF_RANGE", "MAX_VALUE_EXCEEDED", "page 不能超过 " + MAX_PAGE))
             );
         }
         if (pageSize < 1) {

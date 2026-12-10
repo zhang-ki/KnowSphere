@@ -71,7 +71,7 @@ describe('B04 KnowledgeBase & Resource Management UI', () => {
     // Create a new KnowledgeBase
     await user.type(screen.getByLabelText('知识库名称'), '2026 专利与政策法规库');
     await user.type(
-      screen.getByLabelText('知识库说明（可选）'),
+      screen.getByLabelText('简介（可选）'),
       '收录行业法规 PDF、政策解读网页与开源合规示例仓库'
     );
     await user.click(screen.getByRole('button', { name: '创建知识库' }));
@@ -79,15 +79,13 @@ describe('B04 KnowledgeBase & Resource Management UI', () => {
     expect(await screen.findByText(/已创建知识库「2026 专利与政策法规库」/)).toBeInTheDocument();
     expect(await screen.findByRole('link', { name: '2026 专利与政策法规库' })).toBeInTheDocument();
 
-    // Archive KB 5501 and restore KB 5503
+    // Restore archived KB 5503
     const archivedCard = screen.getByTestId(`kb-card-${KB_ARCHIVED_ID}`);
-    await user.click(within(archivedCard).getByRole('button', { name: '恢复知识库' }));
-    expect(
-      await screen.findByText(/已将知识库「2025 归档历史库」恢复为活跃状态（ACTIVE）/)
-    ).toBeInTheDocument();
+    await user.click(within(archivedCard).getByRole('button', { name: '恢复' }));
+    expect(await screen.findByText(/已恢复知识库「2025 归档历史库」/)).toBeInTheDocument();
   });
 
-  it('filters resources by type/status/includeArchived/keyword and registers WEB_PAGE & GIT_REPOSITORY metadata', async () => {
+  it('filters resources by type/status/includeArchived/keyword and registers WEB_PAGE & GIT_REPOSITORY via modal', async () => {
     const user = userEvent.setup();
     renderB04(`/spaces/${SPACE_TEAM_ID}/knowledge-bases/${KB_RESEARCH_ID}`, { persona: 'alice' });
 
@@ -106,108 +104,118 @@ describe('B04 KnowledgeBase & Resource Management UI', () => {
     expect(screen.queryByTestId(`resource-row-${RES_ARCHIVED_ID}`)).not.toBeInTheDocument();
 
     // Enable includeArchived -> archived resource 6604 becomes visible
-    await user.click(screen.getByLabelText('显示 ARCHIVED 资源'));
+    await user.click(screen.getByLabelText('包含已归档'));
     expect(await screen.findByTestId(`resource-row-${RES_ARCHIVED_ID}`)).toHaveTextContent(
       '已归档旧稿.docx'
     );
 
     // Filter by type GIT_REPOSITORY
-    await user.selectOptions(screen.getByLabelText('来源类型 (type)'), 'GIT_REPOSITORY');
+    await user.selectOptions(screen.getByLabelText('类型'), 'GIT_REPOSITORY');
     await waitFor(() => {
       expect(screen.getByTestId(`resource-row-${RES_GIT_ID}`)).toBeInTheDocument();
       expect(screen.queryByTestId(`resource-row-${RES_FILE_ID}`)).not.toBeInTheDocument();
     });
 
-    // Reset filter and register a new WEB_PAGE resource
-    await user.selectOptions(screen.getByLabelText('来源类型 (type)'), 'ALL');
+    // Reset filter and open register modal for WEB_PAGE
+    await user.selectOptions(screen.getByLabelText('类型'), 'ALL');
     await screen.findByTestId(`resource-row-${RES_FILE_ID}`);
 
-    await user.selectOptions(screen.getByLabelText('登记来源类型 (type)'), 'WEB_PAGE');
-    fireEvent.change(screen.getByLabelText('资源展示名称 (displayName)'), {
+    await user.click(screen.getByTestId('open-register-source-modal-btn'));
+    const modal = await screen.findByTestId('register-source-modal');
+    await user.selectOptions(within(modal).getByLabelText('导入类型'), 'WEB_PAGE');
+    fireEvent.change(within(modal).getByLabelText('资料名称'), {
       target: { value: 'W3C Web 无障碍指南（公开网页）' },
     });
-    fireEvent.change(screen.getByLabelText('网页 URL (source.url)'), {
+    fireEvent.change(within(modal).getByLabelText('网页地址'), {
       target: { value: 'https://www.w3.org/WAI/' },
     });
-    await user.click(screen.getByRole('button', { name: '登记来源元数据' }));
+    await user.click(within(modal).getByRole('button', { name: '保存链接' }));
 
     expect(
-      await screen.findByText(/已登记 网页来源「W3C Web 无障碍指南（公开网页）」/)
+      await screen.findByText(/已保存网页链接「W3C Web 无障碍指南（公开网页）」/)
     ).toBeInTheDocument();
     expect(
       await screen.findByRole('link', { name: 'W3C Web 无障碍指南（公开网页）' })
     ).toBeInTheDocument();
 
     // Register a new GIT_REPOSITORY resource
-    await user.selectOptions(screen.getByLabelText('登记来源类型 (type)'), 'GIT_REPOSITORY');
-    fireEvent.change(screen.getByLabelText('资源展示名称 (displayName)'), {
+    await user.click(screen.getByTestId('open-register-source-modal-btn'));
+    const modal2 = await screen.findByTestId('register-source-modal');
+    await user.selectOptions(within(modal2).getByLabelText('导入类型'), 'GIT_REPOSITORY');
+    fireEvent.change(within(modal2).getByLabelText('资料名称'), {
       target: { value: '开源评测基准脚本仓库' },
     });
-    fireEvent.change(screen.getByLabelText('Git 仓库地址 (source.repositoryUrl)'), {
+    fireEvent.change(within(modal2).getByLabelText(/仓库地址/), {
       target: { value: 'https://example.org/research/benchmark-suite.git' },
     });
-    fireEvent.change(screen.getByLabelText('分支名称（source.branch，可选）'), {
+    fireEvent.change(within(modal2).getByLabelText(/分支 \/ 标签 \/ Commit/), {
       target: { value: 'release/2026' },
     });
-    fireEvent.change(screen.getByLabelText('版本/Tag/Commit 提示（source.revisionHint，可选）'), {
-      target: { value: 'tag-v3.1' },
-    });
-    await user.click(screen.getByRole('button', { name: '登记来源元数据' }));
+    await user.click(within(modal2).getByRole('button', { name: '导入并建立索引' }));
 
     expect(
-      await screen.findByText(/已登记 Git 仓库来源「开源评测基准脚本仓库」/)
+      await screen.findByText(/已导入代码仓库「开源评测基准脚本仓库」/)
     ).toBeInTheDocument();
     expect(await screen.findByRole('link', { name: '开源评测基准脚本仓库' })).toBeInTheDocument();
   });
 
-  it('displays upload constraints upfront, uploads valid file with summary, and handles 413/415/503 upload errors', async () => {
+  it('imports webpage content separately from bookmarks and exposes the original page and reimport', async () => {
+    const user = userEvent.setup();
+    renderB04(`/spaces/${SPACE_TEAM_ID}/knowledge-bases/${KB_RESEARCH_ID}`);
+    await user.click(await screen.findByTestId('open-register-source-modal-btn'));
+    const modal = await screen.findByTestId('register-source-modal');
+    await user.selectOptions(within(modal).getByLabelText('导入类型'), 'WEB_IMPORT');
+    const address = 'https://example.org/public-guide';
+    await user.type(within(modal).getByLabelText('网页地址'), address);
+    await user.click(within(modal).getByRole('button', { name: '导入并建立索引' }));
+    await user.click(await screen.findByRole('link', { name: 'example.org' }));
+    expect(await screen.findByRole('link', { name: '打开原网页' })).toHaveAttribute('href', address);
+    expect(screen.getByRole('button', { name: '重新导入' })).toBeEnabled();
+    expect(screen.getByText('可以提问')).toBeInTheDocument();
+  });
+
+  it('displays upload constraints in modal, uploads valid file with indexing status, and handles 413/415 upload errors', async () => {
+    const user = userEvent.setup();
     renderB04(`/spaces/${SPACE_TEAM_ID}/knowledge-bases/${KB_RESEARCH_ID}`, { persona: 'alice' });
 
-    const banner = await screen.findByTestId('upload-constraints-banner');
-    expect(banner).toHaveTextContent('.pdf, .docx, .md, .markdown, .txt, .py');
+    await screen.findByTestId(`kb-detail-${KB_RESEARCH_ID}`);
+    await user.click(screen.getByTestId('open-upload-file-modal-btn'));
+    const modal = await screen.findByTestId('upload-file-modal');
+
+    const banner = within(modal).getByTestId('upload-constraints-banner');
+    expect(banner).toHaveTextContent('PDF');
     expect(banner).toHaveTextContent('100 MiB');
 
-    // 1. Valid PDF upload -> shows upload success summary with SHA-256, size, versionNo, and boundary note
+    // 1. Valid PDF upload -> closes modal, shows friendly indexing notice and adds row
     const validFile = new File(['%PDF-1.7 valid research document'], '季度调研纪要.pdf', {
       type: 'application/pdf',
     });
-    const fileInput = screen.getByLabelText('选择上传文件 (file)');
+    const fileInput = within(modal).getByLabelText('选择文件');
     fireEvent.change(fileInput, { target: { files: [validFile] } });
-    expect(await screen.findByTestId('selected-file-preview')).toHaveTextContent(
+    expect(await within(modal).findByTestId('selected-file-preview')).toHaveTextContent(
       '季度调研纪要.pdf'
     );
 
-    fireEvent.change(
-      screen.getByLabelText('资源展示名称（displayName，可选，默认取文件名）'),
-      { target: { value: '2026 Q4 季度调研纪要' } }
-    );
-    fireEvent.change(
-      screen.getByLabelText('来源版本/修订标识（sourceRevision，可选）'),
-      { target: { value: 'q4-final' } }
-    );
-    fireEvent.submit(
-      screen.getByRole('button', { name: '上传文件并记录版本' }).closest('form') as HTMLFormElement
-    );
+    fireEvent.change(within(modal).getByLabelText(/展示名称/), {
+      target: { value: '2026 Q4 季度调研纪要' },
+    });
+    fireEvent.submit(within(modal).getByRole('button', { name: '开始上传' }).closest('form') as HTMLFormElement);
 
-    const summary = await screen.findByTestId('upload-success-summary');
-    expect(summary).toHaveTextContent('2026 Q4 季度调研纪要');
-    expect(summary).toHaveTextContent('季度调研纪要.pdf');
-    expect(summary).toHaveTextContent('application/pdf');
-    expect(summary).toHaveTextContent('v1');
-    expect(summary).toHaveTextContent('q4-final');
-    expect(summary).toHaveTextContent('SYNC_PENDING_CONTRACT');
-    expect(summary).toHaveTextContent('不代表 KnowledgeWeaver 已完成文档解析、分块或索引');
+    expect(
+      await screen.findByTestId('resource-action-notice')
+    ).toHaveTextContent('「2026 Q4 季度调研纪要」上传完成，正在建立索引');
+    expect(await screen.findByRole('link', { name: '2026 Q4 季度调研纪要' })).toBeInTheDocument();
 
     // 2. Unsupported file extension (.exe) -> server returns 415 UNSUPPORTED_MEDIA_TYPE
+    await user.click(screen.getByTestId('open-upload-file-modal-btn'));
+    const modal2 = await screen.findByTestId('upload-file-modal');
     const badFile = new File(['MZ-executable'], 'malware.exe', {
       type: 'application/octet-stream',
     });
-    fireEvent.change(fileInput, { target: { files: [badFile] } });
-    fireEvent.submit(
-      screen.getByRole('button', { name: '上传文件并记录版本' }).closest('form') as HTMLFormElement
-    );
+    fireEvent.change(within(modal2).getByLabelText('选择文件'), { target: { files: [badFile] } });
+    fireEvent.submit(within(modal2).getByRole('button', { name: '开始上传' }).closest('form') as HTMLFormElement);
 
-    const err415 = await screen.findByTestId('error-unsupported-media-type');
+    const err415 = await within(modal2).findByTestId('error-unsupported-media-type');
     expect(err415).toHaveTextContent('UNSUPPORTED_MEDIA_TYPE');
     expect(err415).toHaveTextContent('req_01j8a000415');
 
@@ -216,17 +224,15 @@ describe('B04 KnowledgeBase & Resource Management UI', () => {
       type: 'application/pdf',
     });
     Object.defineProperty(hugeFile, 'size', { value: MAX_UPLOAD_SIZE_BYTES + 2048 });
-    fireEvent.change(fileInput, { target: { files: [hugeFile] } });
-    fireEvent.submit(
-      screen.getByRole('button', { name: '上传文件并记录版本' }).closest('form') as HTMLFormElement
-    );
+    fireEvent.change(within(modal2).getByLabelText('选择文件'), { target: { files: [hugeFile] } });
+    fireEvent.submit(within(modal2).getByRole('button', { name: '开始上传' }).closest('form') as HTMLFormElement);
 
-    const err413 = await screen.findByTestId('error-payload-too-large');
+    const err413 = await within(modal2).findByTestId('error-payload-too-large');
     expect(err413).toHaveTextContent('PAYLOAD_TOO_LARGE');
     expect(err413).toHaveTextContent('req_01j8a000413');
   });
 
-  it('displays ResourceDetailPage version history, appends a new file version, archives/restores, and soft-deletes', async () => {
+  it('displays ResourceDetailPage tabs, appends a new file version via modal, archives/restores, and soft-deletes', async () => {
     const user = userEvent.setup();
     renderB04(
       `/spaces/${SPACE_TEAM_ID}/knowledge-bases/${KB_RESEARCH_ID}/resources/${RES_FILE_ID}`,
@@ -234,38 +240,48 @@ describe('B04 KnowledgeBase & Resource Management UI', () => {
     );
 
     expect(await screen.findByTestId(`resource-detail-${RES_FILE_ID}`)).toBeInTheDocument();
+    // Switch to Versions tab
+    await user.click(screen.getByTestId('resource-tab-versions'));
     expect(await screen.findByTestId('version-row-2')).toHaveTextContent('市场报告-v2.pdf');
     expect(screen.getByTestId('version-row-1')).toHaveTextContent('市场报告-v1.pdf');
 
-    // Append v3 to existing FILE resource
+    // Open Upload New Version modal and append v3
+    await user.click(screen.getByTestId('open-upload-version-modal-btn'));
+    const uploadModal = await screen.findByTestId('upload-version-modal');
     const v3File = new File(['%PDF-1.7 market report v3'], '市场报告-v3.pdf', {
       type: 'application/pdf',
     });
-    fireEvent.change(screen.getByLabelText('新版本文件 (file)'), {
+    fireEvent.change(within(uploadModal).getByLabelText('选择新版本文件'), {
       target: { files: [v3File] },
     });
-    fireEvent.change(screen.getByLabelText('来源修订号（sourceRevision，可选）'), {
+    fireEvent.change(within(uploadModal).getByLabelText('版本备注（可选）'), {
       target: { value: 'rev-2026-12' },
     });
     fireEvent.submit(
-      screen.getByRole('button', { name: '上传并追加新版本' }).closest('form') as HTMLFormElement
+      within(uploadModal).getByRole('button', { name: '确认上传' }).closest('form') as HTMLFormElement
     );
 
     expect(await screen.findByTestId('version-row-3')).toHaveTextContent('市场报告-v3.pdf');
     expect(screen.getByTestId('version-row-3')).toHaveTextContent('rev-2026-12');
 
-    // Archive resource -> status becomes ARCHIVED
-    await user.click(screen.getByRole('button', { name: '归档此资源 (ARCHIVED)' }));
-    expect(await screen.findByTestId('resource-detail-notice')).toHaveTextContent('status: ARCHIVED');
+    // Archive via Manage modal
+    await user.click(screen.getByTestId('open-manage-resource-modal-btn'));
+    const manageModal1 = await screen.findByTestId('manage-resource-modal');
+    await user.click(within(manageModal1).getByRole('button', { name: '归档资料' }));
+    expect(await screen.findByTestId('resource-detail-notice')).toHaveTextContent('已归档资料');
 
-    // Restore resource -> status returns to STORED
-    await user.click(screen.getByRole('button', { name: '恢复归档资源' }));
-    expect(await screen.findByTestId('resource-detail-notice')).toHaveTextContent('status: STORED');
+    // Restore via Manage modal
+    await user.click(screen.getByTestId('open-manage-resource-modal-btn'));
+    const manageModal2 = await screen.findByTestId('manage-resource-modal');
+    await user.click(within(manageModal2).getByRole('button', { name: '恢复资料' }));
+    expect(await screen.findByTestId('resource-detail-notice')).toHaveTextContent('已恢复资料');
 
-    // Soft-delete resource -> status becomes DELETED and mutation buttons disable
-    await user.click(screen.getByRole('button', { name: '平台侧逻辑删除 (DELETE)' }));
-    expect(await screen.findByTestId('resource-deleted-banner')).toHaveTextContent('逻辑删除（DELETED）');
-    expect(screen.getByRole('button', { name: '平台侧逻辑删除 (DELETE)' })).toBeDisabled();
+    // Soft-delete via Manage modal -> shows deleted banner and hides Manage trigger
+    await user.click(screen.getByTestId('open-manage-resource-modal-btn'));
+    const manageModal3 = await screen.findByTestId('manage-resource-modal');
+    await user.click(within(manageModal3).getByRole('button', { name: '删除资料' }));
+    expect(await screen.findByTestId('resource-deleted-banner')).toHaveTextContent('不可再编辑或上传新版本');
+    expect(screen.queryByTestId('open-manage-resource-modal-btn')).not.toBeInTheDocument();
   });
 
   it('enforces VIEWER read-only UI and surfaces 403 FORBIDDEN on unauthorized space/KB access', async () => {
@@ -277,10 +293,10 @@ describe('B04 KnowledgeBase & Resource Management UI', () => {
 
     expect(
       await screen.findByTestId('resource-permission-readonly-notice')
-    ).toHaveTextContent('VIEWER');
-    expect(screen.getByRole('button', { name: '上传文件并记录版本' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: '登记来源元数据' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: '保存知识库设置' })).toBeDisabled();
+    ).toHaveTextContent('只读成员');
+    expect(screen.queryByTestId('open-upload-file-modal-btn')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('open-register-source-modal-btn')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('open-kb-settings-modal-btn')).not.toBeInTheDocument();
     view1.unmount();
 
     // Bob is NOT a member of SPACE_READONLY_ID (3303) -> navigating to KB 5504 renders 403 FORBIDDEN
@@ -292,7 +308,7 @@ describe('B04 KnowledgeBase & Resource Management UI', () => {
     expect(forbiddenAlert).toHaveTextContent('req_01j8a000403');
   });
 
-  it('prevents cross-space data leakage and aborts stale KB/Resource requests when switching spaces in header', async () => {
+  it('prevents cross-space data leakage and aborts stale KB/Resource requests when switching spaces in sidebar', async () => {
     const store = new MockPlatformStore();
     const baseFetch = store.createFetch({ getPersona: () => 'alice' });
     const abortedPaths: string[] = [];
@@ -322,25 +338,22 @@ describe('B04 KnowledgeBase & Resource Management UI', () => {
       customFetch: controlledFetch,
     });
 
-    const spaceSelect = screen.getByLabelText('当前空间上下文');
+    const spaceSelect = screen.getByLabelText('当前空间');
     await waitFor(() => expect(spaceSelect).toBeEnabled());
     await waitFor(() => expect(releaseSlowKbFetch).not.toBeNull());
 
-    // Switch active space in top bar from Team Space (3302) -> Personal Space (3301) while KB 5501 resources are still in-flight
     await user.selectOptions(spaceSelect, SPACE_PERSONAL_ID);
 
-    // Must immediately navigate to /spaces/3301 and abort the in-flight KB 5501 resources request
     expect(await screen.findByTestId(`space-detail-${SPACE_PERSONAL_ID}`)).toBeInTheDocument();
     expect(screen.queryByTestId(`kb-detail-${KB_RESEARCH_ID}`)).not.toBeInTheDocument();
 
-    // Release delayed KB 5501 response out-of-order -> must NOT overwrite Personal Space 3301
     await act(async () => {
       releaseSlowKbFetch?.();
     });
 
     expect(abortedPaths).toContain(`/api/v1/knowledge-bases/${KB_RESEARCH_ID}/resources`);
     expect(screen.getByTestId(`space-detail-${SPACE_PERSONAL_ID}`)).toBeInTheDocument();
-    expect(screen.getByTestId('empty-state')).toHaveTextContent('当前空间暂无知识库');
+    expect(screen.getByTestId('empty-state')).toHaveTextContent('还没有知识库');
   });
 
   it('archives and soft-deletes resources directly from the KB resource list table', async () => {
@@ -350,18 +363,18 @@ describe('B04 KnowledgeBase & Resource Management UI', () => {
     const draftRow = await screen.findByTestId(`resource-row-${RES_DRAFT_ID}`);
     expect(draftRow).toHaveTextContent('草稿笔记.md');
 
-    await user.click(within(draftRow).getByRole('button', { name: '归档资源' }));
+    await user.click(within(draftRow).getByRole('button', { name: '归档' }));
     expect(await screen.findByTestId('resource-action-notice')).toHaveTextContent(
-      '已归档资源「草稿笔记.md」'
+      '已归档资料「草稿笔记.md」'
     );
 
     // Enable includeArchived to see the archived draft and soft-delete it
-    await user.click(screen.getByLabelText('显示 ARCHIVED 资源'));
+    await user.click(screen.getByLabelText('包含已归档'));
     const archivedDraftRow = await screen.findByTestId(`resource-row-${RES_DRAFT_ID}`);
-    await user.click(within(archivedDraftRow).getByRole('button', { name: '逻辑删除' }));
+    await user.click(within(archivedDraftRow).getByRole('button', { name: '删除' }));
 
     expect(await screen.findByTestId('resource-action-notice')).toHaveTextContent(
-      '已执行平台侧逻辑删除：「草稿笔记.md」'
+      '已删除资料「草稿笔记.md」'
     );
   });
 
@@ -383,6 +396,7 @@ describe('B04 KnowledgeBase & Resource Management UI', () => {
       return baseFetch(req);
     };
 
+    const user = userEvent.setup();
     renderB04(`/spaces/${SPACE_TEAM_ID}/knowledge-bases/${KB_RESEARCH_ID}`, {
       persona: 'alice',
       store,
@@ -390,18 +404,22 @@ describe('B04 KnowledgeBase & Resource Management UI', () => {
     });
 
     await screen.findByTestId(`kb-detail-${KB_RESEARCH_ID}`);
-    const fileInput = screen.getByLabelText('选择上传文件 (file)');
+    await user.click(screen.getByTestId('open-upload-file-modal-btn'));
+    const modal = await screen.findByTestId('upload-file-modal');
+
+    const fileInput = within(modal).getByLabelText('选择文件');
     const testFile = new File(['# Markdown test'], '测试文档.md', { type: 'text/markdown' });
     fireEvent.change(fileInput, { target: { files: [testFile] } });
 
-    const submitBtn = screen.getByRole('button', { name: '上传文件并记录版本' });
+    const submitBtn = within(modal).getByRole('button', { name: '开始上传' });
     const form = submitBtn.closest('form') as HTMLFormElement;
 
-    // Submit once -> enters in-flight state
+    // Submit once -> enters in-flight state and shows live 上传中 indicator
     fireEvent.submit(form);
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: '正在上传...' })).toBeDisabled();
+      expect(within(modal).getByRole('button', { name: '上传中...' })).toBeDisabled();
     });
+    expect(screen.getByTestId('kb-uploading-banner')).toHaveTextContent('上传中');
 
     // Attempt second submit while in-flight -> ignored
     fireEvent.submit(form);
@@ -412,8 +430,203 @@ describe('B04 KnowledgeBase & Resource Management UI', () => {
       rejectUpload?.(new Error('对象存储连接超时（模拟网络中断）'));
     });
 
-    const netAlert = await screen.findByTestId('error-response');
+    const netAlert = await within(modal).findByTestId('error-response');
     expect(netAlert).toHaveTextContent('DEPENDENCY_UNAVAILABLE');
     expect(netAlert).toHaveTextContent('对象存储连接超时（模拟网络中断）');
+  });
+
+  it('shows re-import recovery actions for failed imported web pages in both KB list and detail failure banner', async () => {
+    const store = new MockPlatformStore();
+    const baseFetch = store.createFetch({ getPersona: () => 'alice' });
+
+    // Create an imported web page in the mock store first
+    const createdRes = await baseFetch(
+      new Request(`http://localhost/api/v1/knowledge-bases/${KB_RESEARCH_ID}/resources/web-import`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: 'https://example.org/docs/guide', displayName: '示例公开文档' }),
+      })
+    );
+    const created = (await createdRes.json()) as { id: string };
+    const importedWebId = created.id;
+
+    let simulateFailed = true;
+    let reimportCalls = 0;
+
+    const wrappedFetch: typeof globalThis.fetch = async (input, init) => {
+      const req = input instanceof Request ? input : new Request(input, init);
+      const url = new URL(req.url, 'http://localhost');
+      if (url.pathname.endsWith('/resources/web-import') && req.method === 'POST') {
+        reimportCalls += 1;
+        simulateFailed = false;
+        const orig = await baseFetch(req);
+        const body = (await orig.json()) as Record<string, unknown>;
+        return new Response(
+          JSON.stringify({ ...body, agentSyncStatus: 'SYNC_PENDING', lastSyncError: null }),
+          { status: orig.status, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      const res = await baseFetch(req);
+      if (simulateFailed && req.method === 'GET') {
+        if (url.pathname === `/api/v1/resources/${importedWebId}`) {
+          const body = (await res.json()) as Record<string, unknown>;
+          return new Response(
+            JSON.stringify({
+              ...body,
+              agentSyncStatus: 'SYNC_FAILED',
+              lastSyncError: '网页正文解析失败（模拟异常）',
+            }),
+            { status: res.status, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        if (url.pathname === `/api/v1/knowledge-bases/${KB_RESEARCH_ID}/resources`) {
+          const body = (await res.json()) as { items?: Array<Record<string, unknown>> };
+          if (Array.isArray(body.items)) {
+            body.items = body.items.map((item) =>
+              item.id === importedWebId
+                ? {
+                    ...item,
+                    agentSyncStatus: 'SYNC_FAILED',
+                    lastSyncError: '网页正文解析失败（模拟异常）',
+                  }
+                : item
+            );
+          }
+          return new Response(JSON.stringify(body), {
+            status: res.status,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+      }
+      return res;
+    };
+
+    const user = userEvent.setup();
+
+    // 1. ResourceDetailPage failure banner exposes 更新失败，上一版仍可提问 + 重新导入 button + keeps 去提问 link
+    const detailView = renderB04(
+      `/spaces/${SPACE_TEAM_ID}/knowledge-bases/${KB_RESEARCH_ID}/resources/${importedWebId}`,
+      { persona: 'alice', store, customFetch: wrappedFetch }
+    );
+    const failedBanner = await screen.findByTestId('resource-sync-failed-banner');
+    expect(failedBanner).toHaveTextContent('更新失败，上一版仍可提问');
+    expect(failedBanner).toHaveTextContent('网页正文解析失败（模拟异常）');
+    expect(screen.getByTestId('resource-ask-link')).toBeInTheDocument();
+    const bannerReimportBtn = within(failedBanner).getByTestId('resource-sync-failed-reimport-btn');
+    await user.click(bannerReimportBtn);
+    expect(await screen.findByTestId('resource-detail-notice')).toHaveTextContent('正在重新建立索引');
+    expect(reimportCalls).toBe(1);
+    detailView.unmount();
+
+    // 2. KnowledgeBaseDetailPage list row exposes 重新导入 button and 更新失败，上一版仍可提问 badge
+    simulateFailed = true;
+    renderB04(`/spaces/${SPACE_TEAM_ID}/knowledge-bases/${KB_RESEARCH_ID}`, {
+      persona: 'alice',
+      store,
+      customFetch: wrappedFetch,
+    });
+    const row = await screen.findByTestId(`resource-row-${importedWebId}`);
+    expect(row).toHaveTextContent('更新失败，上一版仍可提问');
+    const rowReimportBtn = within(row).getByTestId(`reimport-web-btn-${importedWebId}`);
+    expect(rowReimportBtn).toHaveTextContent('重新导入');
+    await user.click(rowReimportBtn);
+    expect(await screen.findByTestId('resource-action-notice')).toHaveTextContent('正在重新建立索引');
+    expect(reimportCalls).toBe(2);
+  });
+
+  it('converts a web bookmark in-place via 导入正文 preserving metadata and recovering cleanly from failure', async () => {
+    const store = new MockPlatformStore();
+    const baseFetch = store.createFetch({ getPersona: () => 'alice' });
+
+    // Create a bookmark (METADATA_ONLY) first
+    const createdRes = await baseFetch(
+      new Request(`http://localhost/api/v1/knowledge-bases/${KB_RESEARCH_ID}/resources`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          type: 'WEB_PAGE',
+          displayName: '书签原名',
+          source: { url: 'https://example.org/bookmark-article' },
+        }),
+      })
+    );
+    const bookmark = (await createdRes.json()) as { id: string };
+    const bookmarkId = bookmark.id;
+
+    let failFirstImport = true;
+    const wrappedFetch: typeof globalThis.fetch = async (input, init) => {
+      const req = input instanceof Request ? input : new Request(input, init);
+      const url = new URL(req.url, 'http://localhost');
+      if (url.pathname.endsWith('/resources/web-import') && req.method === 'POST' && failFirstImport) {
+        failFirstImport = false;
+        return new Response(
+          JSON.stringify({
+            error: {
+              code: 'INVALID_STATE',
+              message: '目标网页暂时无法访问，请稍后重试。',
+              requestId: 'req-bm-fail',
+              details: [],
+            },
+          }),
+          { status: 422, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return baseFetch(req);
+    };
+
+    const user = userEvent.setup();
+    renderB04(
+      `/spaces/${SPACE_TEAM_ID}/knowledge-bases/${KB_RESEARCH_ID}/resources/${bookmarkId}`,
+      { persona: 'alice', store, customFetch: wrappedFetch }
+    );
+
+    // Bookmark detail shows original link and 导入正文 CTA
+    const link = await screen.findByTestId('bookmark-original-url');
+    expect(link).toHaveAttribute('href', 'https://example.org/bookmark-article');
+    const convertBtn = screen.getByTestId('convert-bookmark-import-btn');
+    expect(convertBtn).toHaveTextContent('导入正文');
+
+    // First click fails -> original link stays intact and clickable, retry still available
+    await user.click(convertBtn);
+    const err = await screen.findByTestId('error-invalid-state');
+    expect(err).toHaveTextContent('目标网页暂时无法访问');
+    expect(screen.getByTestId('bookmark-original-url')).toHaveAttribute(
+      'href',
+      'https://example.org/bookmark-article'
+    );
+
+    // Second click succeeds -> converts in-place, keeps original displayName & URL, gains v1 & 可以提问
+    await user.click(screen.getByTestId('convert-bookmark-import-btn'));
+    expect(await screen.findByTestId('resource-detail-notice')).toHaveTextContent('已导入网页正文');
+    expect(await screen.findByTestId('resource-current-version')).toHaveTextContent('v1');
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('书签原名');
+    expect(screen.getByTestId('resource-ask-link')).toBeInTheDocument();
+  });
+
+  it('displays 待同步索引 for legacy SYNC_PENDING_CONTRACT files and supports one-click backfill sync without re-upload', async () => {
+    const store = new MockPlatformStore();
+    const user = userEvent.setup();
+
+    // Seeded RES_FILE_ID in MockPlatformStore starts in SYNC_PENDING_CONTRACT
+    const kbView = renderB04(`/spaces/${SPACE_TEAM_ID}/knowledge-bases/${KB_RESEARCH_ID}`, {
+      persona: 'alice',
+      store,
+    });
+    const row = await screen.findByTestId(`resource-row-${RES_FILE_ID}`);
+    expect(row).toHaveTextContent('待同步索引');
+    expect(row).not.toHaveTextContent('正在建立索引');
+    expect(within(row).getByTestId(`sync-file-btn-${RES_FILE_ID}`)).toHaveTextContent('立即同步');
+    kbView.unmount();
+
+    // Detail page shows legacy banner and triggers one-click backfill sync to 可以提问
+    renderB04(
+      `/spaces/${SPACE_TEAM_ID}/knowledge-bases/${KB_RESEARCH_ID}/resources/${RES_FILE_ID}`,
+      { persona: 'alice', store }
+    );
+    const legacyBanner = await screen.findByTestId('resource-legacy-sync-banner');
+    expect(legacyBanner).toHaveTextContent('历史文件待同步');
+    await user.click(within(legacyBanner).getByTestId('resource-sync-file-btn'));
+    expect(await screen.findByTestId('resource-detail-notice')).toHaveTextContent('已完成索引同步');
+    expect(await screen.findByTestId('resource-ask-link')).toBeInTheDocument();
   });
 });

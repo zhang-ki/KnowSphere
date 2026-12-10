@@ -239,6 +239,37 @@ class B07MessagingReliabilitySeamTest {
     }
 
     @Test
+    void kwStartBeforePublisherConfirmationKeepsEmptyScopeResultAndEventOrder() throws Exception {
+        Harness h = harness();
+        UUID taskId = newTask(h);
+        jdbc.update("UPDATE tasks SET execution_mode = 'KNOWLEDGEWEAVER' WHERE id = ?", taskId);
+        OutboxMessageEntity outbox = outboxOf(taskId);
+        String commandId = PlatformMessageEnvelope.messageIdFor(outbox.getId());
+
+        assertThat(h.consumer().onMessage(msg("kw-evt:outbox:" + UUID.randomUUID() + ":running",
+                taskId, InboundAgentMessage.Kind.RUNNING), 1)).isEqualTo(InboundDisposition.REJECTED_STALE_STATE);
+        assertThat(taskStatus(taskId)).isEqualTo("QUEUED");
+
+        assertThat(h.consumer().onMessage(msg("kw-evt:" + commandId + ":running",
+                taskId, InboundAgentMessage.Kind.RUNNING), 1)).isEqualTo(InboundDisposition.PROCESSED);
+        TaskResultDraft draft = new TaskResultDraft(
+                UUID.randomUUID(), ResultType.ANSWER_SUMMARY, "Empty knowledge base",
+                "No indexed sources", ResultStatusDetail.INSUFFICIENT, List.of(), List.of(), null,
+                ExecutionMode.KNOWLEDGEWEAVER, false, "kw-external-v1", Instant.now()
+        );
+        assertThat(h.consumer().onMessage(new InboundAgentMessage("kw-evt:" + commandId + ":completed",
+                taskId, InboundAgentMessage.Kind.COMPLETED, "trace-c", draft, null, null, false, Instant.now()), 1))
+                .isEqualTo(InboundDisposition.PROCESSED);
+
+        assertThat(lifecycle.recordBrokerPublishConfirmation(taskId, outbox.getId(), commandId, Instant.now())
+                .inboxOutcome()).isEqualTo(InboxOutcome.DUPLICATE_IGNORED);
+        assertThat(outboxOf(taskId).getStatus()).isEqualTo(OutboxStatus.PUBLISHED);
+        assertThat(taskStatus(taskId)).isEqualTo("SUCCEEDED");
+        assertThat(jdbc.queryForList("SELECT status FROM task_events WHERE task_id = ? ORDER BY event_seq",
+                String.class, taskId)).containsExactly("QUEUED", "DISPATCHED", "RUNNING", "SUCCEEDED");
+    }
+
+    @Test
     void lostConfirmRetriesWithBackoffAndRedeliveryIsDeduplicatedByConsumer() throws Exception {
         Harness h = harness();
         UUID taskId = newTask(h);

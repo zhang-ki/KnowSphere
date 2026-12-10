@@ -3,6 +3,7 @@ package com.knowsphere;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -387,6 +388,117 @@ class B05ApiContractAndFlowIntegrationTest {
         );
         assertThat(audits).extracting(row -> (String) row.get("action"))
                 .containsExactlyInAnyOrder("SESSION_CREATED", "TASK_CREATED", "TASK_CANCEL_REQUESTED");
+    }
+
+    @Test
+    void sessionCanBeRenamedArchivedAndRestoredPreservingHistoryAndRecentOrdering() throws Exception {
+        String ownerSub = "oidc|sess-manage-owner-" + UUID.randomUUID();
+        String viewerSub = "oidc|sess-manage-viewer-" + UUID.randomUUID();
+
+        // Provision owner & team space + viewer member
+        JsonNode ownerMe = objectMapper.readTree(mockMvc.perform(get("/api/v1/me")
+                        .header("X-Dev-User-Subject", ownerSub))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+        JsonNode viewerMe = objectMapper.readTree(mockMvc.perform(get("/api/v1/me")
+                        .header("X-Dev-User-Subject", viewerSub))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+        UUID viewerId = UUID.fromString(viewerMe.path("user").path("id").asText());
+
+        UUID orgId = UUID.fromString(objectMapper.readTree(mockMvc.perform(post("/api/v1/organizations")
+                        .header("X-Dev-User-Subject", ownerSub)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "name", "Session Manage Org",
+                                "slug", "sess-org-" + UUID.randomUUID().toString().substring(0, 8)))))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString()).path("id").asText());
+
+        UUID spaceId = UUID.fromString(objectMapper.readTree(mockMvc.perform(post("/api/v1/spaces")
+                        .header("X-Dev-User-Subject", ownerSub)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "type", "TEAM",
+                                "name", "Session Manage Space",
+                                "organizationId", orgId.toString()))))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString()).path("id").asText());
+        mockMvc.perform(post("/api/v1/spaces/" + spaceId + "/members")
+                        .header("X-Dev-User-Subject", ownerSub)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("userId", viewerId.toString(), "role", "VIEWER"))))
+                .andExpect(status().isCreated());
+
+        // Create two sessions
+        UUID session1Id = UUID.fromString(objectMapper.readTree(mockMvc.perform(post("/api/v1/sessions")
+                        .header("X-Dev-User-Subject", ownerSub)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("spaceId", spaceId.toString(), "title", "初始会话一"))))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString()).path("id").asText());
+        UUID session2Id = UUID.fromString(objectMapper.readTree(mockMvc.perform(post("/api/v1/sessions")
+                        .header("X-Dev-User-Subject", ownerSub)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("spaceId", spaceId.toString(), "title", "初始会话二"))))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString()).path("id").asText());
+
+        // Empty PATCH -> 400; VIEWER PATCH -> 403
+        mockMvc.perform(patch("/api/v1/sessions/" + session1Id)
+                        .header("X-Dev-User-Subject", ownerSub)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(patch("/api/v1/sessions/" + session1Id)
+                        .header("X-Dev-User-Subject", viewerSub)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"越权修改\"}"))
+                .andExpect(status().isForbidden());
+
+        // Rename session 1 and verify persistence on GET
+        mockMvc.perform(patch("/api/v1/sessions/" + session1Id)
+                        .header("X-Dev-User-Subject", ownerSub)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"重命名后的会话一\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.title").value("重命名后的会话一"))
+                .andExpect(jsonPath("$.status").value("ACTIVE"));
+        mockMvc.perform(get("/api/v1/sessions/" + session1Id)
+                        .header("X-Dev-User-Subject", ownerSub))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.title").value("重命名后的会话一"));
+
+        // Archive session 1 -> disappears from ACTIVE list, appears in ARCHIVED list, still readable
+        mockMvc.perform(patch("/api/v1/sessions/" + session1Id)
+                        .header("X-Dev-User-Subject", ownerSub)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"ARCHIVED\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("ARCHIVED"));
+
+        mockMvc.perform(get("/api/v1/sessions?spaceId=" + spaceId + "&status=ACTIVE")
+                        .header("X-Dev-User-Subject", ownerSub))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total").value(1))
+                .andExpect(jsonPath("$.items[0].id").value(session2Id.toString()));
+
+        mockMvc.perform(get("/api/v1/sessions?spaceId=" + spaceId + "&status=ARCHIVED")
+                        .header("X-Dev-User-Subject", ownerSub))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total").value(1))
+                .andExpect(jsonPath("$.items[0].id").value(session1Id.toString()))
+                .andExpect(jsonPath("$.items[0].title").value("重命名后的会话一"));
+
+        mockMvc.perform(get("/api/v1/sessions/" + session1Id + "/tasks")
+                        .header("X-Dev-User-Subject", ownerSub))
+                .andExpect(status().isOk());
+
+        // Restore session 1 -> returns to ACTIVE list
+        mockMvc.perform(patch("/api/v1/sessions/" + session1Id)
+                        .header("X-Dev-User-Subject", ownerSub)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"ACTIVE\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("ACTIVE"));
+        mockMvc.perform(get("/api/v1/sessions?spaceId=" + spaceId + "&status=ACTIVE")
+                        .header("X-Dev-User-Subject", ownerSub))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total").value(2));
     }
 
     private JsonNode loadFixture(String filename) throws Exception {

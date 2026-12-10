@@ -401,6 +401,76 @@ class B03AuthorizationAndValidationTest {
                         .header("X-Dev-User-Subject", ownerSub))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.latestVersion.mediaType").value("application/zip"));
+
+        // 10. Valid UTF-8 HTML passes cleanly while binary spoofed as .html is rejected with 415
+        MockMultipartFile validHtml = new MockMultipartFile(
+                "file",
+                "guide.html",
+                "text/html",
+                "<!DOCTYPE html><html><body><h1>Guide</h1><p>HTML upload works.</p></body></html>"
+                        .getBytes(StandardCharsets.UTF_8)
+        );
+        mockMvc.perform(multipart("/api/v1/knowledge-bases/" + kbId + "/resources/upload")
+                        .file(validHtml)
+                        .header("X-Dev-User-Subject", ownerSub))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.latestVersion.mediaType").value("text/html"));
+
+        MockMultipartFile binarySpoofHtml = new MockMultipartFile(
+                "file",
+                "spoof.html",
+                "text/html",
+                new byte[]{'%', 'P', 'D', 'F', '-', '1', '.', '4'}
+        );
+        mockMvc.perform(multipart("/api/v1/knowledge-bases/" + kbId + "/resources/upload")
+                        .file(binarySpoofHtml)
+                        .header("X-Dev-User-Subject", ownerSub))
+                .andExpect(status().isUnsupportedMediaType())
+                .andExpect(jsonPath("$.error.code").value("UNSUPPORTED_MEDIA_TYPE"));
+
+        // 11. Appending an incompatible format (.pdf onto .md) is rejected with 422 INVALID_STATE,
+        // while compatible text/doc family (.html onto .md) succeeds as version 2.
+        MockMultipartFile baseMd = new MockMultipartFile(
+                "file",
+                "policy.md",
+                "text/markdown",
+                "# Policy v1\nRate: 5%\n".getBytes(StandardCharsets.UTF_8)
+        );
+        MvcResult baseMdRes = mockMvc.perform(multipart("/api/v1/knowledge-bases/" + kbId + "/resources/upload")
+                        .file(baseMd)
+                        .header("X-Dev-User-Subject", ownerSub))
+                .andExpect(status().isCreated())
+                .andReturn();
+        String baseMdId = objectMapper.readTree(baseMdRes.getResponse().getContentAsString()).path("id").asText();
+
+        MockMultipartFile crossFormatPdf = new MockMultipartFile(
+                "file",
+                "policy.pdf",
+                "application/pdf",
+                "%PDF-1.4\ncross-format".getBytes(StandardCharsets.UTF_8)
+        );
+        mockMvc.perform(multipart("/api/v1/knowledge-bases/" + kbId + "/resources/upload")
+                        .file(crossFormatPdf)
+                        .param("resourceId", baseMdId)
+                        .header("X-Dev-User-Subject", ownerSub))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.error.code").value("INVALID_STATE"))
+                .andExpect(jsonPath("$.error.details[0].code").value("CROSS_FORMAT_VERSION_APPEND_FORBIDDEN"));
+
+        MockMultipartFile compatibleHtml = new MockMultipartFile(
+                "file",
+                "policy.html",
+                "text/html",
+                "<!DOCTYPE html><html><body><h1>Policy v2</h1><p>Rate: 10%</p></body></html>"
+                        .getBytes(StandardCharsets.UTF_8)
+        );
+        mockMvc.perform(multipart("/api/v1/knowledge-bases/" + kbId + "/resources/upload")
+                        .file(compatibleHtml)
+                        .param("resourceId", baseMdId)
+                        .header("X-Dev-User-Subject", ownerSub))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.latestVersion.versionNo").value(2))
+                .andExpect(jsonPath("$.latestVersion.mediaType").value("text/html"));
     }
 
     @Test

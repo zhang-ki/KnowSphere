@@ -1,6 +1,7 @@
 package com.knowsphere.messaging;
 
 import com.knowsphere.inbox.InboxOutcome;
+import com.knowsphere.resource.ResourceSyncStateService;
 import com.knowsphere.session.SessionRepository;
 import com.knowsphere.task.TaskLifecycleService;
 import com.knowsphere.task.TaskRepository;
@@ -9,10 +10,10 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -34,22 +35,13 @@ public class AgentEventConsumer {
     private final TaskRepository taskRepository;
     private final SessionRepository sessionRepository;
     private final SessionContextSummaryService sessionContextSummaryService;
+    private final ResourceSyncStateService resourceSyncStateService;
     private final Clock clock = Clock.systemUTC();
     private final Map<UUID, DeadLetterRecord> deadLetters = new ConcurrentHashMap<>();
     private final List<ReplayAuditEntry> audit = new CopyOnWriteArrayList<>();
 
     public AgentEventConsumer(TaskLifecycleService lifecycle, KnowSphereMessagingProperties props, MessagingMetrics metrics) {
-        this(lifecycle, props, metrics, null, null, null);
-    }
-
-    public AgentEventConsumer(
-            TaskLifecycleService lifecycle,
-            KnowSphereMessagingProperties props,
-            MessagingMetrics metrics,
-            TaskRepository taskRepository,
-            SessionRepository sessionRepository
-    ) {
-        this(lifecycle, props, metrics, taskRepository, sessionRepository, null);
+        this(lifecycle, props, metrics, null, null, null, null);
     }
 
     @Autowired
@@ -59,7 +51,8 @@ public class AgentEventConsumer {
             MessagingMetrics metrics,
             TaskRepository taskRepository,
             SessionRepository sessionRepository,
-            SessionContextSummaryService sessionContextSummaryService
+            SessionContextSummaryService sessionContextSummaryService,
+            ResourceSyncStateService resourceSyncStateService
     ) {
         this.lifecycle = lifecycle;
         this.props = props;
@@ -67,6 +60,7 @@ public class AgentEventConsumer {
         this.taskRepository = taskRepository;
         this.sessionRepository = sessionRepository;
         this.sessionContextSummaryService = sessionContextSummaryService;
+        this.resourceSyncStateService = resourceSyncStateService;
     }
 
     /** @param deliveryCount 1-based delivery attempt supplied by the transport. */
@@ -77,8 +71,15 @@ public class AgentEventConsumer {
     }
 
     private InboundDisposition dispatch(InboundAgentMessage msg, int deliveryCount) {
-        if (msg == null || msg.messageId() == null || msg.messageId().isBlank()
-                || msg.taskId() == null || msg.kind() == null) {
+        if (msg == null || msg.messageId() == null || msg.messageId().isBlank() || msg.kind() == null) {
+            return deadLetter(msg, "permanent: invalid message", deliveryCount);
+        }
+        if (msg.kind() == InboundAgentMessage.Kind.RESOURCE_SYNCING
+                || msg.kind() == InboundAgentMessage.Kind.RESOURCE_SYNCED
+                || msg.kind() == InboundAgentMessage.Kind.RESOURCE_SYNC_FAILED) {
+            return dispatchResourceSyncEvent(msg, deliveryCount);
+        }
+        if (msg.taskId() == null) {
             return deadLetter(msg, "permanent: invalid message", deliveryCount);
         }
         if (msg.kind() == InboundAgentMessage.Kind.COMPLETED && msg.resultDraft() == null) {
@@ -90,17 +91,13 @@ public class AgentEventConsumer {
                 case COMPLETED -> lifecycle.recordTaskCompleted(msg.taskId(), msg.messageId(), msg.resultDraft(), msg.occurredAt());
                 case FAILED -> lifecycle.recordTaskFailed(msg.taskId(), msg.messageId(), msg.errorCode(),
                         msg.errorMessage(), msg.retryable(), msg.occurredAt());
+                case RESOURCE_SYNCING, RESOURCE_SYNCED, RESOURCE_SYNC_FAILED -> throw new IllegalStateException("Handled above");
             };
             InboxOutcome o = out.inboxOutcome();
             if (o == InboxOutcome.PROCESSED && msg.kind() == InboundAgentMessage.Kind.COMPLETED) {
                 persistCompressedSessionSummary(msg);
             }
-            return switch (o) {
-                case PROCESSED -> InboundDisposition.PROCESSED;
-                case DUPLICATE_IGNORED -> InboundDisposition.DUPLICATE_IGNORED;
-                case REJECTED_STALE_STATE -> InboundDisposition.REJECTED_STALE_STATE;
-                case REJECTED_INVALID -> deadLetter(msg, "permanent: rejected invalid", deliveryCount);
-            };
+            return mapInboxOutcome(o, msg, deliveryCount);
         } catch (IllegalArgumentException | NullPointerException ex) {
             return deadLetter(msg, "permanent: " + ex.getClass().getSimpleName(), deliveryCount);
         } catch (RuntimeException ex) {
@@ -109,6 +106,56 @@ public class AgentEventConsumer {
             }
             return InboundDisposition.REQUEUED_TRANSIENT;
         }
+    }
+
+    private InboundDisposition dispatchResourceSyncEvent(InboundAgentMessage msg, int deliveryCount) {
+        if (msg.resourceId() == null || msg.spaceId() == null) {
+            return deadLetter(msg, "permanent: missing resourceId or spaceId", deliveryCount);
+        }
+        if (resourceSyncStateService == null) {
+            return InboundDisposition.PROCESSED;
+        }
+        try {
+            if (msg.kind() == InboundAgentMessage.Kind.RESOURCE_SYNCING) {
+                InboxOutcome outcome = resourceSyncStateService.recordInboundResourceSyncingEvent(
+                        msg.messageId(),
+                        msg.resourceId(),
+                        msg.spaceId(),
+                        msg.kwSourceId(),
+                        msg.occurredAt()
+                );
+                return mapInboxOutcome(outcome, msg, deliveryCount);
+            }
+            boolean succeeded = msg.kind() == InboundAgentMessage.Kind.RESOURCE_SYNCED;
+            InboxOutcome outcome = resourceSyncStateService.recordInboundResourceSyncEvent(
+                    msg.messageId(),
+                    msg.resourceId(),
+                    msg.spaceId(),
+                    succeeded,
+                    msg.kwSourceId(),
+                    msg.commitSha(),
+                    msg.errorCode(),
+                    msg.errorMessage(),
+                    msg.occurredAt()
+            );
+            return mapInboxOutcome(outcome, msg, deliveryCount);
+        } catch (IllegalArgumentException | NullPointerException ex) {
+            return deadLetter(msg, "permanent: " + ex.getClass().getSimpleName(), deliveryCount);
+        } catch (RuntimeException ex) {
+            if (deliveryCount >= Math.max(1, props.getConsumerMaxDeliveries())) {
+                return deadLetter(msg, "transient exhausted: " + ex.getClass().getSimpleName(), deliveryCount);
+            }
+            return InboundDisposition.REQUEUED_TRANSIENT;
+        }
+    }
+
+    private InboundDisposition mapInboxOutcome(InboxOutcome o, InboundAgentMessage msg, int deliveryCount) {
+        return switch (o) {
+            case PROCESSED -> InboundDisposition.PROCESSED;
+            case DUPLICATE_IGNORED -> InboundDisposition.DUPLICATE_IGNORED;
+            case REJECTED_STALE_STATE -> InboundDisposition.REJECTED_STALE_STATE;
+            case REJECTED_INVALID -> deadLetter(msg, "permanent: rejected invalid", deliveryCount);
+        };
     }
 
     private void persistCompressedSessionSummary(InboundAgentMessage msg) {

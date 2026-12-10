@@ -499,3 +499,130 @@ export async function runTaskEventStream(options: RunTaskEventStreamOptions): Pr
   }
   return state;
 }
+
+export interface LoadTerminalTaskTimelineOptions {
+  api: PlatformApi;
+  initial: TaskViewState;
+  signal: AbortSignal;
+}
+
+function toTimelineEntry(frame: TaskSseEventFrame, index: number): TaskTimelineEntry {
+  const data = frame.data as unknown as Record<string, unknown>;
+  const occurredAt = typeof data.occurredAt === 'string' ? data.occurredAt : '';
+  let status: TaskStatus | null = null;
+  let message: string | null = null;
+
+  if (frame.event === 'task.snapshot' || frame.event === 'task.status') {
+    const rawStatus = data.status as TaskStatus;
+    if (STATUS_RANK[rawStatus] !== undefined) {
+      status = rawStatus;
+    }
+  } else if (frame.event === 'task.progress') {
+    message = typeof data.message === 'string' ? data.message : null;
+  } else if (frame.event === 'task.completed') {
+    status = 'SUCCEEDED';
+  } else if (frame.event === 'task.failed') {
+    status = 'FAILED';
+    message = (data.error as TaskErrorSummary | undefined)?.message ?? null;
+  }
+
+  return {
+    key: `${frame.id}-${index}`,
+    eventId: frame.id,
+    type: frame.event,
+    label: EVENT_LABELS[frame.event],
+    status,
+    message,
+    occurredAt,
+  };
+}
+
+/**
+ * Replays persisted lifecycle events for an already-terminal task via SSE (`afterSeq=0`).
+ * Never mutates or downgrades the confirmed terminal status, result, or error snapshot.
+ */
+export async function loadTerminalTaskTimeline(
+  options: LoadTerminalTaskTimelineOptions
+): Promise<TaskViewState> {
+  const { api, initial, signal } = options;
+  if (signal.aborted) {
+    return initial;
+  }
+
+  const response = await api.openTaskEventStream(initial.taskId, {
+    afterSeq: 0,
+    signal,
+  });
+  if (signal.aborted) {
+    return initial;
+  }
+  const body = response.body;
+  if (!body) {
+    return initial;
+  }
+
+  const reader = body.getReader();
+  const abortReader = () => {
+    void reader.cancel().catch(() => undefined);
+  };
+  signal.addEventListener('abort', abortReader, { once: true });
+
+  const decoder = new TextDecoder();
+  const parser = new SseParser();
+  const timeline: TaskTimelineEntry[] = [];
+  const seenEventIds = new Set<string>();
+  let lastEventId: string | null = initial.lastEventId;
+  let lastEventSeq = initial.lastEventSeq;
+
+  const consumeChunk = (chunk: string) => {
+    for (const raw of parser.push(chunk)) {
+      const frame = toTaskSseFrame(raw);
+      if (!frame) {
+        continue;
+      }
+      const data = frame.data as unknown as Record<string, unknown>;
+      if (data.taskId !== initial.taskId) {
+        continue;
+      }
+      if (seenEventIds.has(frame.id)) {
+        continue;
+      }
+      seenEventIds.add(frame.id);
+      timeline.push(toTimelineEntry(frame, timeline.length));
+      const seq = parseEventSeq(frame.id);
+      if (seq !== null && seq >= lastEventSeq) {
+        lastEventSeq = seq;
+        lastEventId = frame.id;
+      } else if (lastEventId === null) {
+        lastEventId = frame.id;
+      }
+    }
+  };
+
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) {
+        const tail = decoder.decode();
+        if (tail) {
+          consumeChunk(tail);
+        }
+        break;
+      }
+      consumeChunk(decoder.decode(value, { stream: true }));
+    }
+  } finally {
+    signal.removeEventListener('abort', abortReader);
+    void reader.cancel().catch(() => undefined);
+  }
+
+  if (timeline.length === 0) {
+    return initial;
+  }
+  return {
+    ...initial,
+    timeline,
+    lastEventId,
+    lastEventSeq,
+  };
+}

@@ -14,7 +14,10 @@ import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.Base64;
+import java.util.List;
 import java.util.UUID;
+import javax.net.ssl.SNIHostName;
+import javax.net.ssl.SSLParameters;
 import javax.net.ssl.SSLSocket;
 import javax.net.ssl.SSLSocketFactory;
 import org.slf4j.Logger;
@@ -120,16 +123,23 @@ public class SmtpEmailSender implements EmailSenderPort {
     }
 
     private Socket openSocket(AuthProperties.Smtp smtp) throws IOException {
+        String host = smtp.getHost().trim();
         if (smtp.isSsl()) {
             SSLSocketFactory factory = (SSLSocketFactory) SSLSocketFactory.getDefault();
             SSLSocket sslSocket = (SSLSocket) factory.createSocket();
-            sslSocket.connect(new InetSocketAddress(smtp.getHost().trim(), smtp.getPort()), TIMEOUT_MS);
+            SSLParameters params = sslSocket.getSSLParameters();
+            params.setEndpointIdentificationAlgorithm("HTTPS");
+            if (!host.isEmpty() && !host.contains(":") && !host.matches("^[0-9.]+$")) {
+                params.setServerNames(List.of(new SNIHostName(host)));
+            }
+            sslSocket.setSSLParameters(params);
+            sslSocket.connect(new InetSocketAddress(host, smtp.getPort()), TIMEOUT_MS);
             sslSocket.setSoTimeout(TIMEOUT_MS);
             sslSocket.startHandshake();
             return sslSocket;
         }
         Socket socket = new Socket();
-        socket.connect(new InetSocketAddress(smtp.getHost().trim(), smtp.getPort()), TIMEOUT_MS);
+        socket.connect(new InetSocketAddress(host, smtp.getPort()), TIMEOUT_MS);
         return socket;
     }
 

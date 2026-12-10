@@ -31,8 +31,9 @@ describe('Spaces creation, member CRUD, role controls, and 403 rejection handlin
 
     // Create new TEAM space under 星图研究院
     await user.type(screen.getByLabelText('空间名称'), 'AI 安全研究组');
+    const createSection = screen.getByRole('heading', { name: '创建空间' }).closest('section') as HTMLElement;
     await user.selectOptions(
-      screen.getByLabelText('所属组织（TEAM 必填）'),
+      within(createSection).getByLabelText('所属组织'),
       '22222222-2222-4222-8222-222222222201'
     );
     await user.click(screen.getByRole('button', { name: '创建空间' }));
@@ -54,7 +55,7 @@ describe('Spaces creation, member CRUD, role controls, and 403 rejection handlin
 
     // Add Carol as VIEWER
     await user.type(
-      screen.getByLabelText('目标用户 UUID'),
+      screen.getByLabelText('成员账号 ID'),
       '11111111-1111-4111-8111-111111111103'
     );
     await user.selectOptions(screen.getByLabelText('分配角色'), 'VIEWER');
@@ -65,7 +66,7 @@ describe('Spaces creation, member CRUD, role controls, and 403 rejection handlin
 
     // Attempt to add Carol again -> 409 CONFLICT
     await user.type(
-      screen.getByLabelText('目标用户 UUID'),
+      screen.getByLabelText('成员账号 ID'),
       '11111111-1111-4111-8111-111111111103'
     );
     await user.click(screen.getByRole('button', { name: '添加成员' }));
@@ -75,27 +76,27 @@ describe('Spaces creation, member CRUD, role controls, and 403 rejection handlin
     // Update Carol's role from VIEWER -> CONTRIBUTOR
     const carolRoleSelect = within(carolRow).getByLabelText('修改 陈雪 (Carol) 的角色');
     await user.selectOptions(carolRoleSelect, 'CONTRIBUTOR');
-    await user.click(within(carolRow).getByRole('button', { name: '更新角色' }));
+    await user.click(within(carolRow).getByRole('button', { name: '保存角色' }));
 
     expect(
-      await screen.findByText(/已将「陈雪 \(Carol\)」的角色更新为 CONTRIBUTOR/)
+      await screen.findByText(/已将「陈雪 \(Carol\)」的角色更新为 贡献者/)
     ).toBeInTheDocument();
     await waitFor(() => {
       expect(
         screen.getByTestId('member-row-11111111-1111-4111-8111-111111111103')
-      ).toHaveTextContent('CONTRIBUTOR');
+      ).toHaveTextContent('贡献者');
     });
 
     // Remove Carol -> status REMOVED
     const updatedCarolRow = screen.getByTestId(
       'member-row-11111111-1111-4111-8111-111111111103'
     );
-    await user.click(within(updatedCarolRow).getByRole('button', { name: '移除成员' }));
+    await user.click(within(updatedCarolRow).getByRole('button', { name: '移除' }));
     expect(await screen.findByText(/已移除成员「陈雪 \(Carol\)」/)).toBeInTheDocument();
     await waitFor(() => {
       expect(
         screen.getByTestId('member-row-11111111-1111-4111-8111-111111111103')
-      ).toHaveTextContent('REMOVED');
+      ).toHaveTextContent('已移除');
     });
   });
 
@@ -103,12 +104,12 @@ describe('Spaces creation, member CRUD, role controls, and 403 rejection handlin
     renderSpaces('/spaces/33333333-3333-4333-8333-333333333302/members', 'bob');
 
     const notice = await screen.findByTestId('permission-readonly-notice');
-    expect(notice).toHaveTextContent('EDITOR');
+    expect(notice).toHaveTextContent('编辑者');
 
     expect(screen.getByRole('button', { name: '添加成员' })).toBeDisabled();
     const bobRow = await screen.findByTestId('member-row-11111111-1111-4111-8111-111111111102');
-    expect(within(bobRow).getByRole('button', { name: '更新角色' })).toBeDisabled();
-    expect(within(bobRow).getByRole('button', { name: '移除成员' })).toBeDisabled();
+    expect(within(bobRow).getByRole('button', { name: '保存角色' })).toBeDisabled();
+    expect(within(bobRow).getByRole('button', { name: '移除' })).toBeDisabled();
   });
 
   it('renders 403 FORBIDDEN alert on unauthorized space access and ADMIN-over-OWNER mutation', async () => {
@@ -125,7 +126,7 @@ describe('Spaces creation, member CRUD, role controls, and 403 rejection handlin
     renderSpaces('/spaces/33333333-3333-4333-8333-333333333303/members', 'david');
     const evaRow = await screen.findByTestId('member-row-11111111-1111-4111-8111-111111111105');
     await user.selectOptions(within(evaRow).getByLabelText('修改 吴琳 (Eva) 的角色'), 'VIEWER');
-    await user.click(within(evaRow).getByRole('button', { name: '更新角色' }));
+    await user.click(within(evaRow).getByRole('button', { name: '保存角色' }));
 
     const forbidden2 = await screen.findByTestId('error-forbidden');
     expect(forbidden2).toHaveTextContent('ADMIN 无权修改 OWNER 成员或授予 OWNER 角色');
@@ -138,7 +139,7 @@ describe('Spaces creation, member CRUD, role controls, and 403 rejection handlin
     // Add Carol as second OWNER so Alice is allowed to demote herself
     await screen.findByTestId('member-row-11111111-1111-4111-8111-111111111101');
     await user.type(
-      screen.getByLabelText('目标用户 UUID'),
+      screen.getByLabelText('成员账号 ID'),
       '11111111-1111-4111-8111-111111111103'
     );
     await user.selectOptions(screen.getByLabelText('分配角色'), 'OWNER');
@@ -151,13 +152,10 @@ describe('Spaces creation, member CRUD, role controls, and 403 rejection handlin
     // Alice demotes herself from OWNER -> EDITOR
     const aliceRow = screen.getByTestId('member-row-11111111-1111-4111-8111-111111111101');
     await user.selectOptions(within(aliceRow).getByLabelText('修改 张敏 (Alice) 的角色'), 'EDITOR');
-    await user.click(within(aliceRow).getByRole('button', { name: '更新角色' }));
+    await user.click(within(aliceRow).getByRole('button', { name: '保存角色' }));
 
     expect(screen.queryByTestId('loading-skeleton')).not.toBeInTheDocument();
-    expect(await screen.findByTestId('permission-readonly-notice')).toHaveTextContent('EDITOR');
-    await waitFor(() => {
-      expect(screen.getByTestId('current-actor-summary')).toHaveTextContent('产品研究组 (EDITOR)');
-    });
+    expect(await screen.findByTestId('permission-readonly-notice')).toHaveTextContent('编辑者');
   });
 
   it('syncs SpacesPage filters and create form defaults when searchParams change while mounted', async () => {
@@ -186,7 +184,7 @@ describe('Spaces creation, member CRUD, role controls, and 403 rejection handlin
     const createSection = createHeading.closest('section') as HTMLElement;
 
     await waitFor(() => {
-      expect(within(filterBar).getByLabelText('空间类型') as HTMLSelectElement).toHaveValue('TEAM');
+      expect(within(filterBar).getByLabelText('类型') as HTMLSelectElement).toHaveValue('TEAM');
       expect(within(filterBar).getByLabelText('所属组织') as HTMLSelectElement).toHaveValue(
         '22222222-2222-4222-8222-222222222202'
       );
@@ -194,9 +192,57 @@ describe('Spaces creation, member CRUD, role controls, and 403 rejection handlin
         'TEAM'
       );
       expect(
-        within(createSection).getByLabelText('所属组织（TEAM 必填）') as HTMLSelectElement
+        within(createSection).getByLabelText('所属组织') as HTMLSelectElement
       ).toHaveValue('22222222-2222-4222-8222-222222222202');
     });
     expect(await screen.findByTestId('empty-state')).toHaveTextContent('没有符合条件的空间');
+  });
+
+  it('archives and restores TEAM space, hides archived space from sidebar, and keeps it searchable under 已归档', async () => {
+    const user = userEvent.setup();
+    renderSpaces('/spaces', 'alice');
+
+    const personalId = '33333333-3333-4333-8333-333333333301';
+    const teamId = '33333333-3333-4333-8333-333333333302';
+
+    const teamCard = await screen.findByTestId(`space-card-${teamId}`);
+    expect(screen.queryByTestId(`archive-space-${personalId}`)).not.toBeInTheDocument();
+
+    // Select TEAM space in sidebar first, then archive it
+    const sidebarSwitcher = screen.getByLabelText('当前空间') as HTMLSelectElement;
+    await user.selectOptions(sidebarSwitcher, teamId);
+    expect(sidebarSwitcher.value).toBe(teamId);
+
+    await user.click(within(teamCard).getByTestId(`archive-space-${teamId}`));
+    expect(await screen.findByTestId('space-action-notice')).toHaveTextContent('已归档团队空间');
+
+    // Archived space disappears from sidebar dropdown and active space switches back to personal
+    await waitFor(() => {
+      const optionValues = Array.from(sidebarSwitcher.options).map((o) => o.value);
+      expect(optionValues).not.toContain(teamId);
+      expect(optionValues).toContain(personalId);
+      expect(sidebarSwitcher.value).toBe(personalId);
+    });
+
+    // Still findable under 所有空间 -> 状态: 已归档
+    const filterBar = screen.getByRole('search', { name: '空间列表筛选' });
+    await user.selectOptions(within(filterBar).getByLabelText('状态'), 'ARCHIVED');
+    const archivedCard = await screen.findByTestId(`space-card-${teamId}`);
+    expect(within(archivedCard).queryByRole('button', { name: '切换到此空间' })).not.toBeInTheDocument();
+
+    // Restore brings it back to sidebar
+    await user.click(within(archivedCard).getByTestId(`restore-space-${teamId}`));
+    expect(await screen.findByTestId('space-action-notice')).toHaveTextContent('已恢复团队空间');
+    await waitFor(() => {
+      const optionValues = Array.from(sidebarSwitcher.options).map((o) => o.value);
+      expect(optionValues).toContain(teamId);
+    });
+  });
+
+  it('hides archive action on TEAM spaces for non-admin roles', async () => {
+    renderSpaces('/spaces', 'bob');
+    const teamId = '33333333-3333-4333-8333-333333333302';
+    const teamCard = await screen.findByTestId(`space-card-${teamId}`);
+    expect(within(teamCard).queryByTestId(`archive-space-${teamId}`)).not.toBeInTheDocument();
   });
 });

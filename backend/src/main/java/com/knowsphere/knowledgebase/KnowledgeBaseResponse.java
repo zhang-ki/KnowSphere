@@ -10,6 +10,11 @@ public record KnowledgeBaseResponse(
         String description,
         KnowledgeBaseStatus status,
         long resourceCount,
+        long searchableResourceCount,
+        long indexingResourceCount,
+        long failedResourceCount,
+        long bookmarkResourceCount,
+        long archivedResourceCount,
         UUID createdBy,
         Instant createdAt,
         Instant updatedAt
@@ -22,6 +27,35 @@ public record KnowledgeBaseResponse(
                 entity.getDescription(),
                 entity.getStatus(),
                 resourceCount,
+                0L,
+                0L,
+                0L,
+                0L,
+                0L,
+                entity.getCreatedBy(),
+                entity.getCreatedAt(),
+                entity.getUpdatedAt()
+        );
+    }
+
+    public static KnowledgeBaseResponse from(
+            KnowledgeBaseEntity entity,
+            KnowledgeBaseResourceCountPort.ResourceReadinessCounts counts
+    ) {
+        KnowledgeBaseResourceCountPort.ResourceReadinessCounts safe =
+                counts == null ? KnowledgeBaseResourceCountPort.ResourceReadinessCounts.ZERO : counts;
+        return new KnowledgeBaseResponse(
+                entity.getId(),
+                entity.getSpaceId(),
+                entity.getName(),
+                entity.getDescription(),
+                entity.getStatus(),
+                safe.total(),
+                safe.searchable(),
+                safe.indexing(),
+                safe.failed(),
+                safe.bookmark(),
+                safe.archived(),
                 entity.getCreatedBy(),
                 entity.getCreatedAt(),
                 entity.getUpdatedAt()

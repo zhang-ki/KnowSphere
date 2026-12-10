@@ -1,6 +1,13 @@
 # KnowSphere ↔ KnowledgeWeaver 接口对齐与协商
 
-> **2026-12-01 最新闭环状态更新**：
+> **2026-12-08 能力演进对齐更新（13 工具原生 Function Calling + GitHub 仓库与知识演化）**：
+> - **外部集成契约扩展**：`kw-external-v1`（`CONFIRMED_BOTH`）已同步扩展覆盖 KnowledgeWeaver B08 新能力，详见 [contracts/knowledgeweaver/kw-external-v1.md](../../contracts/knowledgeweaver/kw-external-v1.md)：
+>   1. **GitHub 仓库同步/刷新/删除**：`GIT_REPOSITORY` 资源在 `KNOWLEDGEWEAVER` 模式下通过 Outbox (`GIT_REPOSITORY_SYNC` / `GIT_REPOSITORY_REFRESH` / `RESOURCE_DELETED`) 与同步刷新端点 `POST /api/v1/resources/{resourceId}/refresh` 接入 KW；KW 通过 `kw.event.resource.synced` (`RESOURCE_SYNCED` / `RESOURCE_SYNC_FAILED`) 回写 `externalSourceId`、`lastSyncedCommitSha` 与 `agentSyncStatus`，且问答任务下发同时透传 `kwSourceIds` + `sourceMetadataByKwId` 与 `ks_source_map` 取并集；私库凭据仅保留在 KW 侧环境变量 `KW_GITHUB_TOKEN`，绝不写入 KS 数据库或 MQ。
+>   2. **受权同步代理端点**：KS 后端新增 `/api/v1/resources/{resourceId}/{revisions,diff,outline,context/read,grep,call-graph}` 代理端点，逐请求强制校验 Space RBAC 与 `corpus_id = spaceId`、`source_id = externalSourceId` 隔离边界。
+>   3. **13 工具调查轨迹与双版本历史引用**：`COMPLETED` 事件与 `TaskResultProjection` 新增可选 `toolTraces`（覆盖全部 13 个 KW 原生 Function Calling 工具）与引用级 `isHistorical` / `sourceRevisionId` / `commitSha` 字段，保留 `resourceVersionId` 严格指向 KS 文件版本或为 `null`；目录类问答支持 `statusDetail=ANSWERED` 且 `references=[]`。
+>   4. **废弃路由假设清理**：双方均已统一使用模型原生 Function Calling，无任何遗留 `fixed`/`rule`/`action_id` 策略路由参数。
+>
+> **2026-12-01 历史闭环状态更新**：
 > - **外部集成契约**：已正式升级并签署为 **`kw-external-v1`**（状态 **`CONFIRMED_BOTH`**），规范见 [contracts/knowledgeweaver/kw-external-v1.md](../../contracts/knowledgeweaver/kw-external-v1.md)。
 > - **联合验收结果**：已完成独立 4/4 全绿验收（最新真实业务 E2E 回执 `run_tag = 28ef0dde`：11/11 断言通过、5 类存储清理无残留、DLQ 余量 `0`；KS 后端 Maven 离线 `52/52`；KW Ruff + B08/E2E `20/20`；KW 全量非 Live `469 passed, 8 skipped, 0 failed`）。
 > - **5 项原 B08 外部门禁闭环摘要**：

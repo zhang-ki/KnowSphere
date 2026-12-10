@@ -9,6 +9,9 @@ management:
       probes:
         enabled: true
       show-details: never
+      # Expose component names/statuses only (never details) so component sub-paths such as
+      # /actuator/health/messaging resolve to 200 instead of 404 in prod.
+      show-components: always
 
 logging:
   level:
@@ -16,6 +19,8 @@ logging:
     org.springframework.security: WARN
 
 knowsphere:
+  auth:
+    cookie-secure: ${KNOWSPHERE_AUTH_COOKIE_SECURE:true}
   agent:
     mode: ${KNOWSPHERE_AGENT_MODE:unbound}
     auto-simulate-on-create: false
