@@ -1,21 +1,12 @@
 package com.knowsphere.task;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.knowsphere.inbox.InboxOutcome;
 import com.knowsphere.inbox.InboxReceiptEntity;
 import com.knowsphere.inbox.InboxService;
-import com.knowsphere.knowledgebase.KnowledgeBaseRepository;
 import com.knowsphere.messaging.PlatformMessageEnvelope;
 import com.knowsphere.outbox.OutboxService;
-import com.knowsphere.resource.ResourceEntity;
-import com.knowsphere.resource.ResourceRepository;
-import com.knowsphere.resource.ResourceVersionEntity;
-import com.knowsphere.resource.ResourceVersionRepository;
 import java.time.Instant;
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
@@ -30,18 +21,11 @@ public class TaskLifecycleService {
     public static final String CONSUMER_BROKER_DISPATCH = "platform.outbox.dispatcher";
     public static final String CONSUMER_AGENT_EVENTS = "platform.agent.events";
 
-    private static final TypeReference<List<String>> STRING_LIST_TYPE = new TypeReference<>() {};
-    private static final TypeReference<List<ToolTraceItem>> TOOL_TRACE_LIST_TYPE = new TypeReference<>() {};
-    private static final int MAX_TOOL_TRACES_JSON_LENGTH = 60_000;
     private static final String KW_AGENT_EVENT_PREFIX = "kw-evt:";
 
     private final TaskRepository taskRepository;
     private final TaskEventRepository taskEventRepository;
-    private final TaskResultRepository taskResultRepository;
-    private final ResultReferenceRepository resultReferenceRepository;
-    private final KnowledgeBaseRepository knowledgeBaseRepository;
-    private final ResourceRepository resourceRepository;
-    private final ResourceVersionRepository resourceVersionRepository;
+    private final TaskResultStore resultStore;
     private final OutboxService outboxService;
     private final InboxService inboxService;
     private final TaskSseBroadcaster sseBroadcaster;
@@ -50,11 +34,7 @@ public class TaskLifecycleService {
     public TaskLifecycleService(
             TaskRepository taskRepository,
             TaskEventRepository taskEventRepository,
-            TaskResultRepository taskResultRepository,
-            ResultReferenceRepository resultReferenceRepository,
-            KnowledgeBaseRepository knowledgeBaseRepository,
-            ResourceRepository resourceRepository,
-            ResourceVersionRepository resourceVersionRepository,
+            TaskResultStore resultStore,
             OutboxService outboxService,
             InboxService inboxService,
             TaskSseBroadcaster sseBroadcaster,
@@ -62,11 +42,7 @@ public class TaskLifecycleService {
     ) {
         this.taskRepository = taskRepository;
         this.taskEventRepository = taskEventRepository;
-        this.taskResultRepository = taskResultRepository;
-        this.resultReferenceRepository = resultReferenceRepository;
-        this.knowledgeBaseRepository = knowledgeBaseRepository;
-        this.resourceRepository = resourceRepository;
-        this.resourceVersionRepository = resourceVersionRepository;
+        this.resultStore = resultStore;
         this.outboxService = outboxService;
         this.inboxService = inboxService;
         this.sseBroadcaster = sseBroadcaster;
@@ -138,7 +114,7 @@ public class TaskLifecycleService {
                 task.getExecutionMode(),
                 effectiveTime
         );
-        String payloadJson = writeJson(payload);
+        String payloadJson = TaskJson.write(objectMapper, payload);
         TaskEventEntity eventEntity = new TaskEventEntity(
                 UUID.randomUUID(),
                 taskId,
@@ -240,7 +216,7 @@ public class TaskLifecycleService {
                 task.getExecutionMode(),
                 effectiveTime
         );
-        String payloadJson = writeJson(payload);
+        String payloadJson = TaskJson.write(objectMapper, payload);
         TaskEventEntity eventEntity = new TaskEventEntity(
                 UUID.randomUUID(),
                 taskId,
@@ -336,7 +312,7 @@ public class TaskLifecycleService {
                 task.getExecutionMode(),
                 effectiveTime
         );
-        String payloadJson = writeJson(payload);
+        String payloadJson = TaskJson.write(objectMapper, payload);
 
         TaskEventEntity eventEntity = new TaskEventEntity(
                 UUID.randomUUID(),
@@ -414,7 +390,7 @@ public class TaskLifecycleService {
         }
 
         TaskStatus previousStatus = task.getStatus();
-        TaskResultProjection projection = persistResultProjection(task, resultDraft, effectiveTime);
+        TaskResultProjection projection = resultStore.persistResultProjection(task, resultDraft, effectiveTime);
 
         task.markSucceeded(effectiveTime);
         taskRepository.saveAndFlush(task);
@@ -428,7 +404,7 @@ public class TaskLifecycleService {
                 projection,
                 effectiveTime
         );
-        String payloadJson = writeJson(payload);
+        String payloadJson = TaskJson.write(objectMapper, payload);
 
         TaskEventEntity eventEntity = new TaskEventEntity(
                 UUID.randomUUID(),
@@ -526,7 +502,7 @@ public class TaskLifecycleService {
                 errorSummary,
                 effectiveTime
         );
-        String payloadJson = writeJson(payload);
+        String payloadJson = TaskJson.write(objectMapper, payload);
 
         TaskEventEntity eventEntity = new TaskEventEntity(
                 UUID.randomUUID(),
@@ -561,191 +537,6 @@ public class TaskLifecycleService {
         return new TaskTransitionOutcome(InboxOutcome.PROCESSED, task.getStatus(), eventId);
     }
 
-    private TaskResultProjection persistResultProjection(
-            TaskEntity task,
-            TaskResultDraft draft,
-            Instant defaultTime
-    ) {
-        UUID resultId = draft.id() != null ? draft.id() : UUID.randomUUID();
-        Instant resultTime = draft.createdAt() != null ? draft.createdAt() : defaultTime;
-        List<String> unanswered = draft.unansweredItems() == null ? List.of() : List.copyOf(draft.unansweredItems());
-        String unansweredJson = writeJson(unanswered);
-        List<ToolTraceItem> toolTraces = draft.toolTraces() == null ? null : List.copyOf(draft.toolTraces());
-        String toolTracesJson = serializeToolTracesSafely(toolTraces);
-        ExecutionMode effectiveExecutionMode = draft.executionMode() != null
-                ? draft.executionMode()
-                : task.getExecutionMode();
-        String storageRef = draft.storageRef() != null
-                ? draft.storageRef()
-                : (draft.isMockResult() || effectiveExecutionMode == ExecutionMode.FAKE_AGENT_MOCK
-                        ? "proj_mock_" + resultId
-                        : null);
-
-        TaskResultEntity resultEntity = new TaskResultEntity(
-                resultId,
-                task.getId(),
-                task.getSpaceId(),
-                draft.resultType(),
-                draft.title(),
-                draft.summary(),
-                draft.statusDetail(),
-                unansweredJson,
-                storageRef,
-                effectiveExecutionMode,
-                draft.isMockResult(),
-                draft.agentContractVersion() != null ? draft.agentContractVersion() : "NONE/TBD",
-                resultTime,
-                toolTracesJson
-        );
-        taskResultRepository.saveAndFlush(resultEntity);
-
-        List<ResultReferenceItem> refItems = new ArrayList<>();
-        List<ResultReferenceDraft> refDrafts = draft.references() == null ? List.of() : draft.references();
-        int ordinal = 0;
-        for (ResultReferenceDraft refDraft : refDrafts) {
-            validateReferenceInSpace(task.getSpaceId(), refDraft);
-            UUID refId = refDraft.id() != null ? refDraft.id() : UUID.randomUUID();
-            ResultReferenceEntity refEntity = new ResultReferenceEntity(
-                    refId,
-                    resultId,
-                    task.getId(),
-                    task.getSpaceId(),
-                    ordinal++,
-                    refDraft.referenceType(),
-                    refDraft.knowledgeBaseId(),
-                    refDraft.resourceId(),
-                    refDraft.resourceVersionId(),
-                    refDraft.displayLabel(),
-                    refDraft.excerptSummary(),
-                    refDraft.locatorHint(),
-                    refDraft.opaqueRef(),
-                    true,
-                    refDraft.isHistorical(),
-                    truncateOptional(refDraft.sourceRevisionId(), 128),
-                    truncateOptional(refDraft.commitSha(), 64),
-                    resultTime
-            );
-            resultReferenceRepository.saveAndFlush(refEntity);
-            refItems.add(ResultReferenceItem.from(refEntity));
-        }
-
-        return new TaskResultProjection(
-                resultId,
-                resultEntity.getResultType(),
-                resultEntity.getTitle(),
-                resultEntity.getSummary(),
-                resultEntity.getStatusDetail(),
-                unanswered,
-                refItems,
-                resultEntity.getStorageRef(),
-                resultEntity.getCreatedAt(),
-                toolTraces
-        );
-    }
-
-    private void validateReferenceInSpace(UUID spaceId, ResultReferenceDraft refDraft) {
-        if (refDraft.knowledgeBaseId() != null) {
-            knowledgeBaseRepository.findByIdAndSpaceId(refDraft.knowledgeBaseId(), spaceId)
-                    .orElseThrow(() -> new IllegalArgumentException(
-                            "Result reference knowledgeBaseId does not belong to task spaceId"));
-        }
-        if (refDraft.resourceId() != null) {
-            ResourceEntity res = resourceRepository.findById(refDraft.resourceId())
-                    .orElseThrow(() -> new IllegalArgumentException(
-                            "Result reference resourceId does not exist"));
-            if (!res.getSpaceId().equals(spaceId)) {
-                throw new IllegalArgumentException("Result reference resourceId does not belong to task spaceId");
-            }
-            if (refDraft.knowledgeBaseId() != null && !res.getKnowledgeBaseId().equals(refDraft.knowledgeBaseId())) {
-                throw new IllegalArgumentException("Result reference resourceId does not belong to knowledgeBaseId");
-            }
-            if (refDraft.resourceVersionId() != null) {
-                ResourceVersionEntity ver = resourceVersionRepository.findById(refDraft.resourceVersionId())
-                        .orElseThrow(() -> new IllegalArgumentException("Result reference resourceVersionId does not exist"));
-                if (!ver.getResourceId().equals(res.getId())) {
-                    throw new IllegalArgumentException("Result reference resourceVersionId does not belong to resourceId");
-                }
-            }
-        } else if (refDraft.resourceVersionId() != null) {
-            throw new IllegalArgumentException("resourceVersionId cannot be set without resourceId");
-        }
-    }
-
-    @Transactional(readOnly = true)
-    public TaskResultProjection loadResultProjection(TaskResultEntity resultEntity, List<ResultReferenceEntity> refs) {
-        if (resultEntity == null) {
-            return null;
-        }
-        List<String> unanswered;
-        try {
-            unanswered = objectMapper.readValue(resultEntity.getUnansweredItemsJson(), STRING_LIST_TYPE);
-        } catch (JsonProcessingException ex) {
-            throw new IllegalStateException("Failed to deserialize unanswered items", ex);
-        }
-        List<ResultReferenceItem> items = refs == null
-                ? List.of()
-                : refs.stream().map(ResultReferenceItem::from).toList();
-        List<ToolTraceItem> toolTraces = deserializeToolTraces(resultEntity.getToolTracesJson());
-        return new TaskResultProjection(
-                resultEntity.getId(),
-                resultEntity.getResultType(),
-                resultEntity.getTitle(),
-                resultEntity.getSummary(),
-                resultEntity.getStatusDetail(),
-                unanswered,
-                items,
-                resultEntity.getStorageRef(),
-                resultEntity.getCreatedAt(),
-                toolTraces
-        );
-    }
-
-    private String serializeToolTracesSafely(List<ToolTraceItem> traces) {
-        if (traces == null) {
-            return null;
-        }
-        String serialized = writeJson(traces);
-        if (serialized.length() <= MAX_TOOL_TRACES_JSON_LENGTH) {
-            return serialized;
-        }
-        List<ToolTraceItem> compacted = traces.stream()
-                .map(t -> new ToolTraceItem(
-                        t.step(),
-                        t.turn(),
-                        t.toolName(),
-                        null,
-                        t.hitCount(),
-                        t.offeredEvidenceIds() == null ? null
-                                : t.offeredEvidenceIds().stream().limit(20).toList(),
-                        t.newEvidenceCount(),
-                        t.elapsedMs(),
-                        t.errorCode(),
-                        t.stopReason()
-                ))
-                .toList();
-        String compactJson = writeJson(compacted);
-        return compactJson.length() <= MAX_TOOL_TRACES_JSON_LENGTH ? compactJson : "[]";
-    }
-
-    private List<ToolTraceItem> deserializeToolTraces(String json) {
-        if (json == null || json.isBlank()) {
-            return null;
-        }
-        try {
-            return objectMapper.readValue(json, TOOL_TRACE_LIST_TYPE);
-        } catch (JsonProcessingException ex) {
-            return List.of();
-        }
-    }
-
-    private static String truncateOptional(String value, int maxLen) {
-        if (value == null || value.isBlank()) {
-            return null;
-        }
-        String trimmed = value.trim();
-        return trimmed.length() <= maxLen ? trimmed : trimmed.substring(0, maxLen);
-    }
-
     private String findLatestEventId(UUID taskId) {
         return taskEventRepository.findFirstByTaskIdOrderByEventSeqDesc(taskId)
                 .map(TaskEventEntity::getEventId)
@@ -762,14 +553,6 @@ public class TaskLifecycleService {
             });
         } else {
             sseBroadcaster.publish(taskId, eventId, sseEventType, payloadJson, terminal);
-        }
-    }
-
-    private String writeJson(Object value) {
-        try {
-            return objectMapper.writeValueAsString(value);
-        } catch (JsonProcessingException ex) {
-            throw new IllegalStateException("Failed to serialize task event payload", ex);
         }
     }
 }

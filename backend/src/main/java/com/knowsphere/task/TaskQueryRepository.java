@@ -24,20 +24,20 @@ public class TaskQueryRepository {
     private final EntityManager entityManager;
     private final TaskResultRepository taskResultRepository;
     private final ResultReferenceRepository resultReferenceRepository;
-    private final TaskLifecycleService taskLifecycleService;
+    private final TaskResultStore resultStore;
     private final ObjectMapper objectMapper;
 
     public TaskQueryRepository(
             EntityManager entityManager,
             TaskResultRepository taskResultRepository,
             ResultReferenceRepository resultReferenceRepository,
-            TaskLifecycleService taskLifecycleService,
+            TaskResultStore resultStore,
             ObjectMapper objectMapper
     ) {
         this.entityManager = entityManager;
         this.taskResultRepository = taskResultRepository;
         this.resultReferenceRepository = resultReferenceRepository;
-        this.taskLifecycleService = taskLifecycleService;
+        this.resultStore = resultStore;
         this.objectMapper = objectMapper;
     }
 
@@ -135,7 +135,7 @@ public class TaskQueryRepository {
                 task.getInputQuestion(),
                 focusHints.isEmpty() ? null : focusHints
         );
-        TaskResultProjection resultProjection = taskLifecycleService.loadResultProjection(resultEntity, refs);
+        TaskResultProjection resultProjection = resultStore.loadResultProjection(resultEntity, refs);
         TaskErrorSummary errorSummary = task.getErrorCode() == null
                 ? null
                 : new TaskErrorSummary(

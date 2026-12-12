@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import {
   generateIdempotencyKey,
@@ -6,19 +6,13 @@ import {
   PlatformApiError,
   toPlatformApiError,
 } from '../api/errors';
-import type { Space, SpaceListResponse, SpaceStatus, SpaceType } from '../api/types';
+import type { Space, SpaceStatus, SpaceType } from '../api/types';
 import { Pagination } from '../components/Pagination';
 import { RoleBadge, SpaceTypeBadge, StatusBadge } from '../components/RoleBadge';
 import { EmptyState, ErrorAlert, LoadingSkeleton } from '../components/StatusFeedback';
 import { canManageSpaceMembers, useAppContext } from '../context/AppContext';
+import { useKeyedQuery } from '../hooks/useKeyedQuery';
 import styles from './Pages.module.css';
-
-interface SpacesQueryState {
-  key: string;
-  status: 'loading' | 'ready' | 'error';
-  data: SpaceListResponse | null;
-  error: PlatformApiError | null;
-}
 
 export function SpacesPage(): React.ReactElement {
   const { api, persona, actorState, activeSpaceId, selectSpace, refreshActor } = useAppContext();
@@ -66,32 +60,8 @@ export function SpacesPage(): React.ReactElement {
   }, [orgParam, typeParam]);
 
   const requestKey = `${persona}:${typeFilter}:${orgFilter}:${statusFilter}:${page}:${pageSize}:${reloadTick}`;
-  const [listState, setListState] = useState<SpacesQueryState>({
-    key: requestKey,
-    status: 'loading',
-    data: null,
-    error: null,
-  });
-
-  const seqRef = useRef(0);
-  const currentKeyRef = useRef(requestKey);
-  currentKeyRef.current = requestKey;
-
-  useEffect(() => {
-    const controller = new AbortController();
-    seqRef.current += 1;
-    const mySeq = seqRef.current;
-    const keySnapshot = requestKey;
-
-    setListState({
-      key: keySnapshot,
-      status: 'loading',
-      data: null,
-      error: null,
-    });
-
-    api
-      .listSpaces(
+  const load = useCallback(
+    (signal: AbortSignal) => api.listSpaces(
         {
           type: typeFilter === 'ALL' ? undefined : typeFilter,
           organizationId: orgFilter || undefined,
@@ -99,38 +69,11 @@ export function SpacesPage(): React.ReactElement {
           page,
           pageSize,
         },
-        controller.signal
-      )
-      .then((res) => {
-        if (controller.signal.aborted || mySeq !== seqRef.current || currentKeyRef.current !== keySnapshot) {
-          return;
-        }
-        setListState({
-          key: keySnapshot,
-          status: 'ready',
-          data: res,
-          error: null,
-        });
-      })
-      .catch((err) => {
-        if (isAbortError(err) || controller.signal.aborted || mySeq !== seqRef.current) {
-          return;
-        }
-        setListState({
-          key: keySnapshot,
-          status: 'error',
-          data: null,
-          error: toPlatformApiError(err),
-        });
-      });
-
-    return () => controller.abort();
-  }, [api, typeFilter, orgFilter, statusFilter, page, pageSize, requestKey]);
-
-  const effectiveState: SpacesQueryState =
-    listState.key === requestKey
-      ? listState
-      : { key: requestKey, status: 'loading', data: null, error: null };
+        signal
+      ),
+    [api, typeFilter, orgFilter, statusFilter, page, pageSize]
+  );
+  const effectiveState = useKeyedQuery(requestKey, load);
 
   const organizations = actorState.data?.organizations ?? [];
   const orgNameMap = new Map(organizations.map((o) => [o.id, o.name]));

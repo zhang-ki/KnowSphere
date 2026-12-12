@@ -1,6 +1,5 @@
 package com.knowsphere.task;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.knowsphere.agent.AgentPort;
 import com.knowsphere.identity.ActorPrincipal;
@@ -56,7 +55,7 @@ public class TaskService {
     private final TaskResultRepository taskResultRepository;
     private final ResultReferenceRepository resultReferenceRepository;
     private final TaskQueryRepository taskQueryRepository;
-    private final TaskLifecycleService taskLifecycleService;
+    private final TaskResultStore resultStore;
     private final TaskSseBroadcaster sseBroadcaster;
     private final SessionRepository sessionRepository;
     private final SessionService sessionService;
@@ -76,7 +75,7 @@ public class TaskService {
             TaskResultRepository taskResultRepository,
             ResultReferenceRepository resultReferenceRepository,
             TaskQueryRepository taskQueryRepository,
-            TaskLifecycleService taskLifecycleService,
+            TaskResultStore resultStore,
             TaskSseBroadcaster sseBroadcaster,
             SessionRepository sessionRepository,
             SessionService sessionService,
@@ -95,7 +94,7 @@ public class TaskService {
         this.taskResultRepository = taskResultRepository;
         this.resultReferenceRepository = resultReferenceRepository;
         this.taskQueryRepository = taskQueryRepository;
-        this.taskLifecycleService = taskLifecycleService;
+        this.resultStore = resultStore;
         this.sseBroadcaster = sseBroadcaster;
         this.sessionRepository = sessionRepository;
         this.sessionService = sessionService;
@@ -264,7 +263,7 @@ public class TaskService {
                 throw ApiException.notFound("结果引用不存在或当前不可见");
             }
         }
-        TaskResultProjection projection = taskLifecycleService.loadResultProjection(resultEntity, refs);
+        TaskResultProjection projection = resultStore.loadResultProjection(resultEntity, refs);
         return TaskResultResponse.from(projection, taskId, resultEntity);
     }
 
@@ -393,7 +392,7 @@ public class TaskService {
                     emitter.send(SseEmitter.event()
                             .id(snapshotFrameId)
                             .name("task.snapshot")
-                            .data(writeJson(snapshot)));
+                            .data(TaskJson.write(objectMapper, snapshot)));
 
                     // Replay subsequent durable incremental events (seq > 1)
                     for (TaskEventEntity evt : allEvents) {
@@ -469,8 +468,8 @@ public class TaskService {
         UUID correlationId = UUID.randomUUID();
         ExecutionMode executionMode = agentPort.executionMode();
 
-        String kbIdsJson = writeJson(validated.knowledgeBaseIds());
-        String focusHintsJson = writeJson(validated.focusHints());
+        String kbIdsJson = TaskJson.write(objectMapper, validated.knowledgeBaseIds());
+        String focusHintsJson = TaskJson.write(objectMapper, validated.focusHints());
 
         TaskEntity task = new TaskEntity(
                 taskId,
@@ -519,7 +518,7 @@ public class TaskService {
                 null,
                 now
         );
-        String snapshotJson = writeJson(initialSnapshotPayload);
+        String snapshotJson = TaskJson.write(objectMapper, initialSnapshotPayload);
         TaskEventEntity initialEvent = new TaskEventEntity(
                 UUID.randomUUID(),
                 taskId,
@@ -749,14 +748,6 @@ public class TaskService {
                     "空间处于已归档状态，不允许发起或操作任务",
                     List.of(new ErrorDetail("spaceId", "SPACE_ARCHIVED", "ARCHIVED_SPACE", "空间已归档"))
             );
-        }
-    }
-
-    private String writeJson(Object value) {
-        try {
-            return objectMapper.writeValueAsString(value);
-        } catch (JsonProcessingException ex) {
-            throw new IllegalStateException("Failed to serialize JSON", ex);
         }
     }
 

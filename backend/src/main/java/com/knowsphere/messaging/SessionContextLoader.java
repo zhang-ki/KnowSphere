@@ -23,9 +23,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.regex.Pattern;
 import org.springframework.data.domain.PageRequest;
 
 final class SessionContextLoader {
+    private static final Pattern FIRST_TURN = Pattern.compile(
+            "(?i)首轮|第一轮|第一个问题|最初的问题|\\bfirst\\s+(?:question|turn|round|message)\\b");
     private static final int MAX_SCAN_TASKS = 40;
     private static final TypeReference<List<UUID>> UUID_LIST_TYPE = new TypeReference<>() {};
 
@@ -204,6 +207,32 @@ final class SessionContextLoader {
                 sessionRepository.saveAndFlush(session);
             }
         }
+        if (!scopeChanged && recentDesc.size() < MAX_SCAN_TASKS) {
+            window = anchorFirstQuestion(window, currentTask.getInputQuestion(), validTurns);
+        }
         return new SessionContextResult(window, scopeChanged);
+    }
+
+    // A rolling summary can lose turn order. Anchor only the question, never a past
+    // answer, and leave both the persisted summary and the compression inputs intact.
+    static SessionContextCompactor.ContextWindow anchorFirstQuestion(
+            SessionContextCompactor.ContextWindow window,
+            String question,
+            List<SessionContextCompactor.PriorTurn> turns
+    ) {
+        if (turns.size() <= SessionContextCompactor.RECENT_WINDOW_TURNS
+                || question == null || !FIRST_TURN.matcher(question).find()) {
+            return window;
+        }
+        String first = SessionContextCompactor.truncateTurnText(turns.getFirst().question());
+        if (first.isBlank()) {
+            return window;
+        }
+        List<Map<String, String>> messages = new ArrayList<>();
+        messages.add(Map.of("role", "user", "content", "[First question / 首轮问题] " + first));
+        messages.addAll(window.recentMessages());
+        return new SessionContextCompactor.ContextWindow(
+                window.persistedSummary(), window.effectiveSummary(), List.copyOf(messages),
+                window.turnsToCompress(), window.newlyCoveredUntil(), window.totalCoveredTurns());
     }
 }

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import { Link } from 'react-router';
 import {
   generateIdempotencyKey,
@@ -6,19 +6,12 @@ import {
   PlatformApiError,
   toPlatformApiError,
 } from '../api/errors';
-import type { OrganizationListResponse } from '../api/types';
 import { Pagination } from '../components/Pagination';
 import { StatusBadge } from '../components/RoleBadge';
 import { EmptyState, ErrorAlert, LoadingSkeleton } from '../components/StatusFeedback';
 import { useAppContext } from '../context/AppContext';
+import { useKeyedQuery } from '../hooks/useKeyedQuery';
 import styles from './Pages.module.css';
-
-interface OrgsQueryState {
-  key: string;
-  status: 'loading' | 'ready' | 'error';
-  data: OrganizationListResponse | null;
-  error: PlatformApiError | null;
-}
 
 export function OrganizationsPage(): React.ReactElement {
   const { api, persona, refreshActor } = useAppContext();
@@ -27,62 +20,11 @@ export function OrganizationsPage(): React.ReactElement {
   const [reloadTick, setReloadTick] = useState(0);
 
   const requestKey = `${persona}:${page}:${pageSize}:${reloadTick}`;
-  const [listState, setListState] = useState<OrgsQueryState>({
-    key: requestKey,
-    status: 'loading',
-    data: null,
-    error: null,
-  });
-
-  const seqRef = useRef(0);
-  const currentKeyRef = useRef(requestKey);
-  currentKeyRef.current = requestKey;
-
-  useEffect(() => {
-    const controller = new AbortController();
-    seqRef.current += 1;
-    const mySeq = seqRef.current;
-    const keySnapshot = requestKey;
-
-    setListState({
-      key: keySnapshot,
-      status: 'loading',
-      data: null,
-      error: null,
-    });
-
-    api
-      .listOrganizations({ page, pageSize }, controller.signal)
-      .then((res) => {
-        if (controller.signal.aborted || mySeq !== seqRef.current || currentKeyRef.current !== keySnapshot) {
-          return;
-        }
-        setListState({
-          key: keySnapshot,
-          status: 'ready',
-          data: res,
-          error: null,
-        });
-      })
-      .catch((err) => {
-        if (isAbortError(err) || controller.signal.aborted || mySeq !== seqRef.current) {
-          return;
-        }
-        setListState({
-          key: keySnapshot,
-          status: 'error',
-          data: null,
-          error: toPlatformApiError(err),
-        });
-      });
-
-    return () => controller.abort();
-  }, [api, page, pageSize, requestKey]);
-
-  const effectiveState: OrgsQueryState =
-    listState.key === requestKey
-      ? listState
-      : { key: requestKey, status: 'loading', data: null, error: null };
+  const load = useCallback(
+    (signal: AbortSignal) => api.listOrganizations({ page, pageSize }, signal),
+    [api, page, pageSize]
+  );
+  const effectiveState = useKeyedQuery(requestKey, load);
 
   const [orgName, setOrgName] = useState('');
   const [orgSlug, setOrgSlug] = useState('');
