@@ -34,6 +34,12 @@ public record PlatformMessageEnvelope(
                 m.getPayloadRef(), m.getOpaquePayloadJson(), m.getCreatedAt());
     }
 
+    PlatformMessageEnvelope forKnowledgeWeaver(String payloadJson) {
+        return new PlatformMessageEnvelope(
+                schemaVersion, CONTRACT_STATUS_CONFIRMED_BOTH, messageId, outboxMessageId,
+                taskId, spaceId, logicalType, traceId, correlationId, payloadRef, payloadJson, createdAt);
+    }
+
     public static String messageIdFor(UUID outboxMessageId) {
         return "outbox:" + outboxMessageId;
     }

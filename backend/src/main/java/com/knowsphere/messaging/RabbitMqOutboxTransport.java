@@ -6,20 +6,12 @@ import com.knowsphere.resource.AgentSyncStatus;
 import com.knowsphere.resource.ResourceEntity;
 import com.knowsphere.resource.ResourceRepository;
 import com.knowsphere.resource.ResourceStatus;
-import com.knowsphere.session.SessionEntity;
 import com.knowsphere.session.SessionRepository;
-import com.knowsphere.task.ResultReferenceEntity;
 import com.knowsphere.task.ResultReferenceRepository;
-import com.knowsphere.task.ResultStatusDetail;
 import com.knowsphere.task.TaskEntity;
 import com.knowsphere.task.TaskRepository;
-import com.knowsphere.task.TaskResultEntity;
 import com.knowsphere.task.TaskResultRepository;
-import com.knowsphere.task.TaskStatus;
 import java.nio.charset.StandardCharsets;
-import java.time.Instant;
-import java.util.ArrayList;
-import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -33,14 +25,12 @@ import org.springframework.amqp.core.MessageDeliveryMode;
 import org.springframework.amqp.core.MessageProperties;
 import org.springframework.amqp.rabbit.connection.CorrelationData;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
-import org.springframework.data.domain.PageRequest;
 
 /**
  * RabbitMQ implementation of {@link OutboxTransportPort} using publisher confirms.
  */
 public class RabbitMqOutboxTransport implements OutboxTransportPort {
 
-    private static final int MAX_SCAN_TASKS = 40;
     private static final Set<String> RESOURCE_SYNC_LOGICAL_TYPES = Set.of(
             "RESOURCE_UPLOADED",
             "RESOURCE_DELETED",
@@ -63,11 +53,8 @@ public class RabbitMqOutboxTransport implements OutboxTransportPort {
     private final RabbitTemplate rabbitTemplate;
     private final ObjectMapper objectMapper;
     private final TaskRepository taskRepository;
-    private final TaskResultRepository taskResultRepository;
-    private final SessionRepository sessionRepository;
-    private final SessionContextSummaryService sessionContextSummaryService;
     private final ResourceRepository resourceRepository;
-    private final ResultReferenceRepository resultReferenceRepository;
+    private final SessionContextLoader contextLoader;
 
     public RabbitMqOutboxTransport(
             KnowSphereMessagingProperties props,
@@ -145,11 +132,10 @@ public class RabbitMqOutboxTransport implements OutboxTransportPort {
         this.rabbitTemplate = rabbitTemplate;
         this.objectMapper = objectMapper;
         this.taskRepository = taskRepository;
-        this.taskResultRepository = taskResultRepository;
-        this.sessionRepository = sessionRepository;
-        this.sessionContextSummaryService = sessionContextSummaryService;
         this.resourceRepository = resourceRepository;
-        this.resultReferenceRepository = resultReferenceRepository;
+        this.contextLoader = new SessionContextLoader(
+                objectMapper, taskRepository, taskResultRepository, sessionRepository,
+                sessionContextSummaryService, resourceRepository, resultReferenceRepository);
         if (this.rabbitTemplate != null) {
             this.rabbitTemplate.setMandatory(true);
         }
@@ -198,6 +184,9 @@ public class RabbitMqOutboxTransport implements OutboxTransportPort {
             return PublishResult.of(PublishResult.Outcome.NACK, confirm.getReason());
         } catch (ScopeResolutionException ex) {
             return PublishResult.of(PublishResult.Outcome.NACK, "SCOPE_RESOLUTION_FAILED: " + ex.getMessage());
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            return PublishResult.of(PublishResult.Outcome.NACK, "Publisher confirmation interrupted");
         } catch (java.util.concurrent.TimeoutException ex) {
             return PublishResult.of(PublishResult.Outcome.TIMEOUT, ex.getMessage());
         } catch (Exception ex) {
@@ -220,20 +209,7 @@ public class RabbitMqOutboxTransport implements OutboxTransportPort {
         if (taskRepository == null
                 || envelope.taskId() == null
                 || (envelope.logicalType() != null && RESOURCE_SYNC_LOGICAL_TYPES.contains(envelope.logicalType()))) {
-            return new PlatformMessageEnvelope(
-                    envelope.schemaVersion(),
-                    PlatformMessageEnvelope.CONTRACT_STATUS_CONFIRMED_BOTH,
-                    envelope.messageId(),
-                    envelope.outboxMessageId(),
-                    envelope.taskId(),
-                    envelope.spaceId(),
-                    envelope.logicalType(),
-                    envelope.traceId(),
-                    envelope.correlationId(),
-                    envelope.payloadRef(),
-                    envelope.opaquePayloadJson(),
-                    envelope.createdAt()
-            );
+            return envelope.forKnowledgeWeaver(envelope.opaquePayloadJson());
         }
         TaskEntity task;
         try {
@@ -245,20 +221,7 @@ public class RabbitMqOutboxTransport implements OutboxTransportPort {
             if (requiresActiveResourceScope(envelope.opaquePayloadJson())) {
                 throw new ScopeResolutionException("Task " + envelope.taskId() + " not found for active scope resolution");
             }
-            return new PlatformMessageEnvelope(
-                    envelope.schemaVersion(),
-                    PlatformMessageEnvelope.CONTRACT_STATUS_CONFIRMED_BOTH,
-                    envelope.messageId(),
-                    envelope.outboxMessageId(),
-                    envelope.taskId(),
-                    envelope.spaceId(),
-                    envelope.logicalType(),
-                    envelope.traceId(),
-                    envelope.correlationId(),
-                    envelope.payloadRef(),
-                    envelope.opaquePayloadJson(),
-                    envelope.createdAt()
-            );
+            return envelope.forKnowledgeWeaver(envelope.opaquePayloadJson());
         }
 
         Map<String, Object> payload = new LinkedHashMap<>();
@@ -285,7 +248,7 @@ public class RabbitMqOutboxTransport implements OutboxTransportPort {
         if (task.getSessionId() != null) {
             payload.put("sessionId", task.getSessionId().toString());
             try {
-                SessionContextResult ctxResult = loadSessionContextWindow(task, currentActiveResourceIds);
+                var ctxResult = contextLoader.load(task, currentActiveResourceIds);
                 SessionContextCompactor.ContextWindow window = ctxResult.window();
                 if (ctxResult.scopeChanged()) {
                     payload.put("scopeChanged", true);
@@ -313,20 +276,7 @@ public class RabbitMqOutboxTransport implements OutboxTransportPort {
             }
         }
         try {
-            return new PlatformMessageEnvelope(
-                    envelope.schemaVersion(),
-                    PlatformMessageEnvelope.CONTRACT_STATUS_CONFIRMED_BOTH,
-                    envelope.messageId(),
-                    envelope.outboxMessageId(),
-                    envelope.taskId(),
-                    envelope.spaceId(),
-                    envelope.logicalType(),
-                    envelope.traceId(),
-                    envelope.correlationId(),
-                    envelope.payloadRef(),
-                    objectMapper.writeValueAsString(payload),
-                    envelope.createdAt()
-            );
+            return envelope.forKnowledgeWeaver(objectMapper.writeValueAsString(payload));
         } catch (Exception ex) {
             throw new ScopeResolutionException("Failed to serialize enriched task envelope", ex);
         }
@@ -341,153 +291,6 @@ public class RabbitMqOutboxTransport implements OutboxTransportPort {
         } catch (Exception ignored) {
             return false;
         }
-    }
-
-    private record SessionContextResult(
-            SessionContextCompactor.ContextWindow window,
-            boolean scopeChanged
-    ) {
-    }
-
-    private Set<UUID> parseKbIdSet(String kbIdsJson) {
-        if (kbIdsJson == null || kbIdsJson.isBlank()) {
-            return Set.of();
-        }
-        try {
-            List<UUID> list = objectMapper.readValue(kbIdsJson, UUID_LIST_TYPE);
-            return list == null ? Set.of() : new LinkedHashSet<>(list);
-        } catch (Exception ignored) {
-            return Set.of();
-        }
-    }
-
-    private SessionContextResult loadSessionContextWindow(
-            TaskEntity currentTask,
-            Set<UUID> currentActiveResourceIds
-    ) {
-        if (taskRepository == null
-                || taskResultRepository == null
-                || currentTask.getSessionId() == null
-                || currentTask.getSpaceId() == null
-                || currentTask.getCreatedAt() == null) {
-            return new SessionContextResult(
-                    new SessionContextCompactor.ContextWindow("", "", List.of(), List.of(), null, 0),
-                    false
-            );
-        }
-        SessionEntity session = sessionRepository != null
-                ? sessionRepository.findById(currentTask.getSessionId()).orElse(null)
-                : null;
-        String existingSummary = session != null ? session.getContextSummary() : null;
-        Instant existingCoveredUntil = session != null ? session.getSummaryCoveredUntil() : null;
-        int existingCoveredTurns = session != null ? session.getSummaryCoveredTurns() : 0;
-
-        List<TaskEntity> recentDesc = taskRepository.findRecentSessionTasksByStatus(
-                currentTask.getSpaceId(),
-                currentTask.getSessionId(),
-                TaskStatus.SUCCEEDED,
-                currentTask.getId(),
-                currentTask.getCreatedAt(),
-                PageRequest.of(0, MAX_SCAN_TASKS)
-        );
-        if (recentDesc == null || recentDesc.isEmpty()) {
-            String clean = SessionContextCompactor.normalizeSummary(existingSummary);
-            return new SessionContextResult(
-                    new SessionContextCompactor.ContextWindow(
-                            clean, clean, List.of(), List.of(), existingCoveredUntil, existingCoveredTurns),
-                    !clean.isBlank()
-            );
-        }
-        Set<UUID> currentKbSet = parseKbIdSet(currentTask.getKnowledgeBaseIdsJson());
-        boolean scopeChanged = recentDesc.size() >= MAX_SCAN_TASKS
-                && existingSummary != null
-                && !existingSummary.isBlank();
-
-        List<TaskEntity> chronological = new ArrayList<>(recentDesc);
-        Collections.reverse(chronological);
-        List<SessionContextCompactor.PriorTurn> validTurns = new ArrayList<>();
-        List<UUID> validPriorTaskIds = new ArrayList<>();
-        for (TaskEntity prior : chronological) {
-            TaskResultEntity result = taskResultRepository.findByTaskId(prior.getId()).orElse(null);
-            if (result != null && result.getStatusDetail() == ResultStatusDetail.INSUFFICIENT) {
-                continue;
-            }
-            if (!scopeChanged && !currentKbSet.isEmpty()) {
-                Set<UUID> priorKbSet = parseKbIdSet(prior.getKnowledgeBaseIdsJson());
-                if (!priorKbSet.isEmpty() && !currentKbSet.containsAll(priorKbSet)) {
-                    scopeChanged = true;
-                }
-            }
-            validPriorTaskIds.add(prior.getId());
-            validTurns.add(new SessionContextCompactor.PriorTurn(
-                    prior.getCreatedAt(),
-                    prior.getInputQuestion(),
-                    result != null ? result.getSummary() : ""
-            ));
-        }
-
-        // Detect resource-level scope narrowing (e.g., archiving or deleting a previously cited
-        // resource within the same knowledge base) so KW runs strict memory-stripped verification.
-        if (!scopeChanged && currentActiveResourceIds != null) {
-            if (resultReferenceRepository != null && !validPriorTaskIds.isEmpty()) {
-                List<ResultReferenceEntity> priorRefs =
-                        resultReferenceRepository.findByTaskIdInOrderByTaskIdAscOrdinalAsc(validPriorTaskIds);
-                if (priorRefs != null) {
-                    for (ResultReferenceEntity ref : priorRefs) {
-                        if (ref.getResourceId() != null && !currentActiveResourceIds.contains(ref.getResourceId())) {
-                            scopeChanged = true;
-                            break;
-                        }
-                    }
-                }
-            }
-            if (!scopeChanged
-                    && resourceRepository != null
-                    && !currentKbSet.isEmpty()
-                    && (existingSummary != null && !existingSummary.isBlank()
-                            || resultReferenceRepository == null)) {
-                boolean hasInactiveResources = resourceRepository.existsBySpaceIdAndKnowledgeBaseIdInAndStatusIn(
-                        currentTask.getSpaceId(),
-                        currentKbSet,
-                        List.of(ResourceStatus.ARCHIVED, ResourceStatus.DELETED)
-                );
-                if (hasInactiveResources) {
-                    scopeChanged = true;
-                }
-            }
-        }
-
-        SessionContextCompactor.ContextWindow window = SessionContextCompactor.buildWindow(
-                validTurns,
-                existingSummary,
-                existingCoveredUntil,
-                existingCoveredTurns
-        );
-
-        // Persist deterministic fallback summary immediately in an isolated REQUIRES_NEW transaction
-        // when older turns spill out of the verbatim window, so long sessions stay bounded even if KW
-        // LLM summarization is offline or skipped.
-        if (session != null && !window.turnsToCompress().isEmpty()) {
-            Instant now = Instant.now();
-            if (sessionContextSummaryService != null) {
-                sessionContextSummaryService.persistSummary(
-                        session.getId(),
-                        window.effectiveSummary(),
-                        window.newlyCoveredUntil(),
-                        window.totalCoveredTurns(),
-                        now
-                );
-            } else {
-                session.updateContextSummary(
-                        window.effectiveSummary(),
-                        window.newlyCoveredUntil(),
-                        window.totalCoveredTurns(),
-                        now
-                );
-                sessionRepository.saveAndFlush(session);
-            }
-        }
-        return new SessionContextResult(window, scopeChanged);
     }
 
     private Set<UUID> enrichMappedKwSources(TaskEntity task, Map<String, Object> payload) {
@@ -521,7 +324,6 @@ public class RabbitMqOutboxTransport implements OutboxTransportPort {
                     "Database lookup failed while resolving active resources for task " + task.getId(), ex);
         }
         Set<UUID> activeResourceUuidSet = new LinkedHashSet<>();
-        Set<String> activeResourceIds = new LinkedHashSet<>();
         Set<String> kwSourceIds = new LinkedHashSet<>();
         Map<String, Map<String, Object>> metaByKwId = new LinkedHashMap<>();
         if (activeResources != null) {
@@ -530,7 +332,6 @@ public class RabbitMqOutboxTransport implements OutboxTransportPort {
                     continue;
                 }
                 activeResourceUuidSet.add(res.getId());
-                activeResourceIds.add(res.getId().toString());
                 String kwId = res.getExternalSourceId();
                 if (kwId == null || kwId.isBlank()) {
                     continue;
@@ -546,8 +347,8 @@ public class RabbitMqOutboxTransport implements OutboxTransportPort {
         }
         // Always emit authoritative activeResourceIds & kwSourceIds (including empty arrays) so
         // KnowledgeWeaver never merges archived or deleted resources back from its local source map.
-        payload.put("activeResourceIds", new ArrayList<>(activeResourceIds));
-        payload.put("kwSourceIds", new ArrayList<>(kwSourceIds));
+        payload.put("activeResourceIds", activeResourceUuidSet);
+        payload.put("kwSourceIds", kwSourceIds);
         if (!metaByKwId.isEmpty()) {
             payload.put("sourceMetadataByKwId", metaByKwId);
         }

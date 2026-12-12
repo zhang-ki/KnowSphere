@@ -3,7 +3,6 @@ package com.knowsphere.knowledgeweaver;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.knowsphere.agent.AgentPort;
 import com.knowsphere.identity.ActorPrincipal;
 import com.knowsphere.knowledgebase.KnowledgeBaseEntity;
 import com.knowsphere.knowledgebase.KnowledgeBaseRepository;
@@ -31,12 +30,11 @@ import com.knowsphere.knowledgeweaver.ResourceEvolutionDtos.SemanticChangeSummar
 import com.knowsphere.knowledgeweaver.ResourceEvolutionDtos.SourceRevisionItem;
 import com.knowsphere.knowledgeweaver.ResourceEvolutionDtos.SourceRevisionListResponse;
 import com.knowsphere.knowledgeweaver.ResourceEvolutionDtos.TextDiffHunkItem;
-import com.knowsphere.messaging.OutboxRelayService;
-import com.knowsphere.outbox.OutboxService;
 import com.knowsphere.resource.AgentSyncStatus;
 import com.knowsphere.resource.ResourceEntity;
 import com.knowsphere.resource.ResourceRepository;
 import com.knowsphere.resource.ResourceService;
+import com.knowsphere.resource.ResourceSyncOutbox;
 import com.knowsphere.resource.ResourceStatus;
 import com.knowsphere.resource.ResourceSyncStage;
 import com.knowsphere.resource.ResourceSyncStateService;
@@ -46,7 +44,6 @@ import com.knowsphere.shared.AuditService;
 import com.knowsphere.shared.ErrorCode;
 import com.knowsphere.shared.ErrorDetail;
 import com.knowsphere.space.SpaceAuthorizationService;
-import com.knowsphere.task.ExecutionMode;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -55,11 +52,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /**
  * Authorized KnowSphere proxy & orchestration service for KnowledgeWeaver evolution and
@@ -86,9 +80,7 @@ public class ResourceEvolutionService {
     private final SpaceAuthorizationService spaceAuthorizationService;
     private final KnowledgeWeaverClient kwClient;
     private final AuditService auditService;
-    private final OutboxService outboxService;
-    private final OutboxRelayService outboxRelayService;
-    private final AgentPort agentPort;
+    private final ResourceSyncOutbox syncOutbox;
     private final ObjectMapper objectMapper;
 
     public ResourceEvolutionService(
@@ -100,9 +92,7 @@ public class ResourceEvolutionService {
             SpaceAuthorizationService spaceAuthorizationService,
             KnowledgeWeaverClient kwClient,
             AuditService auditService,
-            ObjectProvider<OutboxService> outboxServiceProvider,
-            ObjectProvider<OutboxRelayService> outboxRelayServiceProvider,
-            ObjectProvider<AgentPort> agentPortProvider,
+            ResourceSyncOutbox syncOutbox,
             ObjectMapper objectMapper
     ) {
         this.resourceRepository = resourceRepository;
@@ -113,9 +103,7 @@ public class ResourceEvolutionService {
         this.spaceAuthorizationService = spaceAuthorizationService;
         this.kwClient = kwClient;
         this.auditService = auditService;
-        this.outboxService = outboxServiceProvider == null ? null : outboxServiceProvider.getIfAvailable();
-        this.outboxRelayService = outboxRelayServiceProvider == null ? null : outboxRelayServiceProvider.getIfAvailable();
-        this.agentPort = agentPortProvider == null ? null : agentPortProvider.getIfAvailable();
+        this.syncOutbox = syncOutbox;
         this.objectMapper = objectMapper;
     }
 
@@ -314,50 +302,10 @@ public class ResourceEvolutionService {
             );
         }
 
-        if (outboxService != null && agentPort != null && agentPort.executionMode() == ExecutionMode.KNOWLEDGEWEAVER) {
-            Map<String, Object> refreshPayload = new LinkedHashMap<>();
-            refreshPayload.put("resourceId", resource.getId().toString());
-            refreshPayload.put("knowledgeBaseId", resource.getKnowledgeBaseId().toString());
-            refreshPayload.put("spaceId", resource.getSpaceId().toString());
-            refreshPayload.put("displayName", resource.getDisplayName());
-            refreshPayload.put("repoUrl", resource.getSourceUri());
-            if (effectiveRefKind != null) {
-                refreshPayload.put("refKind", effectiveRefKind);
-            }
-            if (effectiveRefName != null) {
-                refreshPayload.put("refName", effectiveRefName);
-            }
-            if (resource.getExternalSourceId() != null) {
-                refreshPayload.put("kwSourceId", resource.getExternalSourceId());
-            }
-            refreshPayload.put("isPrivate", Boolean.TRUE.equals(resource.getSourceIsPrivate()));
-            refreshPayload.put("strict", strict);
-            refreshPayload.put("retryFailed", retryFailed);
-
-            outboxService.enqueueInTransaction(
-                    "RESOURCE",
-                    resource.getId(),
-                    resource.getSpaceId(),
-                    "GIT_REPOSITORY_REFRESH",
-                    UUID.randomUUID(),
-                    "",
-                    refreshPayload
-            );
+        if (syncOutbox.enabled()) {
+            syncOutbox.refreshGit(resource, effectiveRefKind, effectiveRefName, strict, retryFailed);
             resource.markSyncPending(resource.getExternalSourceId(), effectiveRefKind, effectiveRefName, now);
             resourceRepository.saveAndFlush(resource);
-
-            if (outboxRelayService != null && TransactionSynchronizationManager.isSynchronizationActive()) {
-                TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-                    @Override
-                    public void afterCommit() {
-                        try {
-                            outboxRelayService.runOnce();
-                        } catch (RuntimeException ignored) {
-                            // Scheduled RelayTicker retries PENDING outbox records automatically.
-                        }
-                    }
-                });
-            }
 
             auditService.record(
                     actor.userId(),

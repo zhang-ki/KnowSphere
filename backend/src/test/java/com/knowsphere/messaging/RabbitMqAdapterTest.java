@@ -233,8 +233,9 @@ class RabbitMqAdapterTest {
                 eq(t3),
                 any()
         )).thenReturn(java.util.List.of(prior2, prior1));
-        when(resultRepo.findByTaskId(priorTask1Id)).thenReturn(java.util.Optional.of(res1));
-        when(resultRepo.findByTaskId(priorTask2Id)).thenReturn(java.util.Optional.of(res2));
+        when(res1.getTaskId()).thenReturn(priorTask1Id);
+        when(res2.getTaskId()).thenReturn(priorTask2Id);
+        when(resultRepo.findByTaskIdIn(any())).thenReturn(java.util.List.of(res2, res1));
 
         RabbitTemplate template = mock(RabbitTemplate.class);
         org.mockito.ArgumentCaptor<Message> messageCaptor = org.mockito.ArgumentCaptor.forClass(Message.class);
@@ -266,13 +267,17 @@ class RabbitMqAdapterTest {
         var opaque = objectMapper.readTree(wire.path("opaquePayloadJson").asText());
         assertEquals(sessionId.toString(), opaque.path("sessionId").asText());
         var history = opaque.path("conversationHistory");
+        verify(resultRepo).findByTaskIdIn(java.util.List.of(priorTask1Id, priorTask2Id));
+        verify(resultRepo, org.mockito.Mockito.never()).findByTaskId(any());
         assertEquals(4, history.size());
         assertEquals("user", history.get(0).path("role").asText());
         assertEquals("这份计网笔记主要讲了什么？", history.get(0).path("content").asText());
         assertEquals("assistant", history.get(1).path("role").asText());
+        assertEquals(res1.getSummary(), history.get(1).path("content").asText());
         assertEquals("user", history.get(2).path("role").asText());
         assertEquals("有哪些必考计算题？", history.get(2).path("content").asText());
         assertEquals("assistant", history.get(3).path("role").asText());
+        assertEquals(res2.getSummary(), history.get(3).path("content").asText());
     }
 
     @Test
@@ -308,6 +313,8 @@ class RabbitMqAdapterTest {
 
         // 6 prior turns (oldest=turn1 .. newest=turn6); repo returns DESC order
         java.util.List<com.knowsphere.task.TaskEntity> descTasks = new java.util.ArrayList<>();
+        var results = new java.util.ArrayList<com.knowsphere.task.TaskResultEntity>();
+        when(resultRepo.findByTaskIdIn(any())).thenReturn(results);
         for (int i = 6; i >= 1; i--) {
             UUID tid = UUID.randomUUID();
             com.knowsphere.task.TaskEntity pt = mock(com.knowsphere.task.TaskEntity.class);
@@ -316,7 +323,8 @@ class RabbitMqAdapterTest {
             when(pt.getInputQuestion()).thenReturn("第" + i + "轮问题");
             com.knowsphere.task.TaskResultEntity res = mock(com.knowsphere.task.TaskResultEntity.class);
             when(res.getSummary()).thenReturn("第" + i + "轮结论");
-            when(resultRepo.findByTaskId(tid)).thenReturn(java.util.Optional.of(res));
+            when(res.getTaskId()).thenReturn(tid);
+            results.add(res);
             descTasks.add(pt);
         }
         when(taskRepo.findRecentSessionTasksByStatus(
@@ -787,7 +795,8 @@ class RabbitMqAdapterTest {
         com.knowsphere.task.TaskResultEntity priorResult = mock(com.knowsphere.task.TaskResultEntity.class);
         when(priorResult.getStatusDetail()).thenReturn(com.knowsphere.task.ResultStatusDetail.ANSWERED);
         when(priorResult.getSummary()).thenReturn("A 库里记录的端口是 9443。");
-        when(resultRepo.findByTaskId(priorTaskId)).thenReturn(java.util.Optional.of(priorResult));
+        when(priorResult.getTaskId()).thenReturn(priorTaskId);
+        when(resultRepo.findByTaskIdIn(any())).thenReturn(java.util.List.of(priorResult));
 
         com.knowsphere.task.TaskEntity currentTask = mock(com.knowsphere.task.TaskEntity.class);
         when(currentTask.getId()).thenReturn(currentTaskId);
@@ -869,7 +878,8 @@ class RabbitMqAdapterTest {
         com.knowsphere.task.TaskResultEntity priorResult = mock(com.knowsphere.task.TaskResultEntity.class);
         when(priorResult.getStatusDetail()).thenReturn(com.knowsphere.task.ResultStatusDetail.ANSWERED);
         when(priorResult.getSummary()).thenReturn("压力截止值为 47 kPa（第 2 页）。");
-        when(resultRepo.findByTaskId(priorTaskId)).thenReturn(java.util.Optional.of(priorResult));
+        when(priorResult.getTaskId()).thenReturn(priorTaskId);
+        when(resultRepo.findByTaskIdIn(any())).thenReturn(java.util.List.of(priorResult));
 
         com.knowsphere.task.ResultReferenceEntity priorPdfRef = mock(com.knowsphere.task.ResultReferenceEntity.class);
         when(priorPdfRef.getResourceId()).thenReturn(archivedPdfId);

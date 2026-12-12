@@ -1,12 +1,9 @@
 package com.knowsphere.resource;
 
-import com.knowsphere.agent.AgentPort;
 import com.knowsphere.identity.ActorPrincipal;
 import com.knowsphere.knowledgebase.KnowledgeBaseEntity;
 import com.knowsphere.knowledgebase.KnowledgeBaseRepository;
 import com.knowsphere.knowledgebase.KnowledgeBaseService;
-import com.knowsphere.messaging.OutboxRelayService;
-import com.knowsphere.outbox.OutboxService;
 import com.knowsphere.shared.ApiException;
 import com.knowsphere.shared.AuditService;
 import com.knowsphere.shared.ErrorDetail;
@@ -19,12 +16,10 @@ import com.knowsphere.storage.ObjectStorageKeyGenerator;
 import com.knowsphere.storage.ObjectStoragePort;
 import com.knowsphere.storage.StoredObjectContent;
 import com.knowsphere.storage.StoredObjectMetadata;
-import com.knowsphere.task.ExecutionMode;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.time.Instant;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -61,9 +56,7 @@ public class ResourceService {
     private final ResourceUploadValidator uploadValidator;
     private final IdempotencyService idempotencyService;
     private final AuditService auditService;
-    private final OutboxService outboxService;
-    private final OutboxRelayService outboxRelayService;
-    private final AgentPort agentPort;
+    private final ResourceSyncOutbox syncOutbox;
     private final PublicWebPageFetcher webPageFetcher;
     private final ResourceSyncStateService resourceSyncStateService;
 
@@ -79,9 +72,7 @@ public class ResourceService {
             ResourceUploadValidator uploadValidator,
             IdempotencyService idempotencyService,
             AuditService auditService,
-            ObjectProvider<OutboxService> outboxServiceProvider,
-            ObjectProvider<OutboxRelayService> outboxRelayServiceProvider,
-            ObjectProvider<AgentPort> agentPortProvider,
+            ResourceSyncOutbox syncOutbox,
             PublicWebPageFetcher webPageFetcher,
             ObjectProvider<ResourceSyncStateService> resourceSyncStateServiceProvider
     ) {
@@ -95,9 +86,7 @@ public class ResourceService {
         this.uploadValidator = uploadValidator;
         this.idempotencyService = idempotencyService;
         this.auditService = auditService;
-        this.outboxService = outboxServiceProvider == null ? null : outboxServiceProvider.getIfAvailable();
-        this.outboxRelayService = outboxRelayServiceProvider == null ? null : outboxRelayServiceProvider.getIfAvailable();
-        this.agentPort = agentPortProvider == null ? null : agentPortProvider.getIfAvailable();
+        this.syncOutbox = syncOutbox;
         this.webPageFetcher = webPageFetcher;
         this.resourceSyncStateService = resourceSyncStateServiceProvider == null
                 ? null
@@ -233,7 +222,7 @@ public class ResourceService {
             String idempotencyKey
     ) {
         knowledgeBaseService.requireResourceWritableKnowledgeBase(knowledgeBaseId, actor.userId());
-        if (!isKnowledgeWeaverMode() || outboxService == null) {
+        if (!syncOutbox.enabled()) {
             throw ApiException.invalidState("网页正文导入需要启用知识索引服务。你仍可以仅保存链接。");
         }
         String url;
@@ -414,7 +403,7 @@ public class ResourceService {
                 )
         );
 
-        enqueueExternalResourceDeleteIfEnabled(lockedResource);
+        syncOutbox.delete(lockedResource);
 
         ResourceVersionEntity latestVersion = lockedResource.getLatestVersionId() == null
                 ? null
@@ -548,7 +537,7 @@ public class ResourceService {
 
         Instant now = Instant.now();
         UUID resourceId = UUID.randomUUID();
-        boolean kwGitSync = isKnowledgeWeaverMode() && type == RegisterableResourceType.GIT_REPOSITORY;
+        boolean kwGitSync = syncOutbox.enabled() && type == RegisterableResourceType.GIT_REPOSITORY;
         String registrationMode = kwGitSync
                 ? ResourceEntity.REGISTRATION_MODE_KW_SYNCED
                 : ResourceEntity.REGISTRATION_MODE_METADATA_ONLY;
@@ -597,7 +586,7 @@ public class ResourceService {
         );
 
         if (kwGitSync) {
-            enqueueExternalGitRepositorySyncIfEnabled(kb, entity);
+            syncOutbox.registerGit(entity);
         }
 
         return ResourceResponse.from(entity, null);
@@ -628,7 +617,7 @@ public class ResourceService {
 
         if (isNewResource) {
             UUID newResourceId = UUID.randomUUID();
-            AgentSyncStatus fileSyncStatus = isKnowledgeWeaverMode()
+            AgentSyncStatus fileSyncStatus = syncOutbox.enabled()
                     ? AgentSyncStatus.SYNC_PENDING
                     : AgentSyncStatus.SYNC_PENDING_CONTRACT;
             resource = new ResourceEntity(
@@ -661,7 +650,7 @@ public class ResourceService {
             if (webUrl == null) {
                 requireMutableFileResourceForAppend(resource);
                 requireCompatibleAppendFormat(resource, validated);
-                if (isKnowledgeWeaverMode()) {
+                if (syncOutbox.enabled()) {
                     resource.markSyncPending(resource.getExternalSourceId(), null, null, now);
                 }
             } else {
@@ -678,14 +667,14 @@ public class ResourceService {
                         if (resource.getAgentSyncStatus() == AgentSyncStatus.SYNCED) {
                             return ResourceResponse.from(resource, latest);
                         }
-                        if (isKnowledgeWeaverMode()) {
+                        if (syncOutbox.enabled()) {
                             resource.markSyncPending(resource.getExternalSourceId(), null, null, now);
                             resourceRepository.saveAndFlush(resource);
-                            enqueueExternalResourceSyncIfEnabled(kb, resource, latest);
+                            syncOutbox.upload(resource, latest);
                         }
                         return ResourceResponse.from(resource, latest);
                     }
-                    if (isKnowledgeWeaverMode()) {
+                    if (syncOutbox.enabled()) {
                         resource.markSyncPending(resource.getExternalSourceId(), null, null, now);
                     }
                 }
@@ -758,13 +747,9 @@ public class ResourceService {
                 )
         );
 
-        enqueueExternalResourceSyncIfEnabled(kb, resource, version);
+        syncOutbox.upload(resource, version);
 
         return ResourceResponse.from(resource, version);
-    }
-
-    private boolean isKnowledgeWeaverMode() {
-        return agentPort != null && agentPort.executionMode() == ExecutionMode.KNOWLEDGEWEAVER;
     }
 
     /**
@@ -781,7 +766,7 @@ public class ResourceService {
         if (resource.getType() != ResourceType.FILE || resource.getStatus() != ResourceStatus.STORED) {
             throw ApiException.invalidState("仅活跃状态的已存储文件资源支持发起索引同步。");
         }
-        if (!isKnowledgeWeaverMode() || outboxService == null) {
+        if (!syncOutbox.enabled()) {
             throw ApiException.invalidState("需要启用知识索引服务后才可同步文件索引。");
         }
         if (resource.getAgentSyncStatus() == AgentSyncStatus.SYNC_PENDING) {
@@ -813,128 +798,8 @@ public class ResourceService {
                 )
         );
 
-        enqueueExternalResourceSyncIfEnabled(kb, resource, latestVersion);
+        syncOutbox.upload(resource, latestVersion);
         return latestVersion;
-    }
-
-    private void enqueueExternalResourceSyncIfEnabled(
-            KnowledgeBaseEntity kb,
-            ResourceEntity resource,
-            ResourceVersionEntity version
-    ) {
-        if (outboxService == null || !isKnowledgeWeaverMode()) {
-            return;
-        }
-        String payloadRef = "/api/v1/internal/spaces/" + kb.getSpaceId()
-                + "/resources/" + resource.getId()
-                + "/versions/" + version.getId()
-                + "/content";
-        Map<String, Object> syncPayload = new LinkedHashMap<>();
-        syncPayload.put("resourceId", resource.getId().toString());
-        syncPayload.put("versionId", version.getId().toString());
-        if (resource.isImportedWebPage()) {
-            syncPayload.put("resourceType", ResourceType.WEB_PAGE.name());
-        }
-        syncPayload.put("versionNo", version.getVersionNo());
-        syncPayload.put("knowledgeBaseId", kb.getId().toString());
-        syncPayload.put("spaceId", kb.getSpaceId().toString());
-        syncPayload.put("displayName", resource.getDisplayName());
-        syncPayload.put("fileName", version.getFileName());
-        syncPayload.put("mediaType", version.getMediaType());
-        syncPayload.put("sizeBytes", version.getSizeBytes());
-        syncPayload.put("checksumSha256", version.getChecksumSha256());
-
-        outboxService.enqueueInTransaction(
-                "RESOURCE",
-                resource.getId(),
-                kb.getSpaceId(),
-                "RESOURCE_UPLOADED",
-                version.getId(),
-                payloadRef,
-                syncPayload
-        );
-        triggerOutboxRelayAfterCommit();
-    }
-
-    private void enqueueExternalGitRepositorySyncIfEnabled(
-            KnowledgeBaseEntity kb,
-            ResourceEntity resource
-    ) {
-        if (outboxService == null || !isKnowledgeWeaverMode()) {
-            return;
-        }
-        Map<String, Object> syncPayload = new LinkedHashMap<>();
-        syncPayload.put("resourceId", resource.getId().toString());
-        syncPayload.put("knowledgeBaseId", kb.getId().toString());
-        syncPayload.put("spaceId", kb.getSpaceId().toString());
-        syncPayload.put("displayName", resource.getDisplayName());
-        syncPayload.put("repoUrl", resource.getSourceUri());
-        if (resource.getSourceRefKind() != null) {
-            syncPayload.put("refKind", resource.getSourceRefKind());
-        } else if (resource.getSourceBranch() != null) {
-            syncPayload.put("refKind", "branch");
-        }
-        String effectiveRefName = resource.getSourceRefName() != null
-                ? resource.getSourceRefName()
-                : (resource.getSourceBranch() != null ? resource.getSourceBranch() : resource.getSourceRevisionHint());
-        if (effectiveRefName != null) {
-            syncPayload.put("refName", effectiveRefName);
-        }
-        syncPayload.put("kind", "python_repo");
-        syncPayload.put("isPrivate", Boolean.TRUE.equals(resource.getSourceIsPrivate()));
-
-        outboxService.enqueueInTransaction(
-                "RESOURCE",
-                resource.getId(),
-                kb.getSpaceId(),
-                "GIT_REPOSITORY_SYNC",
-                UUID.randomUUID(),
-                "",
-                syncPayload
-        );
-        triggerOutboxRelayAfterCommit();
-    }
-
-    private void enqueueExternalResourceDeleteIfEnabled(ResourceEntity resource) {
-        if (outboxService == null
-                || !isKnowledgeWeaverMode()
-                || (!resource.hasVersionedContent() && resource.getType() != ResourceType.GIT_REPOSITORY)) {
-            return;
-        }
-        Map<String, Object> deletePayload = new LinkedHashMap<>();
-        deletePayload.put("resourceId", resource.getId().toString());
-        deletePayload.put("knowledgeBaseId", resource.getKnowledgeBaseId().toString());
-        deletePayload.put("spaceId", resource.getSpaceId().toString());
-        deletePayload.put("displayName", resource.getDisplayName());
-        if (resource.getExternalSourceId() != null && !resource.getExternalSourceId().isBlank()) {
-            deletePayload.put("kwSourceId", resource.getExternalSourceId());
-        }
-
-        outboxService.enqueueInTransaction(
-                "RESOURCE",
-                resource.getId(),
-                resource.getSpaceId(),
-                "RESOURCE_DELETED",
-                UUID.randomUUID(),
-                "",
-                deletePayload
-        );
-        triggerOutboxRelayAfterCommit();
-    }
-
-    private void triggerOutboxRelayAfterCommit() {
-        if (outboxRelayService != null && TransactionSynchronizationManager.isSynchronizationActive()) {
-            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-                @Override
-                public void afterCommit() {
-                    try {
-                        outboxRelayService.runOnce();
-                    } catch (RuntimeException ignored) {
-                        // Scheduled RelayTicker retries PENDING outbox records automatically.
-                    }
-                }
-            });
-        }
     }
 
     private void registerObjectCompensationOnRollback(
