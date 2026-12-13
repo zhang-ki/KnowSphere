@@ -15,6 +15,11 @@ import com.knowsphere.outbox.OutboxMessageEntity;
 import com.knowsphere.outbox.OutboxMessageRepository;
 import com.knowsphere.outbox.OutboxService;
 import com.knowsphere.outbox.OutboxStatus;
+import com.knowsphere.resource.ResourceRepository;
+import com.knowsphere.task.TaskRepository;
+import org.springframework.amqp.core.Message;
+import org.springframework.amqp.rabbit.connection.CorrelationData;
+import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import com.knowsphere.task.ExecutionMode;
 import com.knowsphere.task.ResultStatusDetail;
 import com.knowsphere.task.ResultType;
@@ -77,6 +82,8 @@ class B07MessagingReliabilitySeamTest {
     @Autowired MessagingHealthService healthService;
     @Autowired MessagingHealthIndicator healthIndicator;
     @Autowired OutboxDeadLetterReplayService outboxReplay;
+    @Autowired TaskRepository taskRepository;
+    @Autowired ResourceRepository resourceRepository;
 
     // ---------- fake broker + fake agent harness ----------
     static class FakeBroker implements OutboxTransportPort {
@@ -143,7 +150,10 @@ class B07MessagingReliabilitySeamTest {
     }
 
     private UUID newTask(Harness h) throws Exception {
-        String sub = "oidc|b07-" + UUID.randomUUID();
+        return newTask(h, "oidc|b07-" + UUID.randomUUID());
+    }
+
+    private UUID newTask(Harness h, String sub) throws Exception {
         UUID spaceId = UUID.fromString(objectMapper.readTree(mockMvc.perform(get("/api/v1/me").header("X-Dev-User-Subject", sub))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString()).path("personalSpaceId").asText());
         MvcResult kb = mockMvc.perform(post("/api/v1/spaces/" + spaceId + "/knowledge-bases")
@@ -171,6 +181,59 @@ class B07MessagingReliabilitySeamTest {
     }
 
     // ---------- tests ----------
+
+    @Test
+    void failedScopeLookupKeepsTaskQueuedAndRetrySeesArchive() throws Exception {
+        Harness h = harness();
+        String sub = "oidc|scope-" + UUID.randomUUID();
+        UUID id = newTask(h, sub);
+        var task = taskRepository.findById(id).orElseThrow();
+        String kb = objectMapper.readTree(task.getKnowledgeBaseIdsJson()).get(0).asText();
+        var file = new org.springframework.mock.web.MockMultipartFile(
+                "file", "scope.md", "text/markdown", "temporary scope".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        var created = mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                        .multipart("/api/v1/knowledge-bases/" + kb + "/resources/upload")
+                        .file(file).header("X-Dev-User-Subject", sub))
+                .andExpect(status().isCreated()).andReturn();
+        String resourceId = objectMapper.readTree(created.getResponse().getContentAsString()).get("id").asText();
+        var resources = mock(ResourceRepository.class);
+        when(resources.findBySpaceIdAndKnowledgeBaseIdInAndStatusNotIn(any(), any(), any()))
+                .thenThrow(new org.springframework.dao.QueryTimeoutException("isolated scope timeout"))
+                .thenAnswer(inv -> resourceRepository.findBySpaceIdAndKnowledgeBaseIdInAndStatusNotIn(
+                        inv.getArgument(0), inv.getArgument(1), inv.getArgument(2)));
+        var props = enabledProps();
+        props.setTransport("amqp");
+        props.setExchange("test.scope");
+        props.setRoutingKey("kw.command.task.dispatch");
+        RabbitTemplate template = mock(RabbitTemplate.class);
+        List<Message> wire = new ArrayList<>();
+        org.mockito.Mockito.doAnswer(inv -> {
+            wire.add(inv.getArgument(2));
+            CorrelationData correlation = inv.getArgument(3);
+            correlation.getFuture().complete(new CorrelationData.Confirm(true, null));
+            return null;
+        }).when(template).send(any(String.class), any(String.class), any(Message.class), any(CorrelationData.class));
+        var transport = new RabbitMqOutboxTransport(
+                props, template, objectMapper, taskRepository, null, null, null, resources);
+        var relay = new ScopedRelay(props, transport, repository, outboxService, lifecycle, h.metrics(), h.clock());
+        relay.scope.add(id);
+        relay.runOnce();
+        assertThat(taskStatus(id)).isEqualTo("QUEUED");
+        assertThat(outboxOf(id).getLastError()).contains("SCOPE_RESOLUTION_FAILED");
+        assertThat(wire).isEmpty();
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                        .patch("/api/v1/resources/" + resourceId).header("X-Dev-User-Subject", sub)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"ARCHIVED\"}"))
+                .andExpect(status().isOk());
+        h.clock().advance(Duration.ofSeconds(10));
+        assertThat(relay.runOnce().confirmed()).isEqualTo(1);
+        assertThat(taskStatus(id)).isEqualTo("DISPATCHED");
+        assertThat(wire).hasSize(1);
+        var payload = objectMapper.readTree(objectMapper.readTree(wire.getFirst().getBody())
+                .get("opaquePayloadJson").asText());
+        assertThat(payload.get("activeResourceIds").toString()).isEqualTo("[]");
+        assertThat(payload.get("kwSourceIds").toString()).isEqualTo("[]");
+    }
 
     @Test
     void fullRoundTripAckDispatchesOnlyThenAgentDrivesRunningAndTerminal() throws Exception {

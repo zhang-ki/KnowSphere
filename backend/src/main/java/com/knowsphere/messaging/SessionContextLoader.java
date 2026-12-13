@@ -122,6 +122,7 @@ final class SessionContextLoader {
         Collections.reverse(chronological);
         List<SessionContextCompactor.PriorTurn> validTurns = new ArrayList<>();
         List<UUID> validPriorTaskIds = new ArrayList<>();
+        Set<UUID> firstScope = Set.of();
         List<UUID> taskIds = chronological.stream().map(TaskEntity::getId).toList();
         Map<UUID, TaskResultEntity> results = new LinkedHashMap<>();
         for (TaskResultEntity result : taskResultRepository.findByTaskIdIn(taskIds)) {
@@ -132,8 +133,11 @@ final class SessionContextLoader {
             if (result != null && result.getStatusDetail() == ResultStatusDetail.INSUFFICIENT) {
                 continue;
             }
+            Set<UUID> priorKbSet = parseKbIdSet(prior.getKnowledgeBaseIdsJson());
+            if (validTurns.isEmpty()) {
+                firstScope = priorKbSet;
+            }
             if (!scopeChanged && !currentKbSet.isEmpty()) {
-                Set<UUID> priorKbSet = parseKbIdSet(prior.getKnowledgeBaseIdsJson());
                 if (priorKbSet.isEmpty() || !currentKbSet.containsAll(priorKbSet)) {
                     scopeChanged = true;
                 }
@@ -207,10 +211,27 @@ final class SessionContextLoader {
                 sessionRepository.saveAndFlush(session);
             }
         }
-        if (!scopeChanged && recentDesc.size() < MAX_SCAN_TASKS) {
-            window = anchorFirstQuestion(window, currentTask.getInputQuestion(), validTurns);
+        // A -> B -> A still requires memory-free answer verification. Allow the
+        // question as a search hint only while all first-turn sources are active.
+        if (recentDesc.size() < MAX_SCAN_TASKS) {
+            var anchored = anchorFirstQuestion(window, currentTask.getInputQuestion(), validTurns);
+            if (anchored != window && (!scopeChanged || canRecallFirstQuestion(
+                    firstScope, currentKbSet, validPriorTaskIds.getFirst(), currentActiveResourceIds))) {
+                window = anchored;
+            }
         }
         return new SessionContextResult(window, scopeChanged);
+    }
+
+    private boolean canRecallFirstQuestion(Set<UUID> firstScope, Set<UUID> currentScope,
+            UUID firstTaskId, Set<UUID> activeResources) {
+        if (firstScope.isEmpty() || !firstScope.equals(currentScope) || activeResources == null
+                || activeResources.isEmpty() || resultReferenceRepository == null) {
+            return false;
+        }
+        var refs = resultReferenceRepository.findByTaskIdOrderByOrdinalAsc(firstTaskId);
+        return !refs.isEmpty() && refs.stream().allMatch(ref ->
+                ref.getResourceId() != null && activeResources.contains(ref.getResourceId()));
     }
 
     // A rolling summary can lose turn order. Anchor only the question, never a past
