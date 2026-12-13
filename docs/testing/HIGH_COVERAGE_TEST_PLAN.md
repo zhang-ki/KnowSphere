@@ -80,7 +80,7 @@ docker exec knowsphere-rabbitmq rabbitmqctl list_queues name messages messages_u
 
 | 编号 | 优先级 | 用例名称 | 测试步骤 | 预期结果 | 自动化映射 |
 |---|:---:|---|---|---|---|
-| **TC-01** | P0 | 全栈启动与端口探针 | 执行 `start-all.ps1`，依次探测 `:3000`、`:8080/actuator/health`、`:8000/readyz`、`:8501/_stcore/health`、`:56333/readyz`、`:56338/v1/models`、`:15672` | 6 个容器与 4 类宿主机进程全部就绪，所有探针 `200 OK` | 实机脚本 |
+| **TC-01** | P0 | 全栈启动与端口探针 | 执行 `start-all.ps1`，依次探测 `:3000`、`:8080/actuator/health`、`:8000/readyz`、`:8501/_stcore/health`、`:56333/readyz`、`:18638/v1/models`、`:15672`（向量端口以实际启动配置为准） | 6 个容器与 4 类宿主机进程全部就绪，所有探针 `200 OK` | 实机脚本 |
 | **TC-02** | P0 | 云端路由与本地显存保护 | 校验 KW `/readyz` 与本机端口占用；测试 `/v1/embeddings` 推理 | 启用云端 `deepseek-v4.1-flash` + 13 工具原生 Function Calling；本地 4B 对话端口未拉起；本地向量推理返回 1024 维向量 | 实机脚本 |
 | **TC-03** | P0 | 服务重启恢复与数据持久性 | 重启 `knowsphere-backend` 与 KW 服务后刷新页面并复查历史任务、PDF SHA-256、映射表 | KS 约 10 秒内恢复健康，空间/知识库/映射/任务/校验值零丢失，可立即继续提问 | 实机验证 |
 | **TC-04** | P0 | 双队列隔离与排队阶段展示 | 同空间连续发起长入库/刷新，同时提交一条 `QNA` 问答 | 资源变更走 `kw.commands.mutations`、问答走 `kw.commands`（问答秒级进入 `RUNNING` 不被阻塞）；前序显示「正在索引（`INDEXING`）」，后续显示「等待处理（`QUEUED`）」并自动推进至「可以提问」 | `test_mq_bridge.py` + `KwEvolutionAndTraces.test.tsx` |
@@ -123,7 +123,7 @@ docker exec knowsphere-rabbitmq rabbitmqctl list_queues name messages messages_u
 | **TC-26** | P0 | 深度调查（13 工具）与双版本精准变更行引用 | 对 `v1 → v2`（含局部行修改或函数签名变更）发起 `INVESTIGATION` 对比调查 | Agent 自主调用 `list_source_revisions`/`diff_versions`/`read_context`/`trace_call_graph` 等工具；回答附带双版本引用（历史 `v1` + 当前 `v2`），且均落在实际变更行（如 `#L3-L3`） | `test_agent_tools_and_evolution.py` + 实机 |
 | **TC-27** | P1 | 调查过程分层展示与终态 SSE 历史回放 | 打开已完成历史任务，分别展开「查看调查过程」与「技术详情」 | 默认折叠；过程用中文清晰解释检索与比对步骤；技术详情完整加载历史 SSE 状态事件记录（非 0 条），支持复制 UUID | `KwEvolutionAndTraces.test.tsx` + `TaskDetailPage` |
 | **TC-28** | P0 | 实时 SSE 流与 `Last-Event-ID` 断线重放 | 提交任务监听 Nginx SSE；断开连接后带 `Last-Event-ID` 重连 | 实时收到 `QUEUED → DISPATCHED → RUNNING → SUCCEEDED` 帧；断线重连精准补回后续帧不丢不重 | `TaskSseStreamingIntegrationTest` + 实机 |
-| **TC-29** | P0 | 证据不足拒答（`INSUFFICIENT`）与冲突检测 | ① 提库外问题或对空库提问；② 上传两份数值直接冲突文档提问 | ① 返回 `INSUFFICIENT`、0 引用并带修改问题/调范围入口；② 返回 `CONFLICTED` 并同时引用矛盾双方 | `test_agent.py` + `ProductRedesignUx.test.tsx` |
+| **TC-29** | P0 | 证据不足拒答（`INSUFFICIENT`）与冲突检测 | ① 提库外问题或对空库提问；② 对同一条件下数值直接冲突的两份文档分别执行 QNA 和 INVESTIGATION；③ 对照同值、适用条件不同、单侧无证据三种情形 | ① 返回 `INSUFFICIENT`、0 引用并带修改问题/调范围入口；② 两种模式均返回 `CONFLICTED` 并同时引用矛盾双方；③ 不得误判冲突，证据不足时拒答 | `test_agent.py` + `ProductRedesignUx.test.tsx` |
 | **TC-30** | P1 | 5 层 Diff、调用图、历史 Grep 与 Streamlit 核验 | 在 KS「对比」「探索」标签及 KW API / Streamlit（`:8501`）执行历史 Revision 对比、Grep、调用图与省略 `generation_id` 的 `/v1/evidence/{id}` | 5 层 Diff（含参数默认值变化识别）、跨文件调用图与历史 Grep 正常；省略 `generation_id` 的证据查询受 `allow_historical` 正确门控 | `test_agent_tools_and_evolution.py` + `test_api_and_cli.py` |
 
 ### 模块 E：多轮记忆、严格范围隔离与防事实泄漏（6 项）

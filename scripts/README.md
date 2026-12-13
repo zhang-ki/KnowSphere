@@ -32,7 +32,7 @@
 | KnowledgeWeaver | PostgreSQL 16 (`knowledgeweaver-postgres-1`) | `55432` | `pg_isready` | 数据卷 `knowledgeweaver_pg_data` |
 | KnowledgeWeaver | Qdrant 1.17 (`knowledgeweaver-qdrant-1`) | `56333` | `127.0.0.1:56333` | 数据卷 `knowledgeweaver_qdrant_data` |
 | KnowledgeWeaver | 对话模型（默认云端 API） | 外部 HTTPS | 自动读取系统环境变量 `Qwen-API-KEY`（或 `.kw\secrets\local.env`） | 默认对接 `https://maas.qianwenaiapi.com/compatible-mode/v1` (`deepseek-v4.1-flash`, `disable_thinking=true`)，**默认不启动本地 4B 模型**；离线回退可传 `-WithLocalChatModel` |
-| KnowledgeWeaver | 本地向量模型 (`llama-server.exe` Qwen3-Embedding-0.6B) | `56338` | `http://127.0.0.1:56338/v1` | `start-kw.ps1` 自动检测复用或后台启动（`-NoLocalModels` 可跳过） |
+| KnowledgeWeaver | 本地向量模型 (`llama-server.exe` Qwen3-Embedding-0.6B) | `18638` | `http://127.0.0.1:18638/v1` | `start-kw.ps1` 自动检测复用或后台启动（`-NoLocalModels` 可跳过） |
 | KnowledgeWeaver | FastAPI (`kw serve`) | `8000`（支持 `-ApiPort`） | `http://127.0.0.1:8000/readyz` | 默认启用 `KW_MULTI_CORPUS=true` 多空间隔离；联调验收可使用 `-ApiPort 18082` |
 | KnowledgeWeaver | Streamlit UI (`kw ui`) | `8501`（支持 `-UiPort`） | `http://127.0.0.1:8501/` | 可用 `-NoUi` 关闭 |
 | KnowledgeWeaver | RabbitMQ Bridge (`kw mq-bridge`) | 后台常驻 | 日志位于 `.kw\run\mq-bridge.*.log` | 消费 `kw.commands`，自动执行受控文件同步与 fail-closed 知识库范围问答 |
