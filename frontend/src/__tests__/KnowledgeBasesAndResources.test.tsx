@@ -363,7 +363,8 @@ describe('B04 KnowledgeBase & Resource Management UI', () => {
     const draftRow = await screen.findByTestId(`resource-row-${RES_DRAFT_ID}`);
     expect(draftRow).toHaveTextContent('草稿笔记.md');
 
-    await user.click(within(draftRow).getByRole('button', { name: '归档' }));
+    await user.click(within(draftRow).getByTestId(`resource-row-menu-${RES_DRAFT_ID}`));
+    await user.click(within(draftRow).getByRole('menuitem', { name: '归档' }));
     expect(await screen.findByTestId('resource-action-notice')).toHaveTextContent(
       '已归档资料「草稿笔记.md」'
     );
@@ -371,7 +372,8 @@ describe('B04 KnowledgeBase & Resource Management UI', () => {
     // Enable includeArchived to see the archived draft and soft-delete it
     await user.click(screen.getByLabelText('包含已归档'));
     const archivedDraftRow = await screen.findByTestId(`resource-row-${RES_DRAFT_ID}`);
-    await user.click(within(archivedDraftRow).getByRole('button', { name: '删除' }));
+    await user.click(within(archivedDraftRow).getByTestId(`resource-row-menu-${RES_DRAFT_ID}`));
+    await user.click(within(archivedDraftRow).getByRole('menuitem', { name: '删除' }));
 
     expect(await screen.findByTestId('resource-action-notice')).toHaveTextContent(
       '已删除资料「草稿笔记.md」'

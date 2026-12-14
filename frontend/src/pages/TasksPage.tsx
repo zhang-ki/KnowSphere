@@ -17,10 +17,11 @@ import {
   TaskStatusBadge,
 } from '../components/RoleBadge';
 import { EmptyState, ErrorAlert, LoadingSkeleton } from '../components/StatusFeedback';
-import { TaskLaunchForm } from '../components/TaskLaunchForm';
+import { MAX_TASK_KNOWLEDGE_BASES, TaskLaunchForm } from '../components/TaskLaunchForm';
 import { TechnicalDetails } from '../components/TechnicalDetails';
 import { useAppContext } from '../context/AppContext';
 import { formatFriendlyTime } from '../utils/format';
+import { loadAllSpaceKnowledgeBases, parseExplicitKbParams } from '../utils/knowledgeBases';
 import styles from './Pages.module.css';
 
 interface SpaceResourcesState {
@@ -28,6 +29,7 @@ interface SpaceResourcesState {
   status: 'loading' | 'ready' | 'error';
   space: Space | null;
   knowledgeBases: KnowledgeBase[];
+  explicitScopeError: string | null;
   sessions: Session[];
   error: PlatformApiError | null;
 }
@@ -55,13 +57,19 @@ export function TasksPage(): React.ReactElement {
   );
 
   const prefillQuestion = searchParams.get('prefill')?.trim() ?? '';
-  const preselectKbId = searchParams.get('kbId')?.trim() ?? '';
+  const explicitKbParams = useMemo(
+    () => parseExplicitKbParams(searchParams, MAX_TASK_KNOWLEDGE_BASES),
+    [searchParams]
+  );
+  const explicitKbSignature = explicitKbParams.hasExplicitParam
+    ? explicitKbParams.queryString
+    : '';
   const initialSelectedKbIds = useMemo(
-    () => (preselectKbId ? [preselectKbId] : undefined),
-    [preselectKbId]
+    () => (explicitKbParams.kbIds.length > 0 ? explicitKbParams.kbIds : undefined),
+    [explicitKbParams.kbIds]
   );
 
-  const headKey = `${persona}:${spaceId}:${headReloadTick}`;
+  const headKey = `${persona}:${spaceId}:${explicitKbSignature}:${headReloadTick}`;
   const listBaseKey = `${persona}:${spaceId}:${operationFilter}:${statusFilter}:${page}:${pageSize}`;
   const listKey = `${listBaseKey}:${listReloadTick}`;
 
@@ -70,6 +78,7 @@ export function TasksPage(): React.ReactElement {
     status: 'loading',
     space: null,
     knowledgeBases: [],
+    explicitScopeError: null,
     sessions: [],
     error: null,
   });
@@ -106,13 +115,17 @@ export function TasksPage(): React.ReactElement {
       status: 'loading',
       space: null,
       knowledgeBases: [],
+      explicitScopeError: null,
       sessions: [],
       error: null,
     });
 
     Promise.all([
       api.getSpace(spaceId, controller.signal),
-      api.listKnowledgeBases(spaceId, { page: 1, pageSize: 100 }, controller.signal),
+      loadAllSpaceKnowledgeBases(api, spaceId, controller.signal, {
+        explicitKbIds: explicitKbParams.kbIds,
+        explicitParamError: explicitKbParams.invalidParamError,
+      }),
       api.listSessions({ spaceId, page: 1, pageSize: 100 }, controller.signal),
     ])
       .then(([space, kbRes, sessionRes]) => {
@@ -128,6 +141,7 @@ export function TasksPage(): React.ReactElement {
           status: 'ready',
           space,
           knowledgeBases: kbRes.items,
+          explicitScopeError: kbRes.explicitScopeError,
           sessions: sessionRes.items,
           error: null,
         });
@@ -142,13 +156,14 @@ export function TasksPage(): React.ReactElement {
           status: 'error',
           space: null,
           knowledgeBases: [],
+          explicitScopeError: null,
           sessions: [],
           error: toPlatformApiError(err),
         });
       });
 
     return () => controller.abort();
-  }, [api, spaceId, headKey]);
+  }, [api, spaceId, explicitKbParams, headKey]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -206,6 +221,7 @@ export function TasksPage(): React.ReactElement {
           status: 'loading',
           space: null,
           knowledgeBases: [],
+          explicitScopeError: null,
           sessions: [],
           error: null,
         };
@@ -240,7 +256,7 @@ export function TasksPage(): React.ReactElement {
     );
   }
 
-  const { space, knowledgeBases, sessions } = effectiveHead;
+  const { space, knowledgeBases, explicitScopeError, sessions } = effectiveHead;
   if (!space) {
     return <EmptyState title="未找到空间" description="目标空间不可用。" />;
   }
@@ -403,6 +419,7 @@ export function TasksPage(): React.ReactElement {
           sessions={sessions}
           initialQuestion={prefillQuestion}
           initialSelectedKbIds={initialSelectedKbIds}
+          explicitScopeError={explicitScopeError}
           onTaskCreated={(task) => {
             setCreatedTaskNotice({ key: headKey, task });
             setListReloadTick((t) => t + 1);

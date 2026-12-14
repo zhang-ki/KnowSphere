@@ -33,7 +33,7 @@ export function OrganizationDetailPage(): React.ReactElement {
   const { organizationId = '' } = useParams<{ organizationId: string }>();
   const { mode, api, persona, selectSpace } = useAppContext();
 
-  const [statusFilter, setStatusFilter] = useState<'ALL' | SpaceStatus>('ALL');
+  const [statusFilter, setStatusFilter] = useState<'ALL' | SpaceStatus>('ACTIVE');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
   const [reloadTick, setReloadTick] = useState(0);

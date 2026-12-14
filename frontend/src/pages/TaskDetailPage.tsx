@@ -389,39 +389,40 @@ export function TaskDetailPage(): React.ReactElement {
     activeView.result?.statusDetail === 'MOCK_RESULT' ||
     activeView.result?.resultType === 'MOCK_PLACEHOLDER';
   const isInsufficient = activeView.result?.statusDetail === 'INSUFFICIENT';
+  const isConflicted = activeView.result?.statusDetail === 'CONFLICTED';
   const retryBaseUrl = task.sessionId
     ? `/spaces/${space.id}/sessions/${task.sessionId}`
     : `/spaces/${space.id}/tasks`;
   const retryWithQuestionUrl = `${retryBaseUrl}?prefill=${encodeURIComponent(task.input.question)}`;
 
   return (
-    <div className={styles.page} data-testid={`task-detail-${task.id}`}>
-      {/* First Screen: Question Header */}
-      <div className={styles.pageHeader}>
-        <div>
-          <div className={styles.itemTitleRow} style={{ marginBottom: 6 }}>
+    <div className={styles.pageNarrow} data-testid={`task-detail-${task.id}`}>
+      {/* First Screen: Editorial Question Header */}
+      <div className={styles.sessionHeaderBar}>
+        <div className={styles.sessionHeaderMain}>
+          <div className={styles.editorialScopeLine}>
             <TaskOperationBadge operation={task.operation} />
-            <TaskStatusBadge status={activeView.status} />
-            {activeView.result ? (
+            {activeView.status !== 'SUCCEEDED' ? (
+              <TaskStatusBadge status={activeView.status} />
+            ) : null}
+            {activeView.result && activeView.result.statusDetail !== 'ANSWERED' ? (
               <ResultStatusDetailBadge detail={activeView.result.statusDetail} />
             ) : null}
             {isMockExecution ? <ExecutionModeBadge mode="FAKE_AGENT_MOCK" /> : null}
+            <span>{kbNames.join('、')}</span>
+            <span title={task.createdAt}>· {formatFriendlyTime(task.createdAt)}</span>
           </div>
           <h1 className={styles.pageTitle} data-testid="task-question-heading">
             {task.input.question}
           </h1>
-          <p className={styles.pageSubtitle}>
-            搜索范围：{kbNames.join('、')} ·{' '}
-            <span title={task.createdAt}>{formatFriendlyTime(task.createdAt)}</span>
-          </p>
         </div>
         <div className={styles.headerActions}>
           {task.sessionId ? (
-            <Link to={`/spaces/${space.id}/sessions/${task.sessionId}`} className={styles.btnPrimary}>
-              返回会话追问
+            <Link to={`/spaces/${space.id}/sessions/${task.sessionId}`} className={styles.btnSecondary}>
+              回到对话
             </Link>
           ) : null}
-          <Link to={`/spaces/${space.id}/tasks`} className={styles.btnSecondary}>
+          <Link to={`/spaces/${space.id}/tasks`} className={styles.btnGhost}>
             提问记录
           </Link>
         </div>
@@ -489,29 +490,33 @@ export function TaskDetailPage(): React.ReactElement {
         </section>
       ) : null}
 
-      {/* First Screen: Answer + Direct Citations */}
+      {/* First Screen: Editorial Answer + Direct Citations */}
       {activeView.result ? (
         <section
-          className={`${styles.card} ${styles.answerStageCard}`}
+          className={styles.editorialAnswerBlock}
           aria-labelledby="task-result-heading"
           data-testid="task-result-projection"
         >
-          <div className={styles.pageHeader}>
-            <h2 id="task-result-heading" className={styles.cardTitle}>
-              回答
-            </h2>
-            {isMockExecution ? (
-              <span className={styles.hint} data-testid="mock-result-note">
-                当前为本地演示模式输出（非真实知识库检索）
-              </span>
-            ) : null}
-          </div>
+          <h2 id="task-result-heading" className="sr-only">
+            回答
+          </h2>
+          {isMockExecution ? (
+            <span className={styles.hint} data-testid="mock-result-note">
+              当前为本地演示模式输出（非真实知识库检索）
+            </span>
+          ) : null}
+
+          {isConflicted ? (
+            <div className={styles.conflictBox} role="status" data-testid="conflicted-banner">
+              <strong>不同资料给出了矛盾的结论</strong> — 以下已列出各方原文依据，请结合生效时间与适用范围核对。
+            </div>
+          ) : null}
 
           {isInsufficient ? (
             <div className={styles.insufficientBox} role="status" data-testid="insufficient-banner">
               <strong>所选知识库里找不到足够依据</strong>
               <p className={styles.hint} style={{ margin: '4px 0 10px' }}>
-                请确认目标资料已显示「可以提问」，或者切换/勾选更多知识库、换个问法再试。
+                请确认目标资料已显示「可以提问」，或者切换知识库范围、换个问法再试。
               </p>
               <div className={styles.rowActions}>
                 <Link to={retryWithQuestionUrl} className={styles.btnPrimary}>

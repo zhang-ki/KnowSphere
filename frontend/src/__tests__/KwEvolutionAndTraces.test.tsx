@@ -85,8 +85,9 @@ describe('KW Sync: GitHub Registration/Refresh, Revisions & 5-Layer Diff, 13-Too
     const newRepoRow = newRepoLink.closest('tr') as HTMLTableRowElement;
     expect(newRepoRow).toHaveTextContent('可以提问');
 
-    // Trigger one-click refresh directly on the table row
-    await user.click(within(newRepoRow).getByRole('button', { name: '刷新' }));
+    // Trigger refresh from row action menu
+    await user.click(within(newRepoRow).getByRole('button', { name: /更多操作：KnowSphere 引擎仓库/ }));
+    await user.click(within(newRepoRow).getByRole('menuitem', { name: '刷新仓库' }));
     await waitFor(() => {
       expect(screen.getByTestId('resource-action-notice')).toHaveTextContent('KnowSphere 引擎仓库');
     });

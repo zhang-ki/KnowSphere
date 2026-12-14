@@ -5,6 +5,15 @@ import { MOCK_PERSONA_OPTIONS, type MockPersonaId } from '../api/mockServer';
 import { useAppContext } from '../context/AppContext';
 import styles from './AppShell.module.css';
 import { AuthPanel } from './AuthPanel';
+import {
+  IconBook,
+  IconBuilding,
+  IconClock,
+  IconHome,
+  IconLayers,
+  IconMessage,
+  IconUsers,
+} from './Icons';
 import { ErrorAlert, LoadingSkeleton } from './StatusFeedback';
 
 const SPACE_TYPE_SHORT: Record<string, string> = {
@@ -21,7 +30,6 @@ export function AppShell(): React.ReactElement {
     actorState,
     refreshActor,
     activeSpaceId,
-    activeSpace,
     selectSpace,
   } = useAppContext();
 
@@ -47,8 +55,14 @@ export function AppShell(): React.ReactElement {
   const navLinkClass = ({ isActive }: { isActive: boolean }) =>
     isActive ? `${styles.navLink} ${styles.navLinkActive}` : styles.navLink;
 
+  const secondaryNavClass = ({ isActive }: { isActive: boolean }) =>
+    isActive
+      ? `${styles.navLink} ${styles.navLinkMuted} ${styles.navLinkActive}`
+      : `${styles.navLink} ${styles.navLinkMuted}`;
+
   const allSpaces = actorState.data?.spaces ?? [];
   const spaces = allSpaces.filter((space) => space.status === 'ACTIVE');
+  const archivedSpaceCount = allSpaces.filter((space) => space.status === 'ARCHIVED').length;
   const selectedSidebarSpaceId =
     activeSpaceId && spaces.some((space) => space.id === activeSpaceId)
       ? activeSpaceId
@@ -117,33 +131,41 @@ export function AppShell(): React.ReactElement {
                 ))
               )}
             </select>
+            {actorState.status === 'ready' && spaces.length <= 1 && archivedSpaceCount > 0 ? (
+              <NavLink to="/spaces?status=ARCHIVED" className={styles.spaceHintLink}>
+                另有 {archivedSpaceCount} 个已归档空间
+              </NavLink>
+            ) : null}
           </div>
         </header>
 
         <nav className={styles.navSection} aria-label="主导航">
-          <div>
-            <div className={styles.navGroupLabel}>工作台</div>
+          <div className={styles.navPrimaryGroup}>
             <ul className={styles.navList}>
               <li>
                 <NavLink to="/" end className={navLinkClass}>
-                  概览
+                  <IconHome size={15} />
+                  <span>概览</span>
                 </NavLink>
               </li>
               {activeSpaceId ? (
                 <>
                   <li>
                     <NavLink to={`/spaces/${activeSpaceId}/sessions`} className={navLinkClass}>
-                      问答会话
+                      <IconMessage size={15} />
+                      <span>问答会话</span>
                     </NavLink>
                   </li>
                   <li>
                     <NavLink to={`/spaces/${activeSpaceId}`} end className={navLinkClass}>
-                      知识库
+                      <IconBook size={15} />
+                      <span>知识库</span>
                     </NavLink>
                   </li>
                   <li>
                     <NavLink to={`/spaces/${activeSpaceId}/tasks`} className={navLinkClass}>
-                      提问记录
+                      <IconClock size={15} />
+                      <span>提问记录</span>
                     </NavLink>
                   </li>
                 </>
@@ -151,24 +173,27 @@ export function AppShell(): React.ReactElement {
             </ul>
           </div>
 
-          <div>
-            <div className={styles.navGroupLabel}>空间与组织</div>
+          <div className={styles.navSecondaryGroup}>
+            <div className={styles.navGroupLabel}>空间设置</div>
             <ul className={styles.navList}>
               {activeSpaceId ? (
                 <li>
-                  <NavLink to={`/spaces/${activeSpaceId}/members`} className={navLinkClass}>
-                    成员管理
+                  <NavLink to={`/spaces/${activeSpaceId}/members`} className={secondaryNavClass}>
+                    <IconUsers size={14} />
+                    <span>成员管理</span>
                   </NavLink>
                 </li>
               ) : null}
               <li>
-                <NavLink to="/spaces" end className={navLinkClass}>
-                  所有空间
+                <NavLink to="/spaces" end className={secondaryNavClass}>
+                  <IconLayers size={14} />
+                  <span>我的空间</span>
                 </NavLink>
               </li>
               <li>
-                <NavLink to="/organizations" className={navLinkClass}>
-                  组织管理
+                <NavLink to="/organizations" className={secondaryNavClass}>
+                  <IconBuilding size={14} />
+                  <span>组织管理</span>
                 </NavLink>
               </li>
             </ul>
@@ -205,9 +230,9 @@ export function AppShell(): React.ReactElement {
                   </span>
                   <div className={styles.userMeta}>
                     <span className={styles.userName}>{currentUser.displayName}</span>
-                    <span className={styles.userSub}>
-                      {activeSpace ? activeSpace.name : (currentUser.email ?? '')}
-                    </span>
+                    {currentUser.email ? (
+                      <span className={styles.userSub}>{currentUser.email}</span>
+                    ) : null}
                   </div>
                 </div>
                 {mode === 'live' ? (

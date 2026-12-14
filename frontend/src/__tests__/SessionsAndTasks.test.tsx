@@ -122,7 +122,10 @@ describe('B06 Sessions, Tasks, SSE Timeline & Controlled ResultReferences UI', (
 
     expect(await screen.findByTestId(`session-detail-${SESSION_TEAM_ID}`)).toBeInTheDocument();
 
-    // KB scope bar shows active KBs pre-selected and hides archived KBs by default
+    // Compact scope pill opens the KB scope panel on demand, showing active KBs pre-selected and hiding archived KBs by default
+    const scopeTrigger = screen.getByTestId('kb-scope-trigger');
+    expect(scopeTrigger).toHaveTextContent('市场与行业研究库');
+    await user.click(scopeTrigger);
     const scopeBar = screen.getByTestId('kb-scope-selector');
     expect(scopeBar).toHaveTextContent('将搜索以下知识库');
     expect(within(scopeBar).queryByText(/2025 归档历史库/)).not.toBeInTheDocument();

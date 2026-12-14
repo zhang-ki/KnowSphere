@@ -1,102 +1,275 @@
-import React, { useEffect, useState } from 'react';
-import { Link } from 'react-router';
-import { isAbortError, PlatformApiError, toPlatformApiError } from '../api/errors';
-import type { Session } from '../api/types';
-import { RoleBadge, SpaceTypeBadge, StatusBadge } from '../components/RoleBadge';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useNavigate } from 'react-router';
+import {
+  generateIdempotencyKey,
+  isAbortError,
+  PlatformApiError,
+  toPlatformApiError,
+} from '../api/errors';
+import type { KnowledgeBase, Session } from '../api/types';
+import { IconPlus } from '../components/Icons';
 import { EmptyState, ErrorAlert, LoadingSkeleton } from '../components/StatusFeedback';
+import { formatKbReadinessBadge, getKbReadiness } from '../components/TaskLaunchForm';
 import { TechnicalDetails } from '../components/TechnicalDetails';
-import { useAppContext } from '../context/AppContext';
+import { canWriteSpaceContent, useAppContext } from '../context/AppContext';
 import { formatFriendlyTime } from '../utils/format';
+import { loadAllSpaceKnowledgeBases } from '../utils/knowledgeBases';
 import styles from './Pages.module.css';
 
-interface RecentSessionsState {
+interface DashboardDataState {
   key: string;
   status: 'loading' | 'ready' | 'error';
-  items: Session[];
+  sessions: Session[];
+  knowledgeBases: KnowledgeBase[];
+  knowledgeBaseTotal: number;
+  knowledgeBasesComplete: boolean;
   error: PlatformApiError | null;
+}
+
+function getDayBucket(iso: string): '今天' | '昨天' | '更早' {
+  const ts = Date.parse(iso);
+  if (Number.isNaN(ts)) return '更早';
+  const now = new Date();
+  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const yesterdayStart = todayStart - 86_400_000;
+  if (ts >= todayStart) return '今天';
+  if (ts >= yesterdayStart) return '昨天';
+  return '更早';
 }
 
 export function DashboardPage(): React.ReactElement {
   const { api, mode, persona, actorState, activeSpace } = useAppContext();
+  const navigate = useNavigate();
   const actor = actorState.data;
   const activeSpaceId = activeSpace?.id ?? '';
-  const recentKey = `${persona}:${activeSpaceId}`;
+  const dataKey = `${persona}:${activeSpaceId}`;
 
-  const [recentState, setRecentState] = useState<RecentSessionsState>({
-    key: recentKey,
+  const [state, setState] = useState<DashboardDataState>({
+    key: dataKey,
     status: 'loading',
-    items: [],
+    sessions: [],
+    knowledgeBases: [],
+    knowledgeBaseTotal: 0,
+    knowledgeBasesComplete: true,
     error: null,
   });
 
+  const [creatingNew, setCreatingNew] = useState(false);
+  const [newTitle, setNewTitle] = useState('');
+  const [creatingBusy, setCreatingBusy] = useState(false);
+  const [createError, setCreateError] = useState<PlatformApiError | null>(null);
+  const newInputRef = useRef<HTMLInputElement | null>(null);
+  const mountedRef = useRef(true);
+  const currentDataKeyRef = useRef(dataKey);
+  currentDataKeyRef.current = dataKey;
+  const createSeqRef = useRef(0);
+  const createAbortRef = useRef<AbortController | null>(null);
+  const creatingRef = useRef(false);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      createSeqRef.current += 1;
+      createAbortRef.current?.abort();
+      createAbortRef.current = null;
+      creatingRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    createSeqRef.current += 1;
+    createAbortRef.current?.abort();
+    createAbortRef.current = null;
+    creatingRef.current = false;
+    setCreatingBusy(false);
+    setCreatingNew(false);
+    setNewTitle('');
+    setCreateError(null);
+  }, [dataKey]);
+
+  useEffect(() => {
+    if (creatingNew) {
+      newInputRef.current?.focus();
+    }
+  }, [creatingNew]);
+
   useEffect(() => {
     if (!actor || !activeSpaceId) {
-      setRecentState({ key: recentKey, status: 'ready', items: [], error: null });
+      setState({
+        key: dataKey,
+        status: 'ready',
+        sessions: [],
+        knowledgeBases: [],
+        knowledgeBaseTotal: 0,
+        knowledgeBasesComplete: true,
+        error: null,
+      });
       return;
     }
     const controller = new AbortController();
-    setRecentState({ key: recentKey, status: 'loading', items: [], error: null });
+    setState({
+      key: dataKey,
+      status: 'loading',
+      sessions: [],
+      knowledgeBases: [],
+      knowledgeBaseTotal: 0,
+      knowledgeBasesComplete: true,
+      error: null,
+    });
 
-    api
-      .listSessions(
+    Promise.all([
+      api.listSessions(
         {
           spaceId: activeSpaceId,
           status: 'ACTIVE',
           page: 1,
-          pageSize: 5,
+          pageSize: 8,
         },
         controller.signal
-      )
-      .then((res) => {
+      ),
+      loadAllSpaceKnowledgeBases(api, activeSpaceId, controller.signal, {
+        status: 'ACTIVE',
+      }),
+    ])
+      .then(([sessRes, kbRes]) => {
         if (controller.signal.aborted) return;
-        setRecentState({
-          key: recentKey,
+        const activeKbs = kbRes.items.filter((kb) => kb.status === 'ACTIVE');
+        setState({
+          key: dataKey,
           status: 'ready',
-          items: res.items.filter((s) => s.status === 'ACTIVE'),
+          sessions: sessRes.items.filter((s) => s.status === 'ACTIVE'),
+          knowledgeBases: activeKbs,
+          knowledgeBaseTotal: Math.max(kbRes.total, activeKbs.length),
+          knowledgeBasesComplete: kbRes.complete,
           error: null,
         });
       })
       .catch((err) => {
         if (isAbortError(err) || controller.signal.aborted) return;
-        setRecentState({
-          key: recentKey,
+        setState({
+          key: dataKey,
           status: 'error',
-          items: [],
+          sessions: [],
+          knowledgeBases: [],
+          knowledgeBaseTotal: 0,
+          knowledgeBasesComplete: true,
           error: toPlatformApiError(err),
         });
       });
 
     return () => controller.abort();
-  }, [actor, activeSpaceId, api, recentKey]);
+  }, [actor, activeSpaceId, api, dataKey]);
+
+  const effective: DashboardDataState =
+    state.key === dataKey
+      ? state
+      : {
+          key: dataKey,
+          status: 'loading',
+          sessions: [],
+          knowledgeBases: [],
+          knowledgeBaseTotal: 0,
+          knowledgeBasesComplete: true,
+          error: null,
+        };
+
+  const groupedSessions = useMemo(() => {
+    const groups: Array<{ label: '今天' | '昨天' | '更早'; items: Session[] }> = [];
+    for (const session of effective.sessions) {
+      const label = getDayBucket(session.updatedAt);
+      const existing = groups.find((g) => g.label === label);
+      if (existing) {
+        existing.items.push(session);
+      } else {
+        groups.push({ label, items: [session] });
+      }
+    }
+    return groups;
+  }, [effective.sessions]);
 
   if (!actor) {
     return <LoadingSkeleton label="正在加载工作台..." rows={2} />;
   }
 
-  const effectiveRecent: RecentSessionsState =
-    recentState.key === recentKey
-      ? recentState
-      : { key: recentKey, status: 'loading', items: [], error: null };
+  const canWrite = Boolean(
+    activeSpace && canWriteSpaceContent(activeSpace.role) && activeSpace.status === 'ACTIVE'
+  );
+  const totalSearchable = effective.knowledgeBases.reduce(
+    (sum, kb) => sum + getKbReadiness(kb).searchable,
+    0
+  );
+  const visibleKnowledgeBases = effective.knowledgeBases.slice(0, 6);
+
+  const handleQuickCreateSession = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (!activeSpace || creatingRef.current || creatingBusy) return;
+    const title = newTitle.trim();
+    if (!title) return;
+
+    const keySnapshot = dataKey;
+    const targetSpaceId = activeSpace.id;
+    createSeqRef.current += 1;
+    const mySeq = createSeqRef.current;
+    const controller = new AbortController();
+    createAbortRef.current = controller;
+    creatingRef.current = true;
+    setCreatingBusy(true);
+    setCreateError(null);
+
+    const isCurrentAttempt = () =>
+      mountedRef.current &&
+      !controller.signal.aborted &&
+      createSeqRef.current === mySeq &&
+      currentDataKeyRef.current === keySnapshot;
+
+    try {
+      const created = await api.createSession(
+        { spaceId: targetSpaceId, title },
+        generateIdempotencyKey(),
+        controller.signal
+      );
+      if (!isCurrentAttempt()) {
+        return;
+      }
+      navigate(`/spaces/${targetSpaceId}/sessions/${created.id}`);
+    } catch (err) {
+      if (!isAbortError(err) && isCurrentAttempt()) {
+        setCreateError(toPlatformApiError(err));
+      }
+    } finally {
+      if (mountedRef.current && createSeqRef.current === mySeq) {
+        creatingRef.current = false;
+        createAbortRef.current = null;
+        setCreatingBusy(false);
+      }
+    }
+  };
 
   return (
-    <div className={styles.page}>
+    <div className={styles.pageNarrow}>
       <div className={styles.pageHeader}>
         <div>
-          <h1 className={styles.pageTitle}>欢迎回来，{actor.user.displayName}</h1>
-          <p className={styles.pageSubtitle}>
-            上传文档或同步代码仓库，状态变为「可以提问」后即可在会话中发问并核对原文出处。
-          </p>
+          <p className={styles.eyebrow}>欢迎回来，{actor.user.displayName}</p>
+          <h1 id="recent-sessions-heading" className={styles.pageTitle}>最近会话</h1>
         </div>
         <div className={styles.headerActions}>
           {activeSpace ? (
-            <>
-              <Link to={`/spaces/${activeSpace.id}/sessions`} className={styles.btnPrimary}>
-                开始提问
-              </Link>
+            canWrite ? (
+              <button
+                type="button"
+                className={styles.btnPrimary}
+                data-testid="dashboard-new-session-btn"
+                onClick={() => setCreatingNew((prev) => !prev)}
+              >
+                <IconPlus size={15} />
+                <span>新对话</span>
+              </button>
+            ) : (
               <Link to={`/spaces/${activeSpace.id}`} className={styles.btnSecondary}>
-                管理知识库
+                查看知识库
               </Link>
-            </>
+            )
           ) : (
             <Link to="/spaces" className={styles.btnPrimary}>
               选择工作空间
@@ -106,186 +279,222 @@ export function DashboardPage(): React.ReactElement {
       </div>
 
       {mode === 'mock' ? (
-        <div className={styles.noticeWarning} role="note">
-          当前运行于 <strong>演示模式</strong>：数据由本地示例提供，可在左侧切换不同演示身份体验权限效果。
+        <div className={styles.noticeQuiet} role="note">
+          当前为演示模式，可在左下角切换演示身份体验权限效果。
         </div>
       ) : null}
 
-      <section className={styles.statStrip} aria-label="工作台概览">
-        <div className={styles.statCard}>
-          <span className={styles.statLabel}>当前工作空间</span>
-          <span className={styles.statValue}>{activeSpace ? activeSpace.name : '未选择'}</span>
-          <span className={styles.statSub}>
-            {activeSpace
-              ? activeSpace.type === 'PERSONAL'
-                ? '个人专属知识工作台'
-                : '团队协作知识空间'
-              : '请先在左侧选择空间'}
-          </span>
-        </div>
-        <div className={styles.statCard}>
-          <span className={styles.statLabel}>近期活跃会话</span>
-          <span className={styles.statValue}>
-            {effectiveRecent.status === 'ready' ? `${effectiveRecent.items.length} 个` : '—'}
-          </span>
-          <span className={styles.statSub}>仅统计使用中的最近对话</span>
-        </div>
-        <div className={styles.statCard}>
-          <span className={styles.statLabel}>可用空间</span>
-          <span className={styles.statValue}>
-            {actor.spaces.filter((space) => space.status === 'ACTIVE').length} 个
-          </span>
-          <span className={styles.statSub}>个人与团队空间完全隔离</span>
-        </div>
-        <div className={styles.statCard}>
-          <span className={styles.statLabel}>所属组织</span>
-          <span className={styles.statValue}>{actor.organizations.length} 个</span>
-          <span className={styles.statSub}>支持成员邀请与分级权限</span>
-        </div>
-      </section>
+      {creatingNew && activeSpace && canWrite ? (
+        <form
+          className={styles.inlineCreateBar}
+          onSubmit={(e) => void handleQuickCreateSession(e)}
+          data-testid="dashboard-inline-session-form"
+        >
+          <label htmlFor="dashboard-new-session-title" className="sr-only">
+            新对话主题
+          </label>
+          <input
+            ref={newInputRef}
+            id="dashboard-new-session-title"
+            type="text"
+            required
+            minLength={1}
+            maxLength={200}
+            className={styles.input}
+            placeholder="输入新对话主题，例如：核对退款期限或阅读 PDF 报告…"
+            value={newTitle}
+            disabled={creatingBusy}
+            onChange={(e) => setNewTitle(e.target.value)}
+          />
+          <button
+            type="submit"
+            className={styles.btnPrimary}
+            disabled={creatingBusy || !newTitle.trim()}
+          >
+            {creatingBusy ? '创建中…' : '开始对话'}
+          </button>
+          <button
+            type="button"
+            className={styles.btnGhost}
+            disabled={creatingBusy}
+            onClick={() => {
+              setCreatingNew(false);
+              setCreateError(null);
+            }}
+          >
+            取消
+          </button>
+        </form>
+      ) : null}
+
+      {createError ? <ErrorAlert error={createError} /> : null}
 
       {activeSpace ? (
         <section
-          className={styles.card}
+          className={styles.flatSection}
           aria-labelledby="recent-sessions-heading"
           data-testid="dashboard-recent-sessions"
         >
-          <div className={styles.pageHeader}>
-            <div>
-              <h2 id="recent-sessions-heading" className={styles.cardTitle}>
-                最近会话
-              </h2>
-              <p className={styles.hint}>从首页快速继续当前空间的近期对话（已归档会话不会显示在此处）。</p>
-            </div>
-            <Link to={`/spaces/${activeSpace.id}/sessions`} className={styles.btnSecondary}>
-              全部会话
-            </Link>
-          </div>
-
-          {effectiveRecent.status === 'loading' ? (
-            <LoadingSkeleton label="正在加载最近会话..." rows={2} />
-          ) : effectiveRecent.status === 'error' && effectiveRecent.error ? (
-            <ErrorAlert error={effectiveRecent.error} />
-          ) : effectiveRecent.items.length === 0 ? (
-            <EmptyState
-              title="还没有近期会话"
-              description="新建一个会话主题，即可基于当前空间的知识库开始问答。"
-              action={
-                <Link to={`/spaces/${activeSpace.id}/sessions`} className={styles.btnPrimary}>
-                  新建会话
-                </Link>
-              }
-            />
-          ) : (
-            <div className={styles.listStack}>
-              {effectiveRecent.items.map((session) => (
-                <article
-                  key={session.id}
-                  className={styles.itemCard}
-                  data-testid={`recent-session-card-${session.id}`}
-                >
-                  <div className={styles.itemMain}>
-                    <div className={styles.itemTitleRow}>
-                      <h3 className={styles.itemTitle}>
-                        <Link to={`/spaces/${session.spaceId}/sessions/${session.id}`}>
-                          {session.title}
-                        </Link>
-                      </h3>
-                    </div>
-                    <p className={styles.itemMeta}>
-                      {session.taskCount} 条提问 · 更新于{' '}
-                      <span title={session.updatedAt}>{formatFriendlyTime(session.updatedAt)}</span>
-                    </p>
+          {effective.status === 'loading' ? (
+            <LoadingSkeleton label="正在加载最近会话..." rows={3} />
+          ) : effective.status === 'error' && effective.error ? (
+            <ErrorAlert error={effective.error} />
+          ) : effective.sessions.length === 0 ? (
+            effective.knowledgeBaseTotal === 0 ||
+            (effective.knowledgeBasesComplete && totalSearchable === 0) ? (
+              <EmptyState
+                title="先添加一份资料"
+                description="添加文档、网页或代码仓库后，就可以提问并核对原文出处。"
+                action={
+                  <div className={styles.rowActions}>
+                    <Link to={`/spaces/${activeSpace.id}`} className={styles.btnPrimary}>
+                      前往知识库
+                    </Link>
+                    {canWrite ? (
+                      <button
+                        type="button"
+                        className={styles.btnSecondary}
+                        onClick={() => setCreatingNew(true)}
+                      >
+                        新对话
+                      </button>
+                    ) : null}
                   </div>
-                  <div className={styles.itemActions}>
-                    <Link
-                      to={`/spaces/${session.spaceId}/sessions/${session.id}`}
-                      className={styles.btnPrimary}
-                      data-testid={`recent-session-continue-${session.id}`}
-                    >
-                      继续对话
+                }
+              />
+            ) : totalSearchable > 0 ? (
+              <EmptyState
+                title="用已有资料开始提问"
+                description={
+                  effective.knowledgeBasesComplete
+                    ? `当前空间已有 ${totalSearchable} 份可提问资料，新建对话即可发问。`
+                    : `当前空间已有至少 ${totalSearchable} 份可提问资料，新建对话即可发问。`
+                }
+                action={
+                  <div className={styles.rowActions}>
+                    {canWrite ? (
+                      <button
+                        type="button"
+                        className={styles.btnPrimary}
+                        onClick={() => setCreatingNew(true)}
+                      >
+                        新对话
+                      </button>
+                    ) : null}
+                    <Link to={`/spaces/${activeSpace.id}`} className={styles.btnSecondary}>
+                      查看知识库
                     </Link>
                   </div>
-                </article>
-              ))}
-            </div>
-          )}
-        </section>
-      ) : null}
-
-      <div className={styles.cardGrid}>
-        <section className={styles.card} aria-labelledby="active-space-heading">
-          <h2 id="active-space-heading" className={styles.cardTitle}>
-            当前工作空间
-          </h2>
-          {activeSpace ? (
-            <>
-              <div className={styles.itemTitleRow}>
-                <strong>{activeSpace.name}</strong>
-                <SpaceTypeBadge type={activeSpace.type} />
-                <RoleBadge role={activeSpace.role} />
-                {activeSpace.status !== 'ACTIVE' ? (
-                  <StatusBadge status={activeSpace.status} />
-                ) : null}
-              </div>
-              <p className={styles.hint}>
-                可在左侧边栏随时切换个人或团队空间。
-              </p>
-              <div className={styles.itemActions}>
-                <Link to={`/spaces/${activeSpace.id}/sessions`} className={styles.btnPrimary}>
-                  问答会话
-                </Link>
-                <Link to={`/spaces/${activeSpace.id}`} className={styles.btnSecondary}>
-                  知识库
-                </Link>
-                <Link to={`/spaces/${activeSpace.id}/tasks`} className={styles.btnSecondary}>
-                  提问记录
-                </Link>
-                <Link to={`/spaces/${activeSpace.id}/members`} className={styles.btnSecondary}>
-                  成员管理
-                </Link>
-              </div>
-            </>
+                }
+              />
+            ) : (
+              <EmptyState
+                title="开始新对话"
+                description="新建对话即可基于当前空间资料提问，或前往知识库查看全部资料。"
+                action={
+                  <div className={styles.rowActions}>
+                    {canWrite ? (
+                      <button
+                        type="button"
+                        className={styles.btnPrimary}
+                        onClick={() => setCreatingNew(true)}
+                      >
+                        新对话
+                      </button>
+                    ) : null}
+                    <Link to={`/spaces/${activeSpace.id}`} className={styles.btnSecondary}>
+                      查看知识库
+                    </Link>
+                  </div>
+                }
+              />
+            )
           ) : (
-            <EmptyState
-              title="尚未选择空间"
-              description="请从左侧切换器选择一个空间，或前往空间列表新建空间。"
-            />
+            <div className={styles.groupedRows}>
+              {groupedSessions.map((group) => (
+                <div key={group.label} className={styles.rowGroup}>
+                  <div className={styles.rowGroupLabel}>{group.label}</div>
+                  <div className={styles.flatList}>
+                    {group.items.map((session) => (
+                      <div
+                        key={session.id}
+                        className={styles.flatRow}
+                        data-testid={`recent-session-card-${session.id}`}
+                      >
+                        <Link
+                          to={`/spaces/${session.spaceId}/sessions/${session.id}`}
+                          className={styles.flatRowTitleLink}
+                        >
+                          {session.title}
+                        </Link>
+                        <div className={styles.flatRowMeta}>
+                          <span>{session.taskCount} 次提问</span>
+                          <span title={session.updatedAt}>
+                            {formatFriendlyTime(session.updatedAt)}
+                          </span>
+                          <Link
+                            to={`/spaces/${session.spaceId}/sessions/${session.id}`}
+                            className={styles.flatRowContinue}
+                            data-testid={`recent-session-continue-${session.id}`}
+                          >
+                            继续对话
+                          </Link>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ))}
+
+              <div className={styles.sectionFooterRow}>
+                <Link to={`/spaces/${activeSpace.id}/sessions`} className={styles.linkMuted}>
+                  查看全部对话 →
+                </Link>
+              </div>
+            </div>
           )}
         </section>
-
-        <section className={styles.card} aria-labelledby="actor-card-heading">
-          <h2 id="actor-card-heading" className={styles.cardTitle}>
-            账号信息
-          </h2>
-          <dl className={styles.metaList}>
-            <div className={styles.metaItem}>
-              <dt>用户名</dt>
-              <dd>{actor.user.displayName}</dd>
-            </div>
-            <div className={styles.metaItem}>
-              <dt>邮箱</dt>
-              <dd>{actor.user.email ?? '未绑定邮箱'}</dd>
-            </div>
-            <div className={styles.metaItem}>
-              <dt>可见空间</dt>
-              <dd>{actor.spaces.length} 个</dd>
-            </div>
-            <div className={styles.metaItem}>
-              <dt>所属组织</dt>
-              <dd>{actor.organizations.length} 个</dd>
-            </div>
-          </dl>
-          <div className={styles.itemActions}>
-            <Link to="/spaces" className={styles.btnSecondary}>
-              所有空间
+      ) : (
+        <EmptyState
+          title="尚未选择工作空间"
+          description="从左侧选择一个空间，或前往空间列表创建新空间。"
+          action={
+            <Link to="/spaces" className={styles.btnPrimary}>
+              前往空间列表
             </Link>
-            <Link to="/organizations" className={styles.btnSecondary}>
-              组织管理
+          }
+        />
+      )}
+
+      {activeSpace && effective.status === 'ready' && visibleKnowledgeBases.length > 0 ? (
+        <section className={styles.flatSection} aria-labelledby="dashboard-kbs-heading">
+          <div className={styles.sectionHeaderRow}>
+            <h2 id="dashboard-kbs-heading" className={styles.sectionLabel}>
+              知识库
+            </h2>
+            <Link to={`/spaces/${activeSpace.id}`} className={styles.linkMuted}>
+              {effective.knowledgeBaseTotal > visibleKnowledgeBases.length
+                ? `管理知识库（共 ${effective.knowledgeBaseTotal} 个） →`
+                : '管理知识库 →'}
             </Link>
           </div>
+          <div className={styles.flatList}>
+            {visibleKnowledgeBases.map((kb) => (
+              <div key={kb.id} className={styles.flatRow}>
+                <Link
+                  to={`/spaces/${activeSpace.id}/knowledge-bases/${kb.id}`}
+                  className={styles.flatRowTitleLink}
+                >
+                  {kb.name}
+                </Link>
+                <div className={styles.flatRowMeta}>
+                  <span>{formatKbReadinessBadge(kb)}</span>
+                </div>
+              </div>
+            ))}
+          </div>
         </section>
-      </div>
+      ) : null}
 
       <TechnicalDetails
         title="技术详情"

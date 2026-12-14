@@ -19,9 +19,11 @@ import type {
   ResourceType,
   Space,
 } from '../api/types';
+import { ActionMenu, type ActionMenuItem } from '../components/ActionMenu';
+import { IconFile, IconGitBranch, IconGlobe, IconPlus } from '../components/Icons';
 import { Modal } from '../components/Modal';
 import { Pagination } from '../components/Pagination';
-import { AgentSyncBadge, ResourceTypeBadge, StatusBadge } from '../components/RoleBadge';
+import { AgentSyncBadge, StatusBadge } from '../components/RoleBadge';
 import { EmptyState, ErrorAlert, LoadingSkeleton } from '../components/StatusFeedback';
 import { TechnicalDetails } from '../components/TechnicalDetails';
 import {
@@ -898,7 +900,8 @@ export function KnowledgeBaseDetailPage(): React.ReactElement {
                   setUploadModalOpen(true);
                 }}
               >
-                上传文件
+                <IconPlus size={15} />
+                <span>上传文件</span>
               </button>
               <button
                 type="button"
@@ -913,17 +916,17 @@ export function KnowledgeBaseDetailPage(): React.ReactElement {
               </button>
             </>
           ) : null}
-          <Link to={`/spaces/${space.id}/sessions?kbId=${encodeURIComponent(kb.id)}`} className={styles.btnSecondary}>
+          <Link to={`/spaces/${space.id}/sessions?kbId=${encodeURIComponent(kb.id)}`} className={styles.btnGhost}>
             去提问
           </Link>
           {canEditKb ? (
             <button
               type="button"
-              className={styles.btnSecondary}
+              className={styles.btnGhost}
               data-testid="open-kb-settings-modal-btn"
               onClick={() => setSettingsModalOpen(true)}
             >
-              知识库设置
+              设置
             </button>
           ) : null}
         </div>
@@ -1104,21 +1107,22 @@ export function KnowledgeBaseDetailPage(): React.ReactElement {
                 <thead>
                   <tr>
                     <th scope="col">资料名称</th>
-                    <th scope="col">类型</th>
                     <th scope="col">状态</th>
                     <th scope="col">版本</th>
                     <th scope="col">更新时间</th>
-                    <th scope="col">操作</th>
+                    <th scope="col" style={{ width: 48 }}>
+                      <span className="sr-only">操作</span>
+                    </th>
                   </tr>
                 </thead>
                 <tbody>
                   {uploading && uploadingFileName ? (
                     <tr className={styles.uploadingRow} data-testid="uploading-resource-row">
                       <td>
-                        <strong>{uploadingFileName}</strong>
-                      </td>
-                      <td>
-                        <ResourceTypeBadge type="FILE" />
+                        <div className={styles.itemTitleRow}>
+                          <IconFile size={15} />
+                          <strong>{uploadingFileName}</strong>
+                        </div>
                       </td>
                       <td>
                         <AgentSyncBadge status="SYNC_PENDING" uploading />
@@ -1126,7 +1130,7 @@ export function KnowledgeBaseDetailPage(): React.ReactElement {
                       <td>—</td>
                       <td>刚刚</td>
                       <td>
-                        <span className={styles.hint}>传输中...</span>
+                        <span className={styles.hint}>…</span>
                       </td>
                     </tr>
                   ) : null}
@@ -1135,49 +1139,192 @@ export function KnowledgeBaseDetailPage(): React.ReactElement {
                     const isDeleted = res.status === 'DELETED';
                     const isArchived = res.status === 'ARCHIVED';
                     const isFailed = res.agentSyncStatus === 'SYNC_FAILED';
+                    const isBookmark =
+                      res.type === 'WEB_PAGE' &&
+                      res.sourceMetadata?.registrationMode !== 'KW_SYNCED';
+                    const isImportedWeb =
+                      res.type === 'WEB_PAGE' &&
+                      res.sourceMetadata?.registrationMode === 'KW_SYNCED';
                     const hasPreviousSynced = Boolean(
                       res.sourceMetadata?.lastSyncedAt && res.sourceMetadata?.kwSourceId
                     );
                     const rowBusy = mutatingResourceId === res.id;
 
+                    const rowMenuItems: ActionMenuItem[] = [
+                      {
+                        key: 'view',
+                        label: '查看详情',
+                        to: `/spaces/${space.id}/knowledge-bases/${kb.id}/resources/${res.id}`,
+                      },
+                    ];
+
+                    if (isFailed && res.type === 'FILE' && canMutateResources && !isDeleted && !isArchived) {
+                      rowMenuItems.push({
+                        key: 'reupload',
+                        label: '重新上传',
+                        onClick: () => {
+                          setUploadResourceId(res.id);
+                          setUploadModalError(null);
+                          setUploadModalOpen(true);
+                        },
+                      });
+                    }
+                    if (res.type === 'GIT_REPOSITORY' && !isFailed && !isDeleted && !isArchived && canMutateResources) {
+                      rowMenuItems.push({
+                        key: 'refresh-git',
+                        label: rowBusy ? '同步中…' : '刷新仓库',
+                        disabled: rowBusy,
+                        testId: `refresh-git-btn-${res.id}`,
+                        onClick: () => void handleRefreshGitResource(res),
+                      });
+                    }
+                    if (isImportedWeb && !isFailed && !isDeleted && !isArchived && canMutateResources) {
+                      rowMenuItems.push({
+                        key: 'reimport-web',
+                        label: rowBusy ? '导入中…' : '重新导入',
+                        disabled: rowBusy || res.agentSyncStatus === 'SYNC_PENDING',
+                        testId: `reimport-web-btn-${res.id}`,
+                        onClick: () => void handleReimportWebResource(res),
+                      });
+                    }
+                    if (!isDeleted && canWrite) {
+                      rowMenuItems.push({
+                        key: isArchived ? 'restore' : 'archive',
+                        label: isArchived ? '恢复' : '归档',
+                        disabled: rowBusy,
+                        dividerBefore: true,
+                        onClick: () =>
+                          void handlePatchResourceStatus(
+                            res,
+                            isArchived
+                              ? res.latestVersion
+                                ? 'STORED'
+                                : 'REGISTERED'
+                              : 'ARCHIVED'
+                          ),
+                      });
+                      rowMenuItems.push({
+                        key: 'delete',
+                        label: '删除',
+                        danger: true,
+                        disabled: rowBusy,
+                        onClick: () => void handleSoftDeleteResource(res),
+                      });
+                    }
+
                     return (
                       <tr key={res.id} data-testid={`resource-row-${res.id}`}>
                         <td>
-                          <div>
+                          <div className={styles.itemTitleRow} style={{ gap: 7 }}>
+                            <span style={{ color: 'var(--color-text-muted)', display: 'inline-flex' }}>
+                              {res.type === 'GIT_REPOSITORY' ? (
+                                <IconGitBranch size={15} />
+                              ) : res.type === 'WEB_PAGE' ? (
+                                <IconGlobe size={15} />
+                              ) : (
+                                <IconFile size={15} />
+                              )}
+                            </span>
                             <Link
                               to={`/spaces/${space.id}/knowledge-bases/${kb.id}/resources/${res.id}`}
+                              style={{ color: 'var(--color-text)', fontWeight: 550 }}
                             >
-                              <strong>{res.displayName}</strong>
+                              {res.displayName}
                             </Link>
                           </div>
                           {res.latestVersion ? (
-                            <div className={styles.hint}>
+                            <div className={styles.hint} style={{ paddingLeft: 22 }}>
                               {res.latestVersion.fileName ?? ''}
                               {res.latestVersion.sizeBytes
                                 ? ` · ${formatBytes(res.latestVersion.sizeBytes)}`
                                 : ''}
                             </div>
                           ) : res.sourceMetadata?.repositoryUrl ? (
-                            <div className={styles.hint}>{res.sourceMetadata.repositoryUrl}</div>
+                            <div className={styles.hint} style={{ paddingLeft: 22 }}>
+                              {res.sourceMetadata.repositoryUrl}
+                            </div>
                           ) : res.sourceMetadata?.url ? (
-                            <div className={styles.hint}>{res.sourceMetadata.url}</div>
+                            <div className={styles.hint} style={{ paddingLeft: 22 }}>
+                              {res.sourceMetadata.url}
+                            </div>
                           ) : null}
                         </td>
 
                         <td>
-                          <ResourceTypeBadge type={res.type} indexedWebPage={res.sourceMetadata?.registrationMode === 'KW_SYNCED'} />
-                        </td>
-
-                        <td>
-                          <div className={styles.listStack} style={{ gap: 4 }}>
-                            <div className={styles.itemTitleRow}>
+                          <div className={styles.statusCellStack}>
+                            <div className={styles.statusInlineRow}>
                               <AgentSyncBadge
                                 status={res.agentSyncStatus}
                                 syncStage={res.syncStage}
                                 hasPreviousSyncedVersion={hasPreviousSynced}
                               />
                               {isArchived || isDeleted ? <StatusBadge status={res.status} /> : null}
+
+                              {res.type === 'FILE' &&
+                              res.agentSyncStatus === 'SYNC_PENDING_CONTRACT' &&
+                              canMutateResources &&
+                              !isDeleted &&
+                              !isArchived ? (
+                                <button
+                                  type="button"
+                                  className={styles.inlineActionLink}
+                                  disabled={rowBusy}
+                                  data-testid={`sync-file-btn-${res.id}`}
+                                  onClick={() => void handleSyncFileResource(res)}
+                                >
+                                  {rowBusy ? '同步中…' : '立即同步'}
+                                </button>
+                              ) : null}
+
+                              {isFailed && res.type === 'FILE' && canMutateResources && !isDeleted && !isArchived ? (
+                                <button
+                                  type="button"
+                                  className={styles.inlineActionLink}
+                                  disabled={rowBusy}
+                                  data-testid={`sync-file-btn-${res.id}`}
+                                  onClick={() => void handleSyncFileResource(res)}
+                                >
+                                  {rowBusy ? '同步中…' : '重试同步'}
+                                </button>
+                              ) : null}
+
+                              {isFailed && res.type === 'GIT_REPOSITORY' && canMutateResources && !isDeleted && !isArchived ? (
+                                <button
+                                  type="button"
+                                  className={styles.inlineActionLink}
+                                  disabled={rowBusy}
+                                  data-testid={`refresh-git-btn-${res.id}`}
+                                  onClick={() => void handleRefreshGitResource(res)}
+                                >
+                                  {rowBusy ? '同步中…' : '重新同步'}
+                                </button>
+                              ) : null}
+
+                              {isFailed && isImportedWeb && canMutateResources && !isDeleted && !isArchived ? (
+                                <button
+                                  type="button"
+                                  className={styles.inlineActionLink}
+                                  disabled={rowBusy}
+                                  data-testid={`reimport-web-btn-${res.id}`}
+                                  onClick={() => void handleReimportWebResource(res)}
+                                >
+                                  {rowBusy ? '导入中…' : '重新导入'}
+                                </button>
+                              ) : null}
+
+                              {isBookmark && canMutateResources && !isDeleted && !isArchived ? (
+                                <button
+                                  type="button"
+                                  className={styles.inlineActionLink}
+                                  disabled={rowBusy}
+                                  data-testid={`convert-bookmark-btn-${res.id}`}
+                                  onClick={() => void handleReimportWebResource(res)}
+                                >
+                                  {rowBusy ? '导入中…' : '导入正文'}
+                                </button>
+                              ) : null}
                             </div>
+
                             {isFailed ? (
                               <p
                                 className={styles.errorSnippet}
@@ -1216,127 +1363,19 @@ export function KnowledgeBaseDetailPage(): React.ReactElement {
                           )}
                         </td>
 
-                        <td title={res.updatedAt}>{formatFriendlyTime(res.updatedAt)}</td>
+                        <td
+                          title={res.updatedAt}
+                          style={{ color: 'var(--color-text-muted)', fontSize: '0.84rem', whiteSpace: 'nowrap' }}
+                        >
+                          {formatFriendlyTime(res.updatedAt)}
+                        </td>
 
-                        <td>
-                          <div className={styles.rowActions}>
-                            <Link
-                              to={`/spaces/${space.id}/knowledge-bases/${kb.id}/resources/${res.id}`}
-                              className={styles.btnSecondary}
-                            >
-                              查看
-                            </Link>
-
-                            {res.type === 'FILE' &&
-                            res.agentSyncStatus === 'SYNC_PENDING_CONTRACT' &&
-                            canMutateResources &&
-                            !isDeleted &&
-                            !isArchived ? (
-                              <button
-                                type="button"
-                                className={styles.btnPrimary}
-                                disabled={rowBusy}
-                                data-testid={`sync-file-btn-${res.id}`}
-                                onClick={() => void handleSyncFileResource(res)}
-                              >
-                                {rowBusy ? '同步中...' : '立即同步'}
-                              </button>
-                            ) : null}
-
-                            {isFailed && res.type === 'FILE' && canMutateResources && !isDeleted && !isArchived ? (
-                              <>
-                                <button
-                                  type="button"
-                                  className={styles.btnPrimary}
-                                  disabled={rowBusy}
-                                  data-testid={`sync-file-btn-${res.id}`}
-                                  onClick={() => void handleSyncFileResource(res)}
-                                >
-                                  {rowBusy ? '同步中...' : '重试同步'}
-                                </button>
-                                <button
-                                  type="button"
-                                  className={styles.btnSecondary}
-                                  onClick={() => {
-                                    setUploadResourceId(res.id);
-                                    setUploadModalError(null);
-                                    setUploadModalOpen(true);
-                                  }}
-                                >
-                                  重新上传
-                                </button>
-                              </>
-                            ) : null}
-
-                            {res.type === 'GIT_REPOSITORY' && !isDeleted && !isArchived ? (
-                              <button
-                                type="button"
-                                className={isFailed ? styles.btnPrimary : styles.btnSecondary}
-                                disabled={!canMutateResources || rowBusy}
-                                data-testid={`refresh-git-btn-${res.id}`}
-                                onClick={() => void handleRefreshGitResource(res)}
-                              >
-                                {rowBusy ? '同步中...' : isFailed ? '重新同步' : '刷新'}
-                              </button>
-                            ) : null}
-
-                            {res.type === 'WEB_PAGE' &&
-                            res.sourceMetadata?.registrationMode === 'KW_SYNCED' &&
-                            !isDeleted &&
-                            !isArchived ? (
-                              <button
-                                type="button"
-                                className={isFailed ? styles.btnPrimary : styles.btnSecondary}
-                                disabled={
-                                  !canMutateResources ||
-                                  rowBusy ||
-                                  res.agentSyncStatus === 'SYNC_PENDING'
-                                }
-                                data-testid={`reimport-web-btn-${res.id}`}
-                                onClick={() => void handleReimportWebResource(res)}
-                              >
-                                {rowBusy ? '导入中...' : '重新导入'}
-                              </button>
-                            ) : null}
-
-                            {!isDeleted && canWrite ? (
-                              isArchived ? (
-                                <button
-                                  type="button"
-                                  className={styles.btnSecondary}
-                                  disabled={rowBusy}
-                                  onClick={() =>
-                                    void handlePatchResourceStatus(
-                                      res,
-                                      res.latestVersion ? 'STORED' : 'REGISTERED'
-                                    )
-                                  }
-                                >
-                                  恢复
-                                </button>
-                              ) : (
-                                <button
-                                  type="button"
-                                  className={styles.btnSecondary}
-                                  disabled={rowBusy}
-                                  onClick={() => void handlePatchResourceStatus(res, 'ARCHIVED')}
-                                >
-                                  归档
-                                </button>
-                              )
-                            ) : null}
-
-                            {!isDeleted && canWrite ? (
-                              <button
-                                type="button"
-                                className={styles.btnDanger}
-                                disabled={rowBusy}
-                                onClick={() => void handleSoftDeleteResource(res)}
-                              >
-                                删除
-                              </button>
-                            ) : null}
-                          </div>
+                        <td style={{ textAlign: 'right' }}>
+                          <ActionMenu
+                            label={`更多操作：${res.displayName}`}
+                            items={rowMenuItems}
+                            triggerTestId={`resource-row-menu-${res.id}`}
+                          />
                         </td>
                       </tr>
                     );

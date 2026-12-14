@@ -23,7 +23,8 @@ describe('AppShell, Navigation, Identity & Space Context Switching', () => {
 
     expect(screen.getByTestId('api-mode-badge')).toHaveTextContent('演示模式');
 
-    expect(await screen.findByRole('heading', { name: /欢迎回来，张敏/ })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: '最近会话' })).toBeInTheDocument();
+    expect(screen.getByText(/欢迎回来，张敏/)).toBeInTheDocument();
     expect(screen.getByTestId('current-actor-summary')).toHaveTextContent('张敏 (Alice)');
     expect(screen.getByLabelText('当前空间')).toHaveTextContent('我的个人空间');
   });

@@ -13,6 +13,7 @@ import { EmptyState, ErrorAlert, LoadingSkeleton } from '../components/StatusFee
 import { TechnicalDetails } from '../components/TechnicalDetails';
 import { canWriteSpaceContent, useAppContext } from '../context/AppContext';
 import { formatFriendlyTime } from '../utils/format';
+import { parseExplicitKbParams } from '../utils/knowledgeBases';
 import styles from './Pages.module.css';
 
 interface SpaceQueryState {
@@ -34,8 +35,9 @@ export function SessionsPage(): React.ReactElement {
   const [searchParams, setSearchParams] = useSearchParams();
   const { api, persona, selectSpace } = useAppContext();
 
-  const preselectKbId = searchParams.get('kbId')?.trim() ?? '';
-  const kbQuery = preselectKbId ? `?kbId=${encodeURIComponent(preselectKbId)}` : '';
+  const explicitKbParams = parseExplicitKbParams(searchParams);
+  const hasExplicitKbParam = explicitKbParams.hasExplicitParam;
+  const kbQuery = explicitKbParams.queryString;
 
   const [reloadTick, setReloadTick] = useState(0);
   const [statusFilter, setStatusFilter] = useState<'ALL' | SessionStatus>('ACTIVE');
@@ -385,13 +387,19 @@ export function SessionsPage(): React.ReactElement {
         </div>
       ) : null}
 
-      {preselectKbId ? (
+      {hasExplicitKbParam ? (
         <div
-          className={styles.noticeInfo}
-          role="status"
+          className={explicitKbParams.invalidParamError ? styles.noticeWarning : styles.noticeInfo}
+          role={explicitKbParams.invalidParamError ? 'alert' : 'status'}
           data-testid="sessions-preselected-kb-banner"
         >
-          <span>已预设来源知识库，进入任意会话或新建会话后将默认选中该知识库。</span>
+          <span>
+            {explicitKbParams.invalidParamError
+              ? explicitKbParams.invalidParamError
+              : explicitKbParams.kbIds.length > 1
+                ? `已预设来自链接的 ${explicitKbParams.kbIds.length} 个知识库，进入任意会话或新建会话后将默认选中。`
+                : '已预设来源知识库，进入任意会话或新建会话后将默认选中该知识库。'}
+          </span>
           {' '}
           <button
             type="button"

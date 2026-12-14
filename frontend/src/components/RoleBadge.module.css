@@ -2,14 +2,13 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 2px 9px;
-  border-radius: 999px;
-  font-size: 0.76rem;
-  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 5px;
+  font-size: 0.78rem;
+  font-weight: 500;
   border: 1px solid transparent;
-  letter-spacing: 0.01em;
   white-space: nowrap;
-  line-height: 1.5;
+  line-height: 1.4;
 }
 
 .dot {
@@ -39,53 +38,47 @@
 .owner {
   background: #f5f3ff;
   color: #6d28d9;
-  border-color: #ddd6fe;
 }
 
 .admin {
   background: #eff6ff;
   color: #1d4ed8;
-  border-color: #bfdbfe;
 }
 
 .editor {
   background: #f0f9ff;
   color: #0369a1;
-  border-color: #bae6fd;
 }
 
 .contributor {
   background: #f0fdf4;
   color: #15803d;
-  border-color: #bbf7d0;
 }
 
 .viewer {
-  background: #f8fafc;
-  color: #475569;
-  border-color: #cbd5e1;
+  background: var(--color-surface-subtle);
+  color: var(--color-text-secondary);
 }
 
+/* Normal / ready status stays quiet and lightweight — no loud green capsule */
 .active {
-  background: var(--color-success-bg);
+  background: transparent;
   color: var(--color-success);
-  border-color: var(--color-success-border);
+  padding-left: 0;
+  padding-right: 2px;
 }
 
 .warning {
   background: var(--color-warning-bg);
   color: var(--color-warning);
-  border-color: var(--color-warning-border);
 }
 
 .danger {
   background: var(--color-danger-bg);
   color: var(--color-danger);
-  border-color: var(--color-danger-border);
 }
 
 .neutral {
-  background: #f1f5f9;
-  color: #475569;
-  border-color: #cbd5e1;
+  background: var(--color-surface-subtle);
+  color: var(--color-text-secondary);
 }

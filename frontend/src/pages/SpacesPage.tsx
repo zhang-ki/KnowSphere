@@ -16,16 +16,17 @@ import styles from './Pages.module.css';
 
 export function SpacesPage(): React.ReactElement {
   const { api, persona, actorState, activeSpaceId, selectSpace, refreshActor } = useAppContext();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
 
   const orgParam = searchParams.get('organizationId') ?? '';
   const typeParam = searchParams.get('type');
+  const statusParam = searchParams.get('status');
 
-  const [typeFilter, setTypeFilter] = useState<'ALL' | SpaceType>(
-    typeParam === 'PERSONAL' || typeParam === 'TEAM' ? typeParam : 'ALL'
-  );
-  const [orgFilter, setOrgFilter] = useState<string>(orgParam);
-  const [statusFilter, setStatusFilter] = useState<'ALL' | SpaceStatus>('ALL');
+  const typeFilter: 'ALL' | SpaceType =
+    typeParam === 'PERSONAL' || typeParam === 'TEAM' ? typeParam : 'ALL';
+  const orgFilter = orgParam;
+  const statusFilter: 'ALL' | SpaceStatus =
+    statusParam === 'ARCHIVED' || statusParam === 'ALL' ? statusParam : 'ACTIVE';
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
   const [reloadTick, setReloadTick] = useState(0);
@@ -45,11 +46,32 @@ export function SpacesPage(): React.ReactElement {
   const [spaceActionNotice, setSpaceActionNotice] = useState<string | null>(null);
   const [spaceActionError, setSpaceActionError] = useState<PlatformApiError | null>(null);
 
+  const updateFilters = useCallback(
+    (patch: {
+      type?: 'ALL' | SpaceType;
+      organizationId?: string;
+      status?: 'ALL' | SpaceStatus;
+    }) => {
+      const nextType = patch.type ?? typeFilter;
+      const nextOrg = patch.organizationId !== undefined ? patch.organizationId : orgFilter;
+      const nextStatus = patch.status ?? statusFilter;
+      const nextParams = new URLSearchParams();
+      if (nextType !== 'ALL') {
+        nextParams.set('type', nextType);
+      }
+      if (nextOrg) {
+        nextParams.set('organizationId', nextOrg);
+      }
+      if (nextStatus !== 'ACTIVE') {
+        nextParams.set('status', nextStatus);
+      }
+      setPage(1);
+      setSearchParams(nextParams);
+    },
+    [typeFilter, orgFilter, statusFilter, setSearchParams]
+  );
+
   useEffect(() => {
-    const nextTypeFilter: 'ALL' | SpaceType =
-      typeParam === 'PERSONAL' || typeParam === 'TEAM' ? typeParam : 'ALL';
-    setTypeFilter(nextTypeFilter);
-    setOrgFilter(orgParam);
     setPage(1);
     if (typeParam === 'PERSONAL' || typeParam === 'TEAM') {
       setSpaceType(typeParam);
@@ -57,7 +79,7 @@ export function SpacesPage(): React.ReactElement {
     if (orgParam) {
       setSelectedOrgId(orgParam);
     }
-  }, [orgParam, typeParam]);
+  }, [typeFilter, orgFilter, statusFilter, typeParam, orgParam]);
 
   const requestKey = `${persona}:${typeFilter}:${orgFilter}:${statusFilter}:${page}:${pageSize}:${reloadTick}`;
   const load = useCallback(
@@ -74,6 +96,23 @@ export function SpacesPage(): React.ReactElement {
     [api, typeFilter, orgFilter, statusFilter, page, pageSize]
   );
   const effectiveState = useKeyedQuery(requestKey, load);
+
+  // If the server returns an ACTIVE joined space not yet cached in AppContext (e.g. newly invited),
+  // sync actor context once so the sidebar space switcher immediately includes it.
+  useEffect(() => {
+    if (effectiveState.status !== 'ready' || !effectiveState.data || actorState.status !== 'ready') {
+      return;
+    }
+    const cachedActiveIds = new Set(
+      (actorState.data?.spaces ?? []).filter((s) => s.status === 'ACTIVE').map((s) => s.id)
+    );
+    const hasUnsyncedActiveSpace = effectiveState.data.items.some(
+      (s) => s.status === 'ACTIVE' && !cachedActiveIds.has(s.id)
+    );
+    if (hasUnsyncedActiveSpace) {
+      void refreshActor();
+    }
+  }, [actorState.data?.spaces, actorState.status, effectiveState.data, effectiveState.status, refreshActor]);
 
   const organizations = actorState.data?.organizations ?? [];
   const orgNameMap = new Map(organizations.map((o) => [o.id, o.name]));
@@ -152,9 +191,9 @@ export function SpacesPage(): React.ReactElement {
     <div className={styles.page}>
       <div className={styles.pageHeader}>
         <div>
-          <h1 className={styles.pageTitle}>所有空间</h1>
+          <h1 className={styles.pageTitle}>我的空间</h1>
           <p className={styles.pageSubtitle}>
-            管理你的个人与团队知识空间，不同空间之间的知识库和问答相互隔离。
+            仅显示你已加入的个人与团队空间；已归档空间不出现在左侧切换器中，恢复后即可切换。
           </p>
         </div>
       </div>
@@ -174,10 +213,7 @@ export function SpacesPage(): React.ReactElement {
                 id="filter-space-type"
                 className={styles.select}
                 value={typeFilter}
-                onChange={(e) => {
-                  setTypeFilter(e.target.value as 'ALL' | SpaceType);
-                  setPage(1);
-                }}
+                onChange={(e) => updateFilters({ type: e.target.value as 'ALL' | SpaceType })}
               >
                 <option value="ALL">全部类型</option>
                 <option value="PERSONAL">个人空间</option>
@@ -193,10 +229,7 @@ export function SpacesPage(): React.ReactElement {
                 id="filter-space-org"
                 className={styles.select}
                 value={orgFilter}
-                onChange={(e) => {
-                  setOrgFilter(e.target.value);
-                  setPage(1);
-                }}
+                onChange={(e) => updateFilters({ organizationId: e.target.value })}
               >
                 <option value="">全部组织</option>
                 {organizations.map((org) => (
@@ -215,14 +248,11 @@ export function SpacesPage(): React.ReactElement {
                 id="filter-space-status"
                 className={styles.select}
                 value={statusFilter}
-                onChange={(e) => {
-                  setStatusFilter(e.target.value as 'ALL' | SpaceStatus);
-                  setPage(1);
-                }}
+                onChange={(e) => updateFilters({ status: e.target.value as 'ALL' | SpaceStatus })}
               >
-                <option value="ALL">全部状态</option>
                 <option value="ACTIVE">使用中</option>
                 <option value="ARCHIVED">已归档</option>
+                <option value="ALL">全部状态</option>
               </select>
             </div>
           </div>

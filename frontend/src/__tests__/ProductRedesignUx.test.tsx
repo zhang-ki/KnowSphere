@@ -301,10 +301,13 @@ describe('Product Redesign P0/P1 UX Primitives & Flows', () => {
     await user.click(askLink);
     expect(await screen.findByTestId('sessions-preselected-kb-banner')).toBeInTheDocument();
 
-    // Enter an existing session -> preselects ONLY KB_RESEARCH_ID (not kb2Id)
+    // Enter an existing session -> scope trigger shows preselected KB, open scope panel to inspect checkboxes
     const sessionCard = await screen.findByTestId(`session-card-${sessionId}`);
     await user.click(within(sessionCard).getByRole('link', { name: '进入会话' }));
     expect(await screen.findByTestId(`session-detail-${sessionId}`)).toBeInTheDocument();
+
+    expect(screen.getByTestId('kb-scope-trigger')).toHaveTextContent('市场与行业研究库');
+    await user.click(screen.getByTestId('kb-scope-trigger'));
 
     const kb1Checkbox = within(
       screen.getByTestId(`kb-scope-chip-${KB_RESEARCH_ID}`)
@@ -329,6 +332,7 @@ describe('Product Redesign P0/P1 UX Primitives & Flows', () => {
       </MemoryRouter>
     );
     expect(await screen.findByTestId(`session-detail-${sessionId}`)).toBeInTheDocument();
+    await user.click(screen.getByTestId('kb-scope-trigger'));
     expect(
       within(screen.getByTestId(`kb-scope-chip-${KB_RESEARCH_ID}`)).getByRole('checkbox')
     ).not.toBeChecked();

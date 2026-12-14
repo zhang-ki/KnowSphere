@@ -25,6 +25,7 @@ import type {
   SourceRevisionItem,
   Space,
 } from '../api/types';
+import { IconMoreHorizontal } from '../components/Icons';
 import { Modal } from '../components/Modal';
 import { Pagination } from '../components/Pagination';
 import { ResourceExplorerPanel } from '../components/ResourceExplorerPanel';
@@ -1160,7 +1161,7 @@ export function ResourceDetailPage(): React.ReactElement {
           {canAskResource ? (
             <Link
               to={`/spaces/${space.id}/sessions?kbId=${encodeURIComponent(kb.id)}`}
-              className={styles.btnSecondary}
+              className={styles.btnGhost}
               data-testid="resource-ask-link"
             >
               去提问
@@ -1169,19 +1170,15 @@ export function ResourceDetailPage(): React.ReactElement {
           {canWrite && !isDeleted ? (
             <button
               type="button"
-              className={styles.btnSecondary}
+              className={styles.btnGhost}
+              aria-label="管理资料"
+              title="管理资料（重命名、归档、删除）"
               data-testid="open-manage-resource-modal-btn"
               onClick={() => setManageModalOpen(true)}
             >
-              管理
+              <IconMoreHorizontal size={16} />
             </button>
           ) : null}
-          <Link
-            to={`/spaces/${space.id}/knowledge-bases/${kb.id}`}
-            className={styles.btnSecondary}
-          >
-            返回知识库
-          </Link>
         </div>
       </div>
 

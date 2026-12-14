@@ -216,27 +216,30 @@ describe('Spaces creation, member CRUD, role controls, and 403 rejection handlin
     await user.click(within(teamCard).getByTestId(`archive-space-${teamId}`));
     expect(await screen.findByTestId('space-action-notice')).toHaveTextContent('已归档团队空间');
 
-    // Archived space disappears from sidebar dropdown and active space switches back to personal
+    // Archived space disappears from default ACTIVE SpacesPage list AND sidebar dropdown, switching back to personal
     await waitFor(() => {
       const optionValues = Array.from(sidebarSwitcher.options).map((o) => o.value);
       expect(optionValues).not.toContain(teamId);
       expect(optionValues).toContain(personalId);
       expect(sidebarSwitcher.value).toBe(personalId);
+      expect(screen.queryByTestId(`space-card-${teamId}`)).not.toBeInTheDocument();
     });
 
-    // Still findable under 所有空间 -> 状态: 已归档
+    // Still findable under 我的空间 -> 状态: 已归档
     const filterBar = screen.getByRole('search', { name: '空间列表筛选' });
     await user.selectOptions(within(filterBar).getByLabelText('状态'), 'ARCHIVED');
     const archivedCard = await screen.findByTestId(`space-card-${teamId}`);
     expect(within(archivedCard).queryByRole('button', { name: '切换到此空间' })).not.toBeInTheDocument();
 
-    // Restore brings it back to sidebar
+    // Restore brings it back to sidebar and allows switching back immediately
     await user.click(within(archivedCard).getByTestId(`restore-space-${teamId}`));
     expect(await screen.findByTestId('space-action-notice')).toHaveTextContent('已恢复团队空间');
     await waitFor(() => {
       const optionValues = Array.from(sidebarSwitcher.options).map((o) => o.value);
       expect(optionValues).toContain(teamId);
     });
+    await user.selectOptions(sidebarSwitcher, teamId);
+    expect(sidebarSwitcher.value).toBe(teamId);
   });
 
   it('hides archive action on TEAM spaces for non-admin roles', async () => {

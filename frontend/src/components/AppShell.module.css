@@ -1,7 +1,7 @@
 .shell {
   min-height: 100vh;
   display: grid;
-  grid-template-columns: 248px minmax(0, 1fr);
+  grid-template-columns: 228px minmax(0, 1fr);
   background: var(--color-bg);
 }
 
@@ -17,10 +17,9 @@
 }
 
 .sidebarHeader {
-  padding: 16px 16px 12px;
+  padding: 16px 14px 12px;
   display: grid;
-  gap: 12px;
-  border-bottom: 1px solid var(--color-border);
+  gap: 10px;
 }
 
 .brandRow {
@@ -28,15 +27,16 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  padding: 0 2px;
 }
 
 .brandLink {
   display: inline-flex;
   align-items: center;
-  gap: 9px;
+  gap: 8px;
   color: var(--color-text);
-  font-weight: 800;
-  font-size: 1.08rem;
+  font-weight: 700;
+  font-size: 0.98rem;
   letter-spacing: -0.02em;
   text-decoration: none;
 }
@@ -46,29 +46,28 @@
 }
 
 .brandLogo {
-  width: 26px;
-  height: 26px;
-  border-radius: 7px;
-  background: linear-gradient(135deg, #2563eb, #1d4ed8);
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  background: #18181b;
   color: #ffffff;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 0.82rem;
-  font-weight: 800;
+  font-size: 0.76rem;
+  font-weight: 700;
   flex-shrink: 0;
 }
 
 .modeBadgeMock {
   display: inline-flex;
   align-items: center;
-  padding: 2px 8px;
-  border-radius: 999px;
+  padding: 1px 6px;
+  border-radius: 4px;
   background: var(--color-mock-bg);
   color: var(--color-mock-text);
-  border: 1px solid var(--color-mock-border);
-  font-size: 0.7rem;
-  font-weight: 700;
+  font-size: 0.68rem;
+  font-weight: 600;
   white-space: nowrap;
 }
 
@@ -76,14 +75,18 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: var(--color-success-bg);
-  color: var(--color-success);
-  border: 1px solid var(--color-success-border);
-  font-size: 0.7rem;
-  font-weight: 600;
+  font-size: 0.72rem;
+  font-weight: 500;
+  color: var(--color-text-muted);
   white-space: nowrap;
+}
+
+.modeBadgeLive::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: #16a34a;
 }
 
 .spaceBox {
@@ -93,36 +96,66 @@
 
 .controlLabel {
   font-size: 0.72rem;
-  font-weight: 600;
+  font-weight: 500;
   color: var(--color-text-muted);
+  padding-left: 2px;
 }
 
 .select {
   width: 100%;
-  padding: 7px 10px;
-  border: 1px solid var(--color-border-strong);
+  padding: 6px 8px;
+  border: 1px solid var(--color-border);
   border-radius: var(--radius-sm);
   background: var(--color-surface);
   color: var(--color-text);
-  font-size: 0.85rem;
+  font-size: 0.84rem;
   font-weight: 500;
+  transition: border-color 0.14s ease;
+}
+
+.select:hover:not(:disabled) {
+  border-color: var(--color-border-strong);
+}
+
+.spaceHintLink {
+  font-size: 0.72rem;
+  color: var(--color-text-muted);
+  padding-left: 2px;
+  text-decoration: none;
+}
+
+.spaceHintLink:hover {
+  color: var(--color-primary);
+  text-decoration: underline;
 }
 
 .navSection {
   flex: 1;
-  padding: 12px 10px;
+  padding: 6px 10px 16px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 20px;
+}
+
+.navPrimaryGroup {
   display: grid;
-  align-content: start;
-  gap: 16px;
+  gap: 2px;
+}
+
+.navSecondaryGroup {
+  display: grid;
+  gap: 4px;
+  padding-top: 12px;
+  border-top: 1px solid var(--color-border);
 }
 
 .navGroupLabel {
-  padding: 0 10px 4px;
+  padding: 0 8px 2px;
   font-size: 0.7rem;
-  font-weight: 700;
-  letter-spacing: 0.04em;
+  font-weight: 600;
+  letter-spacing: 0.02em;
   color: var(--color-text-muted);
-  text-transform: uppercase;
 }
 
 .navList {
@@ -130,7 +163,7 @@
   margin: 0;
   padding: 0;
   display: grid;
-  gap: 3px;
+  gap: 2px;
 }
 
 .navLink {
@@ -138,33 +171,38 @@
   display: flex;
   align-items: center;
   gap: 9px;
-  padding: 9px 12px;
+  padding: 7px 10px;
   border-radius: var(--radius-sm);
   color: var(--color-text-secondary);
   font-size: 0.88rem;
-  font-weight: 600;
+  font-weight: 500;
   text-decoration: none;
-  transition: background 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
+  transition: background 0.12s ease, color 0.12s ease;
 }
 
 .navLink:hover {
-  background: var(--color-surface-hover, #f1f5f9);
+  background: var(--color-surface-hover);
   color: var(--color-text);
   text-decoration: none;
 }
 
 .navLinkActive {
-  background: var(--color-primary-soft);
-  color: var(--color-primary);
-  box-shadow: inset 3px 0 0 var(--color-primary);
+  background: #ecece8;
+  color: var(--color-text);
+  font-weight: 600;
+}
+
+.navLinkMuted {
+  font-size: 0.84rem;
+  padding: 6px 10px;
 }
 
 .sidebarFooter {
-  padding: 12px 14px;
+  padding: 10px 12px 12px;
   border-top: 1px solid var(--color-border);
   display: grid;
   gap: 10px;
-  background: var(--color-surface);
+  background: var(--color-sidebar);
 }
 
 .userCard {
@@ -177,22 +215,21 @@
 .userInfo {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 8px;
   min-width: 0;
 }
 
 .avatar {
-  width: 30px;
-  height: 30px;
+  width: 26px;
+  height: 26px;
   border-radius: 999px;
-  background: var(--color-primary-soft);
-  color: var(--color-primary);
-  border: 1px solid #bfdbfe;
+  background: #e4e4e7;
+  color: #27272a;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 0.8rem;
-  font-weight: 700;
+  font-size: 0.74rem;
+  font-weight: 600;
   flex-shrink: 0;
 }
 
@@ -202,7 +239,7 @@
 }
 
 .userName {
-  font-size: 0.84rem;
+  font-size: 0.82rem;
   font-weight: 600;
   color: var(--color-text);
   overflow: hidden;
@@ -220,19 +257,20 @@
 
 .logoutBtn {
   flex-shrink: 0;
-  padding: 5px 9px;
-  border: 1px solid var(--color-border-strong);
+  padding: 4px 8px;
+  border: 1px solid transparent;
   border-radius: var(--radius-sm);
-  background: var(--color-surface);
-  color: var(--color-text-secondary);
-  font-size: 0.76rem;
-  font-weight: 600;
+  background: transparent;
+  color: var(--color-text-muted);
+  font-size: 0.78rem;
+  font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
+  transition: background 0.12s ease, color 0.12s ease;
 }
 
 .logoutBtn:hover {
-  background: var(--color-surface-subtle);
+  background: var(--color-surface-hover);
   color: var(--color-text);
 }
 
@@ -241,14 +279,15 @@
   display: flex;
   flex-direction: column;
   min-height: 100vh;
+  background: var(--color-bg);
 }
 
 .main {
   flex: 1;
   width: 100%;
-  max-width: 1060px;
+  max-width: 980px;
   margin: 0 auto;
-  padding: 24px 28px 56px;
+  padding: 28px 32px 64px;
 }
 
 @media (max-width: 960px) {
@@ -257,13 +296,10 @@
   }
 
   .sidebar {
-    position: sticky;
-    top: 0;
-    z-index: 40;
+    position: static;
     height: auto;
     border-right: none;
     border-bottom: 1px solid var(--color-border);
-    box-shadow: var(--shadow-sm);
   }
 
   .sidebarHeader {
@@ -285,18 +321,33 @@
   }
 
   .select {
-    max-width: 220px;
+    max-width: 210px;
     padding: 5px 8px;
     font-size: 0.82rem;
   }
 
   .navSection {
     padding: 6px 10px;
+    flex-direction: row;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 6px;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .navSection::-webkit-scrollbar {
+    display: none;
+  }
+
+  .navPrimaryGroup,
+  .navSecondaryGroup {
     display: flex;
     align-items: center;
     gap: 4px;
-    overflow-x: auto;
-    -webkit-overflow-scrolling: touch;
+    padding-top: 0;
+    border-top: none;
   }
 
   .navGroupLabel {
@@ -320,6 +371,6 @@
   }
 
   .main {
-    padding: 16px 14px 40px;
+    padding: 18px 16px 48px;
   }
 }
