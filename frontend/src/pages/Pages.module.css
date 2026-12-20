@@ -179,6 +179,11 @@
   font-weight: 700;
 }
 
+.taskTitleLink {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
 .itemMeta {
   margin: 0;
   font-size: 0.85rem;

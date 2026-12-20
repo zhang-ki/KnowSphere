@@ -998,7 +998,7 @@ export function ResourceDetailPage(): React.ReactElement {
     return <EmptyState title="未找到资料" description="目标资料不存在或无权查看。" />;
   }
 
-  const canWrite = canWriteSpaceContent(space.role);
+  const canWrite = space.status === 'ACTIVE' && canWriteSpaceContent(space.role);
   const isDeleted = resource.status === 'DELETED';
   const isArchived = resource.status === 'ARCHIVED';
   const isKbArchived = kb.status === 'ARCHIVED';
@@ -1027,6 +1027,8 @@ export function ResourceDetailPage(): React.ReactElement {
     resource.sourceMetadata?.lastSyncedAt && resource.sourceMetadata?.kwSourceId
   );
   const canAskResource =
+    canWrite &&
+    !isKbArchived &&
     !isDeleted &&
     !isArchived &&
     (resource.agentSyncStatus === 'SYNCED' ||
@@ -1189,7 +1191,9 @@ export function ResourceDetailPage(): React.ReactElement {
           role="status"
           data-testid="resource-detail-readonly-notice"
         >
-          你是当前空间的只读成员，仅可查看资料内容与版本历史。
+          {space.status === 'ARCHIVED'
+            ? '当前空间已归档，仅可查看资料内容与版本历史。'
+            : '你是当前空间的只读成员，仅可查看资料内容与版本历史。'}
         </div>
       ) : null}
 

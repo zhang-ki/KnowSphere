@@ -2,6 +2,8 @@ import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, useLocation, useNavigate } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { resolveKbScope } from '../utils/kbScope';
+import { loadPagedOptions } from '../utils/pagedOptions';
 import { AppRoutes } from '../App';
 import { MockPlatformStore } from '../api/mockServer';
 import type { KnowledgeBase, Session } from '../api/types';
@@ -314,12 +316,14 @@ describe('Frontend Audit Regressions (P1/P2 findings + TC-37/TC-38/TC-40)', () =
 
       // Attempting to submit without manually reselecting must be blocked
       await user.type(screen.getByLabelText('输入你的问题'), '不应回退到其他库');
+      expect(screen.getByRole('button', { name: '发送提问' })).toBeDisabled();
       await user.click(screen.getByRole('button', { name: '发送提问' }));
       expect(submittedBodies).toHaveLength(0);
 
       // Once user explicitly chooses kbActive, submission proceeds with ONLY kbActive
       await user.click(within(screen.getByTestId(`kb-scope-chip-${kbActive.id}`)).getByRole('checkbox'));
       expect(screen.queryByTestId('kb-explicit-scope-error')).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: '发送提问' })).toBeEnabled();
       await user.click(screen.getByRole('button', { name: '发送提问' }));
 
       await waitFor(() => expect(submittedBodies).toHaveLength(1));
@@ -997,5 +1001,83 @@ describe('Frontend Audit Regressions (P1/P2 findings + TC-37/TC-38/TC-40)', () =
       );
       expect(await screen.findByTestId('task-launch-card')).toBeInTheDocument();
     });
+  });
+});
+
+describe('Scope resolution and paginated selectors', () => {
+  it('does not broaden an unavailable saved or previous scope to unrelated KBs', () => {
+    const active = [makeKb(1)];
+    const unavailable = [makeKb(2).id];
+    expect(resolveKbScope({ active, saved: unavailable }).ids).toEqual([]);
+    expect(resolveKbScope({ active, previous: unavailable }).ids).toEqual([]);
+    expect(resolveKbScope({ active }).ids).toEqual([makeKb(1).id]);
+  });
+
+  it('requires manual reselection when any explicitly selected KB becomes inactive', () => {
+    const active = [makeKb(1)];
+    const explicit = [makeKb(1).id, makeKb(2).id];
+    expect(resolveKbScope({ active, explicit })).toEqual({ ids: [], blocked: true });
+    expect(resolveKbScope({ active, explicit, manual: [makeKb(1).id] }))
+      .toEqual({ ids: [makeKb(1).id], blocked: false });
+  });
+
+  it('deduplicates overlapping pages and stops if the server repeats a page', async () => {
+    const fetchPage = vi.fn(async (page: number) => ({
+      items: page === 1 ? [makeKb(1), makeKb(2)] : [makeKb(2), makeKb(3)],
+      total: 4,
+    }));
+    const result = await loadPagedOptions(fetchPage, new AbortController().signal);
+    expect(fetchPage).toHaveBeenCalledTimes(3);
+    expect(result.byId.size).toBe(3);
+    expect(result.complete).toBe(false);
+  });
+
+  it('does not fetch another page after a space switch aborts a request', async () => {
+    const controller = new AbortController();
+    const fetchPage = vi.fn(async () => {
+      controller.abort();
+      return { items: [makeKb(1)], total: 5 };
+    });
+    await expect(loadPagedOptions(fetchPage, controller.signal)).rejects.toMatchObject({
+      name: 'AbortError',
+    });
+    expect(fetchPage).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens KB scope selector and applies prefill when adjustScope=1 arrives on an already-mounted SessionDetailPage', async () => {
+    const store = new MockPlatformStore();
+    const user = userEvent.setup();
+    function AdjustScopeTrigger(): React.ReactElement {
+      const navigate = useNavigate();
+      return (
+        <button
+          type="button"
+          data-testid="goto-adjust-scope-btn"
+          onClick={() =>
+            navigate(
+              `/spaces/${SPACE_TEAM_ID}/sessions/${SESSION_TEAM_ID}?prefill=${encodeURIComponent('重查参数变更')}&adjustScope=1`
+            )
+          }
+        >
+          adjust
+        </button>
+      );
+    }
+
+    render(
+      <MemoryRouter initialEntries={[`/spaces/${SPACE_TEAM_ID}/sessions/${SESSION_TEAM_ID}`]}>
+        <AppProvider initialMode="mock" mockStore={store}>
+          <AdjustScopeTrigger />
+          <AppRoutes />
+        </AppProvider>
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByTestId(`session-detail-${SESSION_TEAM_ID}`)).toBeInTheDocument();
+    expect(screen.queryByTestId('kb-scope-selector')).not.toBeInTheDocument();
+
+    await user.click(screen.getByTestId('goto-adjust-scope-btn'));
+    expect(await screen.findByTestId('kb-scope-selector')).toBeInTheDocument();
+    expect(screen.getByLabelText('输入你的问题')).toHaveValue('重查参数变更');
   });
 });

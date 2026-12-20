@@ -255,6 +255,33 @@ describe('B06 Sessions, Tasks, SSE Timeline & Controlled ResultReferences UI', (
     ).not.toBeInTheDocument();
   });
 
+  it('keeps the task title clickable across line breaks and navigable by keyboard', async () => {
+    const user = userEvent.setup();
+    renderB06(`/spaces/${SPACE_TEAM_ID}/tasks`);
+    const list = await screen.findByRole('region', { name: '提问记录列表' });
+    const link = list.querySelector<HTMLAnchorElement>(`h3 a[href$="/${TASK_SUCCEEDED_ID}"]`);
+    expect(link).toHaveStyle({ display: 'block' });
+    link!.focus();
+    await user.keyboard('{Enter}');
+    expect(await screen.findByTestId(`task-detail-${TASK_SUCCEEDED_ID}`)).toBeInTheDocument();
+  });
+
+  it('blocks clicks and keyboard submission after clearing scope, then allows reselection', async () => {
+    const user = userEvent.setup();
+    renderB06(`/spaces/${SPACE_TEAM_ID}/tasks`);
+    const input = await screen.findByLabelText('输入你的问题');
+    await user.type(input, '检查选库');
+    const send = screen.getByRole('button', { name: '发送提问' });
+    await user.click(screen.getByRole('button', { name: '清空' }));
+    expect(send).toBeDisabled();
+    await user.click(input);
+    await user.keyboard('{Control>}{Enter}{/Control}');
+    expect(await screen.findByText('请至少选择一个可用知识库作为搜索范围。')).toBeInTheDocument();
+    expect(input).toHaveValue('检查选库');
+    await user.click(screen.getByTestId(`kb-scope-chip-${KB_RESEARCH_ID}`));
+    expect(send).toBeEnabled();
+  });
+
   it('surfaces 422 INVALID_STATE on archived KB submission and enforces VIEWER 403 read-only UI', async () => {
     const user = userEvent.setup();
     const store = new MockPlatformStore();

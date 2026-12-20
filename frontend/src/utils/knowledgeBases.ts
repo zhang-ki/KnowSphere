@@ -1,3 +1,5 @@
+import { loadPagedOptions } from './pagedOptions';
+import { MAX_TASK_KNOWLEDGE_BASES } from './kbScope';
 import { isAbortError, toPlatformApiError } from '../api/errors';
 import type { PlatformApi } from '../api/platformApi';
 import type { KnowledgeBase, KnowledgeBaseStatus } from '../api/types';
@@ -11,7 +13,7 @@ export interface ExplicitKbParamResult {
 
 export function parseExplicitKbParams(
   searchParams: URLSearchParams,
-  maxSelection = 20
+  maxSelection = MAX_TASK_KNOWLEDGE_BASES
 ): ExplicitKbParamResult {
   const rawValues = searchParams.getAll('kbId');
   if (rawValues.length === 0) {
@@ -81,7 +83,6 @@ export interface LoadedSpaceKnowledgeBases {
 }
 
 const DEFAULT_KB_PAGE_SIZE = 100;
-const DEFAULT_MAX_KB_PAGES = 50;
 
 interface ExplicitLookupResult {
   kbId: string;
@@ -96,7 +97,6 @@ export async function loadAllSpaceKnowledgeBases(
   options: LoadSpaceKnowledgeBasesOptions = {}
 ): Promise<LoadedSpaceKnowledgeBases> {
   const pageSize = options.pageSize ?? DEFAULT_KB_PAGE_SIZE;
-  const maxPages = options.maxPages ?? DEFAULT_MAX_KB_PAGES;
   const explicitParamError = options.explicitParamError ?? null;
   const explicitKbIds = explicitParamError
     ? []
@@ -120,56 +120,14 @@ export async function loadAllSpaceKnowledgeBases(
         )
       : Promise.resolve([]);
 
-  const firstPagePromise = api.listKnowledgeBases(
-    spaceId,
-    { status: options.status, page: 1, pageSize },
-    signal
-  );
-
-  const [explicitLookups, firstPage] = await Promise.all([
+  const [explicitLookups, { byId, total, complete }] = await Promise.all([
     explicitLookupsPromise,
-    firstPagePromise,
+    loadPagedOptions(
+      (page) => api.listKnowledgeBases(spaceId, { status: options.status, page, pageSize }, signal),
+      signal,
+      options.maxPages
+    ),
   ]);
-
-  const byId = new Map<string, KnowledgeBase>();
-  for (const item of firstPage.items) {
-    byId.set(item.id, item);
-  }
-
-  let total = Math.max(firstPage.total, byId.size);
-  let loadedCount = firstPage.items.length;
-  let currentPage = 1;
-  let exhausted = firstPage.items.length === 0 || loadedCount >= firstPage.total;
-
-  while (!exhausted && currentPage < maxPages) {
-    if (signal.aborted) {
-      break;
-    }
-    currentPage += 1;
-    const nextPage = await api.listKnowledgeBases(
-      spaceId,
-      { status: options.status, page: currentPage, pageSize },
-      signal
-    );
-    total = Math.max(total, nextPage.total);
-    if (nextPage.items.length === 0) {
-      exhausted = true;
-      break;
-    }
-    let added = 0;
-    for (const item of nextPage.items) {
-      if (!byId.has(item.id)) {
-        byId.set(item.id, item);
-        added += 1;
-      }
-    }
-    loadedCount += nextPage.items.length;
-    if (byId.size >= total || added === 0) {
-      exhausted = true;
-    }
-  }
-
-  const complete = byId.size >= total;
 
   // Authoritative fail-closed validation of explicit kbId parameters (never falls back to list cache on detail error)
   let explicitScopeError: string | null = explicitParamError;

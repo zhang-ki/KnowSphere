@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { isAbortError, PlatformApiError, toPlatformApiError } from '../api/errors';
 import {
@@ -10,7 +10,7 @@ import {
   type TaskStreamConnection,
   type TaskViewState,
 } from '../api/taskEvents';
-import type { KnowledgeBase, ResultReferenceItem, Space, Task } from '../api/types';
+import type { ResultReferenceItem, Space, Task } from '../api/types';
 import {
   CitationSourceList,
   InvestigationTracePanel,
@@ -34,7 +34,6 @@ interface TaskHeadState {
   status: 'loading' | 'ready' | 'error';
   space: Space | null;
   task: Task | null;
-  knowledgeBases: KnowledgeBase[];
   error: PlatformApiError | null;
 }
 
@@ -63,7 +62,6 @@ export function TaskDetailPage(): React.ReactElement {
     status: 'loading',
     space: null,
     task: null,
-    knowledgeBases: [],
     error: null,
   });
 
@@ -117,16 +115,14 @@ export function TaskDetailPage(): React.ReactElement {
       status: 'loading',
       space: null,
       task: null,
-      knowledgeBases: [],
       error: null,
     });
 
     Promise.all([
       api.getSpace(spaceId, controller.signal),
       api.getTask(taskId, controller.signal),
-      api.listKnowledgeBases(spaceId, { page: 1, pageSize: 100 }, controller.signal),
     ])
-      .then(([space, task, kbRes]) => {
+      .then(([space, task]) => {
         if (
           controller.signal.aborted ||
           mySeq !== headSeqRef.current ||
@@ -140,7 +136,6 @@ export function TaskDetailPage(): React.ReactElement {
             status: 'error',
             space: null,
             task: null,
-            knowledgeBases: [],
             error: new PlatformApiError(404, {
               code: 'NOT_FOUND',
               message: '请求的提问记录不存在或不属于当前空间',
@@ -155,7 +150,6 @@ export function TaskDetailPage(): React.ReactElement {
           status: 'ready',
           space,
           task,
-          knowledgeBases: kbRes.items,
           error: null,
         });
         setViewState({ key: keySnapshot, data: createTaskViewState(task) });
@@ -170,7 +164,6 @@ export function TaskDetailPage(): React.ReactElement {
           status: 'error',
           space: null,
           task: null,
-          knowledgeBases: [],
           error: toPlatformApiError(err),
         });
       });
@@ -337,17 +330,29 @@ export function TaskDetailPage(): React.ReactElement {
           status: 'loading',
           space: null,
           task: null,
-          knowledgeBases: [],
           error: null,
         };
 
-  const kbNameMap = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const kb of effectiveHead.knowledgeBases) {
-      map.set(kb.id, kb.name);
-    }
-    return map;
-  }, [effectiveHead.knowledgeBases]);
+  // Only fetch labels for this task. A missing label must not block the answer or SSE.
+  const [labels, setLabels] = useState<{ key: string; names: Map<string, string> }>();
+  const taskKbIds = effectiveHead.task?.knowledgeBaseIds;
+  useEffect(() => {
+    if (!taskKbIds?.length) return;
+    const controller = new AbortController();
+    const ids = [...new Set(taskKbIds)];
+    void Promise.allSettled(ids.map((id) => api.getKnowledgeBase(id, controller.signal)))
+      .then((results) => {
+        if (controller.signal.aborted) return;
+        const names = new Map<string, string>();
+        results.forEach((result, index) => {
+          if (result.status !== 'fulfilled') return;
+          const kb = result.value;
+          if (kb.id === ids[index] && kb.spaceId === spaceId) names.set(kb.id, kb.name);
+        });
+        setLabels({ key: headKey, names });
+      });
+    return () => controller.abort();
+  }, [api, headKey, spaceId, taskKbIds]);
 
   if (effectiveHead.status === 'loading') {
     return <LoadingSkeleton label="正在加载回答详情..." rows={3} />;
@@ -383,7 +388,9 @@ export function TaskDetailPage(): React.ReactElement {
     snapshotError && snapshotError.key === headKey ? snapshotError.error : null;
   const scopedRefError = refAuthError && refAuthError.key === headKey ? refAuthError : null;
 
-  const kbNames = task.knowledgeBaseIds.map((id) => kbNameMap.get(id) ?? '知识库');
+  const kbNames = task.knowledgeBaseIds.map((id) =>
+    labels?.key === headKey ? labels.names.get(id) ?? '知识库' : '知识库'
+  );
   const isMockExecution =
     task.executionMode === 'FAKE_AGENT_MOCK' ||
     activeView.result?.statusDetail === 'MOCK_RESULT' ||
@@ -393,7 +400,9 @@ export function TaskDetailPage(): React.ReactElement {
   const retryBaseUrl = task.sessionId
     ? `/spaces/${space.id}/sessions/${task.sessionId}`
     : `/spaces/${space.id}/tasks`;
-  const retryWithQuestionUrl = `${retryBaseUrl}?prefill=${encodeURIComponent(task.input.question)}`;
+  const retryParams = new URLSearchParams({ prefill: task.input.question });
+  for (const id of task.knowledgeBaseIds) retryParams.append('kbId', id);
+  const retryWithQuestionUrl = `${retryBaseUrl}?${retryParams}`;
 
   return (
     <div className={styles.pageNarrow} data-testid={`task-detail-${task.id}`}>
@@ -483,7 +492,7 @@ export function TaskDetailPage(): React.ReactElement {
             <Link to={retryWithQuestionUrl} className={styles.btnPrimary}>
               修改问题重试
             </Link>
-            <Link to={retryBaseUrl} className={styles.btnSecondary}>
+            <Link to={`${retryWithQuestionUrl}&adjustScope=1`} className={styles.btnSecondary}>
               调整知识库范围
             </Link>
           </div>
@@ -522,7 +531,7 @@ export function TaskDetailPage(): React.ReactElement {
                 <Link to={retryWithQuestionUrl} className={styles.btnPrimary}>
                   修改问题
                 </Link>
-                <Link to={retryBaseUrl} className={styles.btnSecondary}>
+                <Link to={`${retryWithQuestionUrl}&adjustScope=1`} className={styles.btnSecondary}>
                   调整知识库范围
                 </Link>
               </div>

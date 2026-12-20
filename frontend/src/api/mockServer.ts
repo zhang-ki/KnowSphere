@@ -1833,7 +1833,7 @@ export class MockPlatformStore {
       return { status: 404, body: cloneJson(errorFixtures.cases.notFound404.response) };
     }
     const membership = this.getActiveMembership(spaceId, ctx.actor.id);
-    if (!membership || membership.role === 'VIEWER') {
+    if (!membership || membership.role === 'VIEWER' || membership.role === 'CONTRIBUTOR') {
       return { status: 403, body: cloneJson(errorFixtures.cases.forbidden403.response) };
     }
     if (space.status === 'ARCHIVED') {
@@ -1925,6 +1925,9 @@ export class MockPlatformStore {
       return { status: 403, body: cloneJson(errorFixtures.cases.forbidden403.response) };
     }
 
+    if (this.spaces.get(kb.spaceId)?.status === 'ARCHIVED') {
+      return makeError(422, 'INVALID_STATE', '已归档空间不可修改知识库', this.nextRequestId());
+    }
     const patch = (body ?? {}) as UpdateKnowledgeBaseRequest;
     if (
       patch.name === undefined &&

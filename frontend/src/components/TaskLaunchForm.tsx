@@ -10,8 +10,14 @@ import { canWriteSpaceContent, useAppContext } from '../context/AppContext';
 import styles from '../pages/Pages.module.css';
 import { IconBook, IconChevronDown, IconSliders } from './Icons';
 import { ErrorAlert } from './StatusFeedback';
-
-export const MAX_TASK_KNOWLEDGE_BASES = 20;
+import {
+  formatKbReadinessBadge,
+  getKbReadiness,
+  MAX_TASK_KNOWLEDGE_BASES,
+  pickDefaultKbIds,
+  resolveKbScope,
+  type KbReadinessSummary,
+} from '../utils/kbScope';
 
 const sessionScopeMemory = new Map<string, string[]>();
 
@@ -19,10 +25,8 @@ function readSessionScope(storageKey: string | null): string[] | null {
   if (!storageKey) {
     return null;
   }
-  const inMemory = sessionScopeMemory.get(storageKey);
-  if (inMemory) {
-    return inMemory;
-  }
+  const fallback = sessionScopeMemory.get(storageKey);
+  if (fallback) return fallback;
   try {
     const raw = window.localStorage.getItem(storageKey);
     if (!raw) {
@@ -30,11 +34,10 @@ function readSessionScope(storageKey: string | null): string[] | null {
     }
     const parsed: unknown = JSON.parse(raw);
     if (Array.isArray(parsed) && parsed.every((item) => typeof item === 'string')) {
-      sessionScopeMemory.set(storageKey, parsed);
       return parsed;
     }
   } catch {
-    // Ignore storage unavailability in restricted browser contexts
+    return null;
   }
   return null;
 }
@@ -43,103 +46,12 @@ function writeSessionScope(storageKey: string | null, kbIds: string[]): void {
   if (!storageKey) {
     return;
   }
-  sessionScopeMemory.set(storageKey, kbIds);
   try {
     window.localStorage.setItem(storageKey, JSON.stringify(kbIds));
+    sessionScopeMemory.delete(storageKey);
   } catch {
-    // Ignore quota or privacy-mode storage errors
+    sessionScopeMemory.set(storageKey, kbIds);
   }
-}
-
-export interface KbReadinessSummary {
-  searchable: number;
-  indexing: number;
-  pendingSync: number;
-  failed: number;
-  bookmark: number;
-  archived: number;
-  total: number;
-}
-
-export function getKbReadiness(kb: KnowledgeBase): KbReadinessSummary {
-  const hasBreakdown =
-    typeof kb.searchableResourceCount === 'number' ||
-    typeof kb.indexingResourceCount === 'number' ||
-    typeof kb.failedResourceCount === 'number' ||
-    typeof kb.bookmarkResourceCount === 'number' ||
-    typeof kb.archivedResourceCount === 'number';
-  if (!hasBreakdown) {
-    return {
-      searchable: kb.resourceCount,
-      indexing: 0,
-      pendingSync: 0,
-      failed: 0,
-      bookmark: 0,
-      archived: 0,
-      total: kb.resourceCount,
-    };
-  }
-  const searchable = kb.searchableResourceCount ?? 0;
-  const indexing = kb.indexingResourceCount ?? 0;
-  const failed = kb.failedResourceCount ?? 0;
-  const bookmark = kb.bookmarkResourceCount ?? 0;
-  const archived = kb.archivedResourceCount ?? 0;
-  const pendingSync = Math.max(
-    0,
-    kb.resourceCount - searchable - indexing - failed - bookmark - archived
-  );
-  return {
-    searchable,
-    indexing,
-    pendingSync,
-    failed,
-    bookmark,
-    archived,
-    total: kb.resourceCount,
-  };
-}
-
-export function formatKbReadinessBadge(kb: KnowledgeBase): string {
-  const r = getKbReadiness(kb);
-  if (r.searchable > 0) {
-    if (r.indexing > 0) {
-      return `${r.searchable} 份可提问 · ${r.indexing} 份索引中`;
-    }
-    if (r.pendingSync > 0) {
-      return `${r.searchable} 份可提问 · ${r.pendingSync} 份待同步`;
-    }
-    if (r.failed > 0) {
-      return `${r.searchable} 份可提问 · ${r.failed} 份失败`;
-    }
-    return `${r.searchable} 份可提问`;
-  }
-  if (r.indexing > 0) {
-    return `${r.indexing} 份索引中`;
-  }
-  if (r.pendingSync > 0) {
-    return `${r.pendingSync} 份待同步`;
-  }
-  if (r.failed > 0) {
-    return `${r.failed} 份索引失败`;
-  }
-  if (r.bookmark > 0) {
-    return `仅 ${r.bookmark} 个链接`;
-  }
-  if (r.archived > 0) {
-    return '资料均已归档';
-  }
-  return '暂无资料';
-}
-
-function pickDefaultKbIds(activeKbs: KnowledgeBase[]): string[] {
-  if (activeKbs.length <= MAX_TASK_KNOWLEDGE_BASES) {
-    return activeKbs.map((kb) => kb.id);
-  }
-  const searchableFirst = [
-    ...activeKbs.filter((kb) => getKbReadiness(kb).searchable > 0),
-    ...activeKbs.filter((kb) => getKbReadiness(kb).searchable === 0),
-  ];
-  return searchableFirst.slice(0, MAX_TASK_KNOWLEDGE_BASES).map((kb) => kb.id);
 }
 
 export interface TaskLaunchFormProps {
@@ -200,73 +112,24 @@ export function TaskLaunchForm({
   );
 
   const initialSelectedKey = (initialSelectedKbIds ?? []).join(',');
-  const fallbackSelectedKey = (fallbackSelectedKbIds ?? []).join(',');
-  const activeKbIdsKey = activeKbs.map((kb) => kb.id).join(',');
-
-  type ScopeSource =
-    | 'none'
-    | 'default'
-    | 'fallback'
-    | 'saved'
-    | 'explicit'
-    | 'explicit-invalid'
-    | 'user';
-  const scopeSourceRef = useRef<ScopeSource>('none');
-
   const [operation, setOperation] = useState<TaskOperation>('QNA');
   const [selectedSessionId, setSelectedSessionId] = useState<string>(fixedSessionId ?? '');
-  const [explicitScopeBlocked, setExplicitScopeBlocked] = useState<boolean>(() => {
-    if (explicitScopeError) {
-      return true;
-    }
-    if (initialSelectedKbIds && initialSelectedKbIds.length > 0) {
-      const validSet = new Set(activeKbs.map((kb) => kb.id));
-      return initialSelectedKbIds.some((id) => !validSet.has(id));
-    }
-    return false;
-  });
-  const [selectedKbIds, setSelectedKbIds] = useState<string[]>(() => {
-    const validSet = new Set(activeKbs.map((kb) => kb.id));
-    if (explicitScopeError) {
-      scopeSourceRef.current = 'explicit-invalid';
-      return [];
-    }
-    if (initialSelectedKbIds && initialSelectedKbIds.length > 0) {
-      const matched = initialSelectedKbIds
-        .filter((id) => validSet.has(id))
-        .slice(0, MAX_TASK_KNOWLEDGE_BASES);
-      if (matched.length === initialSelectedKbIds.length && matched.length > 0) {
-        scopeSourceRef.current = 'explicit';
-        return matched;
-      }
-      scopeSourceRef.current = 'explicit-invalid';
-      return [];
-    }
-    const saved = readSessionScope(sessionStorageKey);
-    if (saved) {
-      const matched = saved.filter((id) => validSet.has(id)).slice(0, MAX_TASK_KNOWLEDGE_BASES);
-      if (matched.length > 0) {
-        scopeSourceRef.current = 'saved';
-        return matched;
-      }
-    }
-    if (fallbackSelectedKbIds && fallbackSelectedKbIds.length > 0) {
-      const matched = fallbackSelectedKbIds
-        .filter((id) => validSet.has(id))
-        .slice(0, MAX_TASK_KNOWLEDGE_BASES);
-      if (matched.length > 0) {
-        scopeSourceRef.current = 'fallback';
-        return matched;
-      }
-    }
-    if (activeKbs.length > 0) {
-      scopeSourceRef.current = 'default';
-      return pickDefaultKbIds(activeKbs);
-    }
-    return [];
-  });
+  const [manualIds, setManualIds] = useState<string[] | null>(null);
+  const savedIds = useMemo(() => readSessionScope(sessionStorageKey), [sessionStorageKey]);
+  const { ids: selectedKbIds, blocked: explicitScopeBlocked } = useMemo(
+    () => resolveKbScope({
+      active: activeKbs,
+      explicit: initialSelectedKbIds,
+      error: explicitScopeError,
+      saved: savedIds,
+      previous: fallbackSelectedKbIds,
+      manual: manualIds,
+    }),
+    [activeKbs, initialSelectedKbIds, explicitScopeError, savedIds, fallbackSelectedKbIds, manualIds]
+  );
   const [question, setQuestion] = useState(initialQuestion ?? '');
-  const [scopeOpen, setScopeOpen] = useState(() => !compactScope || Boolean(explicitScopeError));
+  const showScopeInitially = !compactScope || explicitScopeBlocked || openScopeSignal > 0;
+  const [scopeOpen, setScopeOpen] = useState(showScopeInitially);
   const [scopeSearch, setScopeSearch] = useState('');
   const [showArchivedKbs, setShowArchivedKbs] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
@@ -284,11 +147,9 @@ export function TaskLaunchForm({
     setSubmitting(false);
     setOperation('QNA');
     setSelectedSessionId(fixedSessionId ?? '');
-    scopeSourceRef.current = 'none';
-    setExplicitScopeBlocked(false);
-    setSelectedKbIds([]);
+    setManualIds(null);
     setQuestion(initialQuestion ?? '');
-    setScopeOpen(!compactScope || Boolean(explicitScopeError));
+    setScopeOpen(showScopeInitially);
     setScopeSearch('');
     setShowArchivedKbs(false);
     setShowAdvanced(false);
@@ -317,99 +178,12 @@ export function TaskLaunchForm({
   }, []);
 
   useEffect(() => {
-    const validSet = new Set(activeKbs.map((kb) => kb.id));
-    const currentSource = scopeSourceRef.current;
-    const hasExplicitScope = Boolean(initialSelectedKbIds && initialSelectedKbIds.length > 0);
-
-    if (currentSource === 'none' || currentSource === 'explicit-invalid') {
-      if (hasExplicitScope || explicitScopeError) {
-        const requested = initialSelectedKbIds ?? [];
-        const matched = requested
-          .filter((id) => validSet.has(id))
-          .slice(0, MAX_TASK_KNOWLEDGE_BASES);
-        const allMatched =
-          !explicitScopeError && requested.length > 0 && matched.length === requested.length;
-        if (allMatched) {
-          scopeSourceRef.current = 'explicit';
-          setExplicitScopeBlocked(false);
-          setSelectedKbIds(matched);
-          writeSessionScope(sessionStorageKey, matched);
-          return;
-        }
-        scopeSourceRef.current = 'explicit-invalid';
-        setExplicitScopeBlocked(true);
-        setSelectedKbIds([]);
-        setScopeOpen(true);
-        return;
-      }
-
-      if (validSet.size === 0) {
-        setSelectedKbIds([]);
-        return;
-      }
-
-      const saved = readSessionScope(sessionStorageKey);
-      if (saved) {
-        const matched = saved.filter((id) => validSet.has(id)).slice(0, MAX_TASK_KNOWLEDGE_BASES);
-        if (matched.length > 0) {
-          scopeSourceRef.current = 'saved';
-          setExplicitScopeBlocked(false);
-          setSelectedKbIds(matched);
-          return;
-        }
-      }
-      if (fallbackSelectedKbIds && fallbackSelectedKbIds.length > 0) {
-        const matched = fallbackSelectedKbIds
-          .filter((id) => validSet.has(id))
-          .slice(0, MAX_TASK_KNOWLEDGE_BASES);
-        if (matched.length > 0) {
-          scopeSourceRef.current = 'fallback';
-          setExplicitScopeBlocked(false);
-          setSelectedKbIds(matched);
-          return;
-        }
-      }
-      scopeSourceRef.current = 'default';
-      setExplicitScopeBlocked(false);
-      setSelectedKbIds(pickDefaultKbIds(activeKbs));
-      return;
+    if (explicitScopeBlocked) {
+      setScopeOpen(true);
+    } else if (manualIds === null && initialSelectedKbIds?.length) {
+      writeSessionScope(sessionStorageKey, selectedKbIds);
     }
-
-    if (validSet.size === 0) {
-      setSelectedKbIds([]);
-      return;
-    }
-
-    if (currentSource === 'default' && fallbackSelectedKbIds && fallbackSelectedKbIds.length > 0) {
-      const matched = fallbackSelectedKbIds
-        .filter((id) => validSet.has(id))
-        .slice(0, MAX_TASK_KNOWLEDGE_BASES);
-      if (matched.length > 0) {
-        scopeSourceRef.current = 'fallback';
-        setSelectedKbIds(matched);
-        return;
-      }
-    }
-
-    setSelectedKbIds((prev) => {
-      const pruned = prev.filter((id) => validSet.has(id)).slice(0, MAX_TASK_KNOWLEDGE_BASES);
-      if (pruned.length === prev.length && pruned.every((id, idx) => id === prev[idx])) {
-        return prev;
-      }
-      if (currentSource === 'user' || currentSource === 'saved') {
-        writeSessionScope(sessionStorageKey, pruned);
-      }
-      return pruned;
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    activeKbIdsKey,
-    initialSelectedKey,
-    explicitScopeError,
-    fallbackSelectedKey,
-    sessionStorageKey,
-    scopeKey,
-  ]);
+  }, [explicitScopeBlocked, initialSelectedKbIds, manualIds, selectedKbIds, sessionStorageKey]);
 
   const explicitScopeWarningText = useMemo(() => {
     if (!explicitScopeBlocked) {
@@ -431,61 +205,50 @@ export function TaskLaunchForm({
 
   const canWrite = canWriteSpaceContent(space.role) && space.status === 'ACTIVE';
 
-  const toggleKb = (kbId: string) => {
+  const selectRange = (ids: string[]) => {
     setValidationNotice(null);
-    setExplicitScopeBlocked(false);
-    scopeSourceRef.current = 'user';
-    setSelectedKbIds((prev) => {
-      if (prev.includes(kbId)) {
-        const next = prev.filter((id) => id !== kbId);
-        writeSessionScope(sessionStorageKey, next);
-        return next;
-      }
-      if (prev.length >= MAX_TASK_KNOWLEDGE_BASES) {
-        setValidationNotice(
-          `单次提问最多选择 ${MAX_TASK_KNOWLEDGE_BASES} 个知识库，请先取消其他知识库后再勾选。`
-        );
-        return prev;
-      }
-      const next = [...prev, kbId];
-      writeSessionScope(sessionStorageKey, next);
-      return next;
-    });
+    setManualIds(ids);
+    writeSessionScope(sessionStorageKey, ids);
+  };
+
+  const toggleKb = (kbId: string) => {
+    if (selectedKbIds.includes(kbId)) {
+      selectRange(selectedKbIds.filter((id) => id !== kbId));
+    } else if (selectedKbIds.length >= MAX_TASK_KNOWLEDGE_BASES) {
+      setValidationNotice(
+        `单次提问最多选择 ${MAX_TASK_KNOWLEDGE_BASES} 个知识库，请先取消其他知识库后再勾选。`
+      );
+    } else {
+      selectRange([...selectedKbIds, kbId]);
+    }
   };
 
   const selectAllActiveKbs = () => {
-    setValidationNotice(null);
-    setExplicitScopeBlocked(false);
-    scopeSourceRef.current = 'user';
-    const next = pickDefaultKbIds(activeKbs);
+    selectRange(pickDefaultKbIds(activeKbs));
     if (activeKbs.length > MAX_TASK_KNOWLEDGE_BASES) {
       setValidationNotice(
         `单次提问最多选择 ${MAX_TASK_KNOWLEDGE_BASES} 个知识库，已为你选中前 ${MAX_TASK_KNOWLEDGE_BASES} 个（优先含可提问资料的知识库）。`
       );
     }
-    setSelectedKbIds(next);
-    writeSessionScope(sessionStorageKey, next);
   };
 
-  const clearSelectedKbs = () => {
-    setValidationNotice(null);
-    scopeSourceRef.current = 'user';
-    setSelectedKbIds([]);
-    writeSessionScope(sessionStorageKey, []);
-  };
+  const clearSelectedKbs = () => selectRange([]);
+
+  const missingScope = explicitScopeBlocked || selectedKbIds.length === 0;
+  const overScopeLimit = selectedKbIds.length > MAX_TASK_KNOWLEDGE_BASES;
 
   const submitQuestion = useCallback(async () => {
     if (submittingRef.current || submitting) {
       return;
     }
-    if (explicitScopeBlocked || selectedKbIds.length === 0) {
+    if (missingScope) {
       setValidationNotice(
         explicitScopeWarningText ?? '请至少选择一个可用知识库作为搜索范围。'
       );
       setScopeOpen(true);
       return;
     }
-    if (selectedKbIds.length > MAX_TASK_KNOWLEDGE_BASES) {
+    if (overScopeLimit) {
       setValidationNotice(
         `单次提问最多选择 ${MAX_TASK_KNOWLEDGE_BASES} 个知识库，当前已选 ${selectedKbIds.length} 个，请先精简后再提交。`
       );
@@ -562,7 +325,8 @@ export function TaskLaunchForm({
     focusHintsText,
     idempotencyKey,
     submitting,
-    explicitScopeBlocked,
+    missingScope,
+    overScopeLimit,
     explicitScopeWarningText,
     compactScope,
     onTaskCreated,
@@ -1015,7 +779,11 @@ export function TaskLaunchForm({
                 </button>
               </div>
 
-              <button type="submit" className={styles.btnPrimary} disabled={submitting}>
+              <button
+                type="submit"
+                className={styles.btnPrimary}
+                disabled={submitting || missingScope || overScopeLimit}
+              >
                 {submitting ? '正在提交...' : '发送提问'}
               </button>
             </div>

@@ -827,8 +827,8 @@ export function KnowledgeBaseDetailPage(): React.ReactElement {
     return <EmptyState title="未找到知识库" description="目标知识库不存在或无访问权限。" />;
   }
 
-  const canWrite = canWriteSpaceContent(space.role);
-  const canEditKb = canEditOrArchiveKnowledgeBase(space.role);
+  const canWrite = space.status === 'ACTIVE' && canWriteSpaceContent(space.role);
+  const canEditKb = space.status === 'ACTIVE' && canEditOrArchiveKnowledgeBase(space.role);
   const isKbArchived = kb.status === 'ARCHIVED';
   const canMutateResources = canWrite && !isKbArchived;
 
@@ -916,9 +916,11 @@ export function KnowledgeBaseDetailPage(): React.ReactElement {
               </button>
             </>
           ) : null}
-          <Link to={`/spaces/${space.id}/sessions?kbId=${encodeURIComponent(kb.id)}`} className={styles.btnGhost}>
-            去提问
-          </Link>
+          {canMutateResources ? (
+            <Link to={`/spaces/${space.id}/sessions?kbId=${encodeURIComponent(kb.id)}`} className={styles.btnGhost}>
+              去提问
+            </Link>
+          ) : null}
           {canEditKb ? (
             <button
               type="button"
@@ -938,7 +940,9 @@ export function KnowledgeBaseDetailPage(): React.ReactElement {
           role="status"
           data-testid="resource-permission-readonly-notice"
         >
-          你是当前空间的只读成员，可以浏览资料和查看版本，但不能上传或修改资料。
+          {space.status === 'ARCHIVED'
+            ? '当前空间已归档，仅可浏览资料和查看版本。'
+            : '你是当前空间的只读成员，可以浏览资料和查看版本，但不能上传或修改资料。'}
         </div>
       ) : null}
 

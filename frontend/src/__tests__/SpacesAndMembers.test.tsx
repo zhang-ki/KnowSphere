@@ -6,8 +6,7 @@ import { AppRoutes } from '../App';
 import { type MockPersonaId, MockPlatformStore } from '../api/mockServer';
 import { AppProvider } from '../context/AppContext';
 
-function renderSpaces(initialRoute = '/spaces', persona: MockPersonaId = 'alice') {
-  const store = new MockPlatformStore();
+function renderSpaces(initialRoute = '/spaces', persona: MockPersonaId = 'alice', store = new MockPlatformStore()) {
   return render(
     <MemoryRouter initialEntries={[initialRoute]}>
       <AppProvider initialMode="mock" initialPersona={persona} mockStore={store}>
@@ -18,6 +17,51 @@ function renderSpaces(initialRoute = '/spaces', persona: MockPersonaId = 'alice'
 }
 
 describe('Spaces creation, member CRUD, role controls, and 403 rejection handling', () => {
+  const teamPath = '/spaces/33333333-3333-4333-8333-333333333302';
+  const kbId = '55555555-5555-4555-8555-555555555501';
+
+  it('keeps the archived team and its knowledge bases read-only even for the owner', async () => {
+    const store = new MockPlatformStore();
+    const user = userEvent.setup();
+    const page = renderSpaces(teamPath, 'alice', store);
+    await user.click(await screen.findByTestId('space-detail-archive-btn'));
+    expect(await screen.findByTestId('kb-permission-readonly-notice')).toHaveTextContent('空间已归档');
+    expect(screen.getByRole('button', { name: '创建知识库' })).toBeDisabled();
+    const card = await screen.findByTestId(`kb-card-${kbId}`);
+    expect(within(card).queryByRole('button', { name: '归档' })).not.toBeInTheDocument();
+    const owner = store.createFetch({ getPersona: () => 'alice' });
+    const res = await owner(new Request(`http://localhost/api/v1/knowledge-bases/${kbId}`, {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status: 'ARCHIVED' }),
+    }));
+    expect(res.status).toBe(422);
+    await user.click(within(card).getByRole('link', { name: '打开知识库' }));
+    expect(await screen.findByTestId('resource-permission-readonly-notice')).toHaveTextContent('空间已归档');
+    expect(screen.queryByTestId('open-upload-file-modal-btn')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('open-kb-settings-modal-btn')).not.toBeInTheDocument();
+    page.unmount();
+  });
+
+  it('permits contributor uploads but not knowledge base creation', async () => {
+    const store = new MockPlatformStore();
+    const owner = store.createFetch({ getPersona: () => 'alice' });
+    const contributor = store.createFetch({ getPersona: () => 'carol' });
+    const post = (path: string, body: object) => new Request(`http://localhost/api/v1${teamPath}/${path}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    });
+    expect((await owner(post('members', {
+      userId: '11111111-1111-4111-8111-111111111103', role: 'CONTRIBUTOR',
+    }))).status).toBe(201);
+    expect((await contributor(post('knowledge-bases', { name: '不应创建' }))).status).toBe(403);
+    renderSpaces(teamPath, 'carol', store);
+    expect(await screen.findByTestId('kb-permission-readonly-notice')).toHaveTextContent('编辑者');
+    expect(screen.getByRole('button', { name: '创建知识库' })).toBeDisabled();
+    const card = await screen.findByTestId(`kb-card-${kbId}`);
+    await userEvent.setup().click(within(card).getByRole('link', { name: '打开知识库' }));
+    expect(await screen.findByTestId('open-upload-file-modal-btn')).toBeEnabled();
+    expect(screen.queryByTestId('open-kb-settings-modal-btn')).not.toBeInTheDocument();
+  });
+
   it('filters and creates a new TEAM space and displays personal & team spaces', async () => {
     const user = userEvent.setup();
     renderSpaces('/spaces');

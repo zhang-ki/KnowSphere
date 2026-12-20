@@ -32,7 +32,7 @@ import {
   TaskStatusBadge,
 } from '../components/RoleBadge';
 import { EmptyState, ErrorAlert, LoadingSkeleton } from '../components/StatusFeedback';
-import { TaskLaunchForm, MAX_TASK_KNOWLEDGE_BASES } from '../components/TaskLaunchForm';
+import { TaskLaunchForm } from '../components/TaskLaunchForm';
 import { TechnicalDetails } from '../components/TechnicalDetails';
 import { canWriteSpaceContent, useAppContext } from '../context/AppContext';
 import { buildCitationJumpUrl } from '../utils/citations';
@@ -92,7 +92,9 @@ export function SessionDetailPage(): React.ReactElement {
   const [renaming, setRenaming] = useState(false);
   const [renameInput, setRenameInput] = useState('');
   const [mutatingSession, setMutatingSession] = useState(false);
-  const [openScopeSignal, setOpenScopeSignal] = useState(0);
+  const [openScopeSignal, setOpenScopeSignal] = useState(
+    () => (searchParams.get('adjustScope') === '1' ? 1 : 0)
+  );
   const [copiedTaskId, setCopiedTaskId] = useState<string | null>(null);
   const [sessionActionError, setSessionActionError] = useState<{
     key: string;
@@ -108,7 +110,7 @@ export function SessionDetailPage(): React.ReactElement {
   const scopeSectionRef = useRef<HTMLDivElement | null>(null);
 
   const explicitKbParams = useMemo(
-    () => parseExplicitKbParams(searchParams, MAX_TASK_KNOWLEDGE_BASES),
+    () => parseExplicitKbParams(searchParams),
     [searchParams]
   );
   const explicitKbSignature = explicitKbParams.hasExplicitParam
@@ -143,6 +145,18 @@ export function SessionDetailPage(): React.ReactElement {
   currentTasksKeyRef.current = tasksKey;
   const selectSpaceRef = useRef(selectSpace);
   selectSpaceRef.current = selectSpace;
+
+  const adjustScopeParam = searchParams.get('adjustScope');
+  const prefillParam = searchParams.get('prefill')?.trim() ?? '';
+
+  useEffect(() => {
+    if (adjustScopeParam === '1') {
+      setOpenScopeSignal((n) => n + 1);
+    }
+    if (prefillParam) {
+      setPrefillQuestion(prefillParam);
+    }
+  }, [adjustScopeParam, prefillParam, spaceId, sessionId]);
 
   useEffect(() => {
     setPage(1);

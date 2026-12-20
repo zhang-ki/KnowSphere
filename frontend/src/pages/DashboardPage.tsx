@@ -9,7 +9,7 @@ import {
 import type { KnowledgeBase, Session } from '../api/types';
 import { IconPlus } from '../components/Icons';
 import { EmptyState, ErrorAlert, LoadingSkeleton } from '../components/StatusFeedback';
-import { formatKbReadinessBadge, getKbReadiness } from '../components/TaskLaunchForm';
+import { formatKbReadinessBadge, getKbReadiness } from '../utils/kbScope';
 import { TechnicalDetails } from '../components/TechnicalDetails';
 import { canWriteSpaceContent, useAppContext } from '../context/AppContext';
 import { formatFriendlyTime } from '../utils/format';

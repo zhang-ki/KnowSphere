@@ -20,7 +20,6 @@ import { TechnicalDetails } from '../components/TechnicalDetails';
 import {
   canEditOrArchiveKnowledgeBase,
   canManageSpaceMembers,
-  canWriteSpaceContent,
   useAppContext,
 } from '../context/AppContext';
 import { formatFriendlyTime } from '../utils/format';
@@ -373,8 +372,7 @@ export function SpaceDetailPage(): React.ReactElement {
     ? actorState.data?.organizations.find((o) => o.id === space.organizationId)?.name ?? '团队组织'
     : null;
 
-  const canCreateKb = canWriteSpaceContent(space.role) && space.status === 'ACTIVE';
-  const canArchiveKb = canEditOrArchiveKnowledgeBase(space.role);
+  const canManageKb = space.status === 'ACTIVE' && canEditOrArchiveKnowledgeBase(space.role);
 
   return (
     <div className={styles.page} data-testid={`space-detail-${space.id}`}>
@@ -426,15 +424,17 @@ export function SpaceDetailPage(): React.ReactElement {
         </div>
       </div>
 
-      {!canCreateKb ? (
+      {!canManageKb ? (
         <div
           className={styles.noticeWarning}
           role="status"
           data-testid="kb-permission-readonly-notice"
         >
-          {space.role === 'VIEWER'
-            ? '你是当前空间的只读成员，仅可浏览知识库与历史回答。'
-            : '当前空间已归档，无法新建或修改知识库。'}
+          {space.status === 'ARCHIVED'
+            ? '当前空间已归档，无法新建或修改知识库。'
+            : space.role === 'CONTRIBUTOR'
+              ? '你可以向已有知识库添加资料，创建或管理知识库需要编辑者及以上权限。'
+              : '你是当前空间的只读成员，仅可浏览知识库与历史回答。'}
         </div>
       ) : null}
 
@@ -515,7 +515,7 @@ export function SpaceDetailPage(): React.ReactElement {
             <EmptyState
               title="还没有知识库"
               description={
-                canCreateKb
+                canManageKb
                   ? '在右侧创建一个知识库，然后上传文档或导入代码仓库即可开始提问。'
                   : '当前筛选条件下没有知识库。'
               }
@@ -554,7 +554,7 @@ export function SpaceDetailPage(): React.ReactElement {
                       >
                         打开知识库
                       </Link>
-                      {canArchiveKb ? (
+                      {canManageKb ? (
                         <button
                           type="button"
                           className={styles.btnSecondary}
@@ -607,7 +607,7 @@ export function SpaceDetailPage(): React.ReactElement {
                 className={styles.input}
                 placeholder="例如：课程笔记、产品文档"
                 value={kbName}
-                disabled={!canCreateKb || creatingKb}
+                disabled={!canManageKb || creatingKb}
                 onChange={(e) => setKbName(e.target.value)}
               />
             </div>
@@ -624,7 +624,7 @@ export function SpaceDetailPage(): React.ReactElement {
                 className={styles.input}
                 placeholder="简要说明此知识库存放哪些资料..."
                 value={kbDescription}
-                disabled={!canCreateKb || creatingKb}
+                disabled={!canManageKb || creatingKb}
                 onChange={(e) => setKbDescription(e.target.value)}
               />
             </div>
@@ -644,13 +644,13 @@ export function SpaceDetailPage(): React.ReactElement {
                       maxLength={128}
                       className={`${styles.input} ${styles.mono}`}
                       value={kbIdempotencyKey}
-                      disabled={!canCreateKb || creatingKb}
+                      disabled={!canManageKb || creatingKb}
                       onChange={(e) => setKbIdempotencyKey(e.target.value)}
                     />
                     <button
                       type="button"
                       className={styles.btnSecondary}
-                      disabled={!canCreateKb || creatingKb}
+                      disabled={!canManageKb || creatingKb}
                       onClick={() => setKbIdempotencyKey(generateIdempotencyKey())}
                     >
                       重新生成
@@ -663,7 +663,7 @@ export function SpaceDetailPage(): React.ReactElement {
             <button
               type="submit"
               className={styles.btnPrimary}
-              disabled={!canCreateKb || creatingKb}
+              disabled={!canManageKb || creatingKb}
             >
               {creatingKb ? '创建中...' : '创建知识库'}
             </button>

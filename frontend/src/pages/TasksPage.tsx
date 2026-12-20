@@ -17,11 +17,12 @@ import {
   TaskStatusBadge,
 } from '../components/RoleBadge';
 import { EmptyState, ErrorAlert, LoadingSkeleton } from '../components/StatusFeedback';
-import { MAX_TASK_KNOWLEDGE_BASES, TaskLaunchForm } from '../components/TaskLaunchForm';
+import { TaskLaunchForm } from '../components/TaskLaunchForm';
 import { TechnicalDetails } from '../components/TechnicalDetails';
 import { useAppContext } from '../context/AppContext';
 import { formatFriendlyTime } from '../utils/format';
 import { loadAllSpaceKnowledgeBases, parseExplicitKbParams } from '../utils/knowledgeBases';
+import { loadPagedOptions } from '../utils/pagedOptions';
 import styles from './Pages.module.css';
 
 interface SpaceResourcesState {
@@ -58,7 +59,7 @@ export function TasksPage(): React.ReactElement {
 
   const prefillQuestion = searchParams.get('prefill')?.trim() ?? '';
   const explicitKbParams = useMemo(
-    () => parseExplicitKbParams(searchParams, MAX_TASK_KNOWLEDGE_BASES),
+    () => parseExplicitKbParams(searchParams),
     [searchParams]
   );
   const explicitKbSignature = explicitKbParams.hasExplicitParam
@@ -126,7 +127,10 @@ export function TasksPage(): React.ReactElement {
         explicitKbIds: explicitKbParams.kbIds,
         explicitParamError: explicitKbParams.invalidParamError,
       }),
-      api.listSessions({ spaceId, page: 1, pageSize: 100 }, controller.signal),
+      loadPagedOptions(
+        (page) => api.listSessions({ spaceId, status: 'ACTIVE', page, pageSize: 100 }, controller.signal),
+        controller.signal
+      ),
     ])
       .then(([space, kbRes, sessionRes]) => {
         if (
@@ -142,7 +146,7 @@ export function TasksPage(): React.ReactElement {
           space,
           knowledgeBases: kbRes.items,
           explicitScopeError: kbRes.explicitScopeError,
-          sessions: sessionRes.items,
+          sessions: Array.from(sessionRes.byId.values()),
           error: null,
         });
         selectSpaceRef.current(space.id);
@@ -374,7 +378,7 @@ export function TasksPage(): React.ReactElement {
                           ) : null}
                         </div>
                         <h3 className={styles.itemTitle}>
-                          <Link to={`/spaces/${space.id}/tasks/${task.id}`}>
+                          <Link className={styles.taskTitleLink} to={`/spaces/${space.id}/tasks/${task.id}`}>
                             {task.input.question}
                           </Link>
                         </h3>

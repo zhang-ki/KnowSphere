@@ -1,3 +1,4 @@
+import { MAX_TASK_KNOWLEDGE_BASES } from '../utils/kbScope';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
@@ -6,7 +7,7 @@ import { AppRoutes } from '../App';
 import { MockPlatformStore } from '../api/mockServer';
 import type { KnowledgeBase, ResultReferenceItem, Space, Task } from '../api/types';
 import { MarkdownContent } from '../components/MarkdownContent';
-import { MAX_TASK_KNOWLEDGE_BASES, TaskLaunchForm } from '../components/TaskLaunchForm';
+import { TaskLaunchForm } from '../components/TaskLaunchForm';
 import { AppProvider } from '../context/AppContext';
 import { buildCitationJumpUrl, parseCitationLocation } from '../utils/citations';
 import { formatFriendlyTime } from '../utils/format';
@@ -142,9 +143,18 @@ describe('Product Redesign P0/P1 UX Primitives & Flows', () => {
     );
 
     const banner = await screen.findByTestId('insufficient-banner');
+    expect(await screen.findByText('市场与行业研究库')).toBeInTheDocument();
     expect(banner).toHaveTextContent('所选知识库里找不到足够依据');
     expect(within(banner).getByRole('link', { name: '修改问题' })).toBeInTheDocument();
-    expect(within(banner).getByRole('link', { name: '调整知识库范围' })).toBeInTheDocument();
+    const adjust = within(banner).getByRole('link', { name: '调整知识库范围' });
+    for (const link of [adjust, within(banner).getByRole('link', { name: '修改问题' })]) {
+      const url = new URL(link.getAttribute('href')!, window.location.href);
+      expect(url.searchParams.getAll('kbId')).toEqual(task.knowledgeBaseIds);
+      expect(url.searchParams.get('prefill')).toBe(task.input.question);
+    }
+    await userEvent.setup().click(adjust);
+    expect(await screen.findByTestId('kb-scope-trigger')).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByLabelText('输入你的问题')).toHaveValue(task.input.question);
   });
 
   it('displays SYNC_FAILED reason and recovery button on ResourceDetailPage and format-mismatch hint in Upload New Version modal', async () => {
