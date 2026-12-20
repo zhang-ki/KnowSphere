@@ -28,27 +28,6 @@ public class KnowledgeBaseResourceCountAdapter implements KnowledgeBaseResourceC
 
     @Override
     @Transactional(readOnly = true)
-    public long countCatalogResources(UUID knowledgeBaseId) {
-        return resourceRepository.countByKnowledgeBaseIdAndStatusNot(knowledgeBaseId, ResourceStatus.DELETED);
-    }
-
-    @Override
-    @Transactional(readOnly = true)
-    public Map<UUID, Long> countCatalogResourcesByKnowledgeBaseIds(Collection<UUID> knowledgeBaseIds) {
-        if (knowledgeBaseIds == null || knowledgeBaseIds.isEmpty()) {
-            return Map.of();
-        }
-        Map<UUID, Long> counts = new HashMap<>();
-        for (Object[] row : resourceRepository.countGroupedByKnowledgeBaseIds(knowledgeBaseIds, ResourceStatus.DELETED)) {
-            UUID kbId = (UUID) row[0];
-            Long count = toLong(row[1]);
-            counts.put(kbId, count);
-        }
-        return counts;
-    }
-
-    @Override
-    @Transactional(readOnly = true)
     public ResourceReadinessCounts countResourceReadiness(UUID knowledgeBaseId) {
         if (knowledgeBaseId == null) {
             return ResourceReadinessCounts.ZERO;

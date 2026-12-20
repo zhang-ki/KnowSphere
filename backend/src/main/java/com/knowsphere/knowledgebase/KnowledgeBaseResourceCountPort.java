@@ -17,10 +17,6 @@ public interface KnowledgeBaseResourceCountPort {
         public static final ResourceReadinessCounts ZERO = new ResourceReadinessCounts(0, 0, 0, 0, 0, 0);
     }
 
-    long countCatalogResources(UUID knowledgeBaseId);
-
-    Map<UUID, Long> countCatalogResourcesByKnowledgeBaseIds(Collection<UUID> knowledgeBaseIds);
-
     ResourceReadinessCounts countResourceReadiness(UUID knowledgeBaseId);
 
     Map<UUID, ResourceReadinessCounts> countResourceReadinessByKnowledgeBaseIds(Collection<UUID> knowledgeBaseIds);

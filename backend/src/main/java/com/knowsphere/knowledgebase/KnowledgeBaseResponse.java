@@ -19,25 +19,6 @@ public record KnowledgeBaseResponse(
         Instant createdAt,
         Instant updatedAt
 ) {
-    public static KnowledgeBaseResponse from(KnowledgeBaseEntity entity, long resourceCount) {
-        return new KnowledgeBaseResponse(
-                entity.getId(),
-                entity.getSpaceId(),
-                entity.getName(),
-                entity.getDescription(),
-                entity.getStatus(),
-                resourceCount,
-                0L,
-                0L,
-                0L,
-                0L,
-                0L,
-                entity.getCreatedBy(),
-                entity.getCreatedAt(),
-                entity.getUpdatedAt()
-        );
-    }
-
     public static KnowledgeBaseResponse from(
             KnowledgeBaseEntity entity,
             KnowledgeBaseResourceCountPort.ResourceReadinessCounts counts

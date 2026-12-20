@@ -38,20 +38,6 @@ public interface ResourceRepository extends JpaRepository<ResourceEntity, UUID> 
             Collection<ResourceStatus> statuses
     );
 
-    long countByKnowledgeBaseIdAndStatusNot(UUID knowledgeBaseId, ResourceStatus excludedStatus);
-
-    @Query("""
-            SELECT r.knowledgeBaseId, COUNT(r.id)
-            FROM ResourceEntity r
-            WHERE r.knowledgeBaseId IN :kbIds
-              AND r.status <> :excludedStatus
-            GROUP BY r.knowledgeBaseId
-            """)
-    List<Object[]> countGroupedByKnowledgeBaseIds(
-            @Param("kbIds") Collection<UUID> kbIds,
-            @Param("excludedStatus") ResourceStatus excludedStatus
-    );
-
     @Query("""
             SELECT r.knowledgeBaseId,
                    COUNT(r.id),

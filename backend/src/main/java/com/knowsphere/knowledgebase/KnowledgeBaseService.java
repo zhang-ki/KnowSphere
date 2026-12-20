@@ -248,7 +248,7 @@ public class KnowledgeBaseService {
                 Map.of("name", entity.getName())
         );
 
-        return KnowledgeBaseResponse.from(entity, 0L);
+        return KnowledgeBaseResponse.from(entity, KnowledgeBaseResourceCountPort.ResourceReadinessCounts.ZERO);
     }
 
     private String normalizeName(String rawName) {
