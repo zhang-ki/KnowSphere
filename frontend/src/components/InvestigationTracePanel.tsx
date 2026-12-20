@@ -284,6 +284,9 @@ export interface CitationSourceListProps {
   references: readonly ResultReferenceItem[];
   checkingRefId: string | null;
   onOpenReference: (ref: ResultReferenceItem) => void;
+  previewingRefId?: string | null;
+  activePreviewRefId?: string | null;
+  onPreviewReference?: (ref: ResultReferenceItem) => void;
   testId?: string;
 }
 
@@ -291,6 +294,9 @@ export function CitationSourceList({
   references,
   checkingRefId,
   onOpenReference,
+  previewingRefId = null,
+  activePreviewRefId = null,
+  onPreviewReference,
   testId = 'citation-source-list',
 }: CitationSourceListProps): React.ReactElement | null {
   if (references.length === 0) {
@@ -303,11 +309,13 @@ export function CitationSourceList({
         const parsed = parseCitationLocation(ref);
         const canOpen = Boolean(ref.knowledgeBaseId && ref.resourceId);
         const isChecking = checkingRefId === ref.id;
+        const isPreviewing = previewingRefId === ref.id;
+        const isActivePreview = activePreviewRefId === ref.id;
 
         return (
           <article
             key={ref.id}
-            className={styles.citationCard}
+            className={`${styles.citationCard} ${isActivePreview ? styles.citationCardActive : ''}`}
             data-testid={`result-reference-${ref.id}`}
           >
             <div className={styles.citationHeader}>
@@ -331,12 +339,26 @@ export function CitationSourceList({
                 </span>
               )}
 
-              <CitationRevisionBadges
-                isHistorical={ref.isHistorical}
-                sourceRevisionId={ref.sourceRevisionId}
-                commitSha={ref.commitSha}
-                resourceVersionId={ref.resourceVersionId}
-              />
+              <div className={styles.citationRightMeta}>
+                <CitationRevisionBadges
+                  isHistorical={ref.isHistorical}
+                  sourceRevisionId={ref.sourceRevisionId}
+                  commitSha={ref.commitSha}
+                  resourceVersionId={ref.resourceVersionId}
+                />
+                {canOpen && onPreviewReference ? (
+                  <button
+                    type="button"
+                    className={`${styles.citationPreviewBtn} ${isActivePreview ? styles.citationPreviewBtnActive : ''}`}
+                    disabled={isPreviewing || isChecking}
+                    data-testid={`preview-reference-${ref.id}`}
+                    onClick={() => onPreviewReference(ref)}
+                    title="在右侧原文栏直接查看本条引用片段"
+                  >
+                    {isPreviewing ? '加载中…' : isActivePreview ? '正在预览' : '同屏预览'}
+                  </button>
+                ) : null}
+              </div>
             </div>
 
             {ref.excerptSummary ? (

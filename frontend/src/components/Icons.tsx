@@ -174,3 +174,103 @@ export function IconGitBranch({ size = 15, className }: IconProps): React.ReactE
     </svg>
   );
 }
+
+export function IconBookmark({ size = 14, className }: IconProps): React.ReactElement {
+  return (
+    <svg {...baseProps(size, className)}>
+      <path d="M6 4.5A1.5 1.5 0 0 1 7.5 3h9A1.5 1.5 0 0 1 18 4.5V21l-6-4-6 4V4.5Z" />
+    </svg>
+  );
+}
+
+export function IconSparkles({ size = 14, className }: IconProps): React.ReactElement {
+  return (
+    <svg {...baseProps(size, className)}>
+      <path d="m12 3 1.7 4.8L18.5 9.5l-4.8 1.7L12 16l-1.7-4.8L5.5 9.5l4.8-1.7L12 3Z" />
+      <path d="m18.5 15 .8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8.8-2.2Z" />
+    </svg>
+  );
+}
+
+export function IconNetwork({ size = 14, className }: IconProps): React.ReactElement {
+  return (
+    <svg {...baseProps(size, className)}>
+      <rect x="3" y="9.5" width="5" height="5" rx="1" />
+      <rect x="16" y="4" width="5" height="4.5" rx="1" />
+      <rect x="16" y="15.5" width="5" height="4.5" rx="1" />
+      <path d="M8 12h4M12 12V6.25h4M12 12v5.75h4" />
+    </svg>
+  );
+}
+
+export function IconFileText({ size = 14, className }: IconProps): React.ReactElement {
+  return (
+    <svg {...baseProps(size, className)}>
+      <path d="M14 3H6.5A1.5 1.5 0 0 0 5 4.5v15A1.5 1.5 0 0 0 6.5 21h11a1.5 1.5 0 0 0 1.5-1.5V8l-5-5Z" />
+      <path d="M14 3v5h5M8.5 13h7M8.5 17h5" />
+    </svg>
+  );
+}
+
+export function IconPanelLeft({ size = 15, className }: IconProps): React.ReactElement {
+  return (
+    <svg {...baseProps(size, className)}>
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <path d="M9 4v16" />
+    </svg>
+  );
+}
+
+export function IconPanelRight({ size = 15, className }: IconProps): React.ReactElement {
+  return (
+    <svg {...baseProps(size, className)}>
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <path d="M15 4v16" />
+    </svg>
+  );
+}
+
+export function IconChevronRight({ size = 14, className }: IconProps): React.ReactElement {
+  return (
+    <svg {...baseProps(size, className)}>
+      <path d="m9 6 6 6-6 6" />
+    </svg>
+  );
+}
+
+export function IconDownload({ size = 14, className }: IconProps): React.ReactElement {
+  return (
+    <svg {...baseProps(size, className)}>
+      <path d="M12 4v11m0 0-4-4m4 4 4-4" />
+      <path d="M5 19h14" />
+    </svg>
+  );
+}
+
+export function IconUpload({ size = 14, className }: IconProps): React.ReactElement {
+  return (
+    <svg {...baseProps(size, className)}>
+      <path d="M12 15V4m0 0-4 4m4-4 4 4" />
+      <path d="M5 19h14" />
+    </svg>
+  );
+}
+
+export function IconRefresh({ size = 14, className }: IconProps): React.ReactElement {
+  return (
+    <svg {...baseProps(size, className)}>
+      <path d="M20 11a8 8 0 0 0-14.5-4.6L4 8" />
+      <path d="M4 4v4h4" />
+      <path d="M4 13a8 8 0 0 0 14.5 4.6L20 16" />
+      <path d="M20 20v-4h-4" />
+    </svg>
+  );
+}
+
+export function IconMaximize({ size = 14, className }: IconProps): React.ReactElement {
+  return (
+    <svg {...baseProps(size, className)}>
+      <path d="M15 4h5v5M9 20H4v-5M20 4l-6 6M4 20l6-6" />
+    </svg>
+  );
+}

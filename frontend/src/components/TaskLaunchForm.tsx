@@ -11,48 +11,16 @@ import styles from '../pages/Pages.module.css';
 import { IconBook, IconChevronDown, IconSliders } from './Icons';
 import { ErrorAlert } from './StatusFeedback';
 import {
+  buildSessionScopeStorageKey,
   formatKbReadinessBadge,
   getKbReadiness,
   MAX_TASK_KNOWLEDGE_BASES,
   pickDefaultKbIds,
+  readSessionScope,
   resolveKbScope,
+  writeSessionScope,
   type KbReadinessSummary,
 } from '../utils/kbScope';
-
-const sessionScopeMemory = new Map<string, string[]>();
-
-function readSessionScope(storageKey: string | null): string[] | null {
-  if (!storageKey) {
-    return null;
-  }
-  const fallback = sessionScopeMemory.get(storageKey);
-  if (fallback) return fallback;
-  try {
-    const raw = window.localStorage.getItem(storageKey);
-    if (!raw) {
-      return null;
-    }
-    const parsed: unknown = JSON.parse(raw);
-    if (Array.isArray(parsed) && parsed.every((item) => typeof item === 'string')) {
-      return parsed;
-    }
-  } catch {
-    return null;
-  }
-  return null;
-}
-
-function writeSessionScope(storageKey: string | null, kbIds: string[]): void {
-  if (!storageKey) {
-    return;
-  }
-  try {
-    window.localStorage.setItem(storageKey, JSON.stringify(kbIds));
-    sessionScopeMemory.delete(storageKey);
-  } catch {
-    sessionScopeMemory.set(storageKey, kbIds);
-  }
-}
 
 export interface TaskLaunchFormProps {
   space: Space;
@@ -65,6 +33,8 @@ export interface TaskLaunchFormProps {
   initialSelectedKbIds?: string[];
   explicitScopeError?: string | null;
   fallbackSelectedKbIds?: string[];
+  controlledManualIds?: string[] | null;
+  onManualIdsChange?: (ids: string[]) => void;
   questionInputRef?: React.RefObject<HTMLTextAreaElement | null>;
   scopeSectionRef?: React.RefObject<HTMLDivElement | null>;
   onTaskCreated: (task: Task) => void;
@@ -89,16 +59,16 @@ export function TaskLaunchForm({
   initialSelectedKbIds,
   explicitScopeError = null,
   fallbackSelectedKbIds,
+  controlledManualIds,
+  onManualIdsChange,
   questionInputRef,
   scopeSectionRef,
   onTaskCreated,
 }: TaskLaunchFormProps): React.ReactElement {
-  const { api, mode, persona } = useAppContext();
+  const { api, mode, storageIdentity } = useAppContext();
 
-  const scopeKey = `${persona}:${space.id}:${fixedSessionId ?? ''}`;
-  const sessionStorageKey = fixedSessionId
-    ? `ks:session-kb-scope:${persona}:${space.id}:${fixedSessionId}`
-    : null;
+  const scopeKey = `${storageIdentity}:${space.id}:${fixedSessionId ?? ''}`;
+  const sessionStorageKey = buildSessionScopeStorageKey(storageIdentity, space.id, fixedSessionId);
   const currentScopeKeyRef = useRef(scopeKey);
   currentScopeKeyRef.current = scopeKey;
 
@@ -114,7 +84,8 @@ export function TaskLaunchForm({
   const initialSelectedKey = (initialSelectedKbIds ?? []).join(',');
   const [operation, setOperation] = useState<TaskOperation>('QNA');
   const [selectedSessionId, setSelectedSessionId] = useState<string>(fixedSessionId ?? '');
-  const [manualIds, setManualIds] = useState<string[] | null>(null);
+  const [internalManualIds, setInternalManualIds] = useState<string[] | null>(null);
+  const manualIds = controlledManualIds !== undefined ? controlledManualIds : internalManualIds;
   const savedIds = useMemo(() => readSessionScope(sessionStorageKey), [sessionStorageKey]);
   const { ids: selectedKbIds, blocked: explicitScopeBlocked } = useMemo(
     () => resolveKbScope({
@@ -147,7 +118,7 @@ export function TaskLaunchForm({
     setSubmitting(false);
     setOperation('QNA');
     setSelectedSessionId(fixedSessionId ?? '');
-    setManualIds(null);
+    setInternalManualIds(null);
     setQuestion(initialQuestion ?? '');
     setScopeOpen(showScopeInitially);
     setScopeSearch('');
@@ -207,7 +178,11 @@ export function TaskLaunchForm({
 
   const selectRange = (ids: string[]) => {
     setValidationNotice(null);
-    setManualIds(ids);
+    if (onManualIdsChange) {
+      onManualIdsChange(ids);
+    } else {
+      setInternalManualIds(ids);
+    }
     writeSessionScope(sessionStorageKey, ids);
   };
 

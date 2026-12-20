@@ -5,6 +5,10 @@
   background: var(--color-bg);
 }
 
+.shellNotebook {
+  grid-template-columns: 204px minmax(0, 1fr);
+}
+
 .sidebar {
   position: sticky;
   top: 0;
@@ -290,8 +294,18 @@
   padding: 28px 32px 64px;
 }
 
+.mainNotebook {
+  max-width: 100%;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+}
+
 @media (max-width: 960px) {
-  .shell {
+  .shell,
+  .shellNotebook {
     grid-template-columns: 1fr;
   }
 
@@ -372,5 +386,10 @@
 
   .main {
     padding: 18px 16px 48px;
+  }
+
+  .mainNotebook {
+    padding: 0;
+    min-height: auto;
   }
 }

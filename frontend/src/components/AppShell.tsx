@@ -25,6 +25,7 @@ export function AppShell(): React.ReactElement {
   const {
     mode,
     persona,
+    storageIdentity,
     setPersona,
     setLiveBearerToken,
     actorState,
@@ -72,9 +73,10 @@ export function AppShell(): React.ReactElement {
     mode === 'live' &&
     actorState.status === 'error' &&
     actorState.error?.code === 'UNAUTHENTICATED';
+  const isNotebookRoute = /^\/spaces\/[^/]+\/sessions\/[^/]+$/.test(location.pathname);
 
   return (
-    <div className={styles.shell}>
+    <div className={`${styles.shell} ${isNotebookRoute ? styles.shellNotebook : ''}`}>
       <a href="#main-content" className="skip-link">
         跳转到主内容
       </a>
@@ -260,7 +262,11 @@ export function AppShell(): React.ReactElement {
       </aside>
 
       <div className={styles.contentColumn}>
-        <main id="main-content" className={styles.main} tabIndex={-1}>
+        <main
+          id="main-content"
+          className={`${styles.main} ${isNotebookRoute ? styles.mainNotebook : ''}`}
+          tabIndex={-1}
+        >
           {isUnauthenticated ? (
             <AuthPanel onAuthenticated={() => void refreshActor()} />
           ) : actorState.status === 'error' && actorState.error ? (
@@ -269,10 +275,10 @@ export function AppShell(): React.ReactElement {
               onRecoverAuth={mode === 'mock' ? () => setPersona('alice') : () => void refreshActor()}
               onRetry={() => void refreshActor()}
             />
-          ) : actorState.status === 'loading' && !actorState.data ? (
+          ) : !storageIdentity || !actorState.data ? (
             <LoadingSkeleton label="正在加载工作台..." rows={2} />
           ) : (
-            <Outlet />
+            <Outlet key={storageIdentity} />
           )}
         </main>
       </div>

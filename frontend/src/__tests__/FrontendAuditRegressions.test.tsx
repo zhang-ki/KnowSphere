@@ -195,6 +195,47 @@ describe('Frontend Audit Regressions (P1/P2 findings + TC-37/TC-38/TC-40)', () =
       };
     }
 
+    it('keeps 101 libraries lazy, searches page two of an unopened library and tracks indexing', async () => {
+      const store = new MockPlatformStore();
+      const kbs = Array.from({ length: 101 }, (_, i) =>
+        makeKb(i + 1, { resourceCount: i === 100 ? 51 : 0 })
+      );
+      const last = kbs[100]!;
+      const base = createManyKbFetch(store, kbs);
+      const pages: number[] = [];
+      const customFetch: typeof fetch = async (input, init) => {
+        const req = input instanceof Request ? input : new Request(input, init);
+        const url = new URL(req.url);
+        if (url.pathname !== `/api/v1/knowledge-bases/${last.id}/resources`) return base(req);
+        const page = Number(url.searchParams.get('page'));
+        pages.push(page);
+        const items = Array.from({ length: page === 1 ? 50 : 1 }, (_, i) => ({
+          id: `res-${page}-${i}`, knowledgeBaseId: last.id, type: 'FILE', status: 'STORED',
+          displayName: page === 1 ? `First ${i}` : 'Hidden document',
+          agentSyncStatus: page === 2 && pages.length === 2 ? 'SYNC_PENDING' : 'SYNCED',
+        }));
+        return Response.json({ items, total: 51, page, pageSize: 50 });
+      };
+      const user = userEvent.setup();
+      render(
+        <MemoryRouter initialEntries={[`/spaces/${SPACE_TEAM_ID}/sessions/${SESSION_TEAM_ID}`]}>
+          <AppProvider initialMode="mock" mockStore={store} customFetch={customFetch}>
+            <AppRoutes />
+          </AppProvider>
+        </MemoryRouter>
+      );
+      const panel = within(await screen.findByTestId('notebook-sources-panel'));
+      expect(panel.getAllByTestId(/^source-kb-item-/)).toHaveLength(30);
+      await user.click(panel.getByText(/展开其余 71/));
+      expect(panel.getAllByTestId(/^source-kb-item-/)).toHaveLength(101);
+      expect(pages).toEqual([]);
+      await user.type(panel.getByLabelText('筛选来源'), 'Hidden');
+      expect(await panel.findByText('Hidden document')).toBeVisible();
+      expect(pages).toEqual([1, 2]);
+      await waitFor(() => expect(pages).toEqual([1, 2, 1, 2]), { timeout: 5000 });
+      expect(panel.getAllByTestId(/^source-kb-item-/)).toHaveLength(1);
+    }, 12000);
+
     it('loads page 2+ KBs and submits ONLY the 101st KB when entering session with ?kbId=kb101', async () => {
       const store = new MockPlatformStore();
       const kbs = Array.from({ length: 101 }, (_, i) => makeKb(i + 1));

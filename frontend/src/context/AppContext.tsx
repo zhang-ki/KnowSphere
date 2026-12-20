@@ -29,6 +29,7 @@ export interface AppContextValue {
   mode: ApiMode;
   api: PlatformApi;
   persona: MockPersonaId;
+  storageIdentity: string;
   setPersona: (persona: MockPersonaId) => void;
   liveBearerToken: string;
   setLiveBearerToken: (token: string) => void;
@@ -201,11 +202,14 @@ export function AppProvider({
     return mode === 'mock' ? store.getDirectoryUsers() : [];
   }, [mode, store, actorState.data]);
 
+  const userId = actorState.data?.user.id;
   const value: AppContextValue = useMemo(
     () => ({
       mode,
       api,
       persona,
+      // Live users share a mock persona. Never adopt its unowned legacy notes.
+      storageIdentity: mode === 'mock' ? persona : userId ? `live:${userId}` : '',
       setPersona,
       liveBearerToken,
       setLiveBearerToken,
@@ -220,6 +224,7 @@ export function AppProvider({
     [
       mode,
       api,
+      userId,
       persona,
       setPersona,
       liveBearerToken,

@@ -121,3 +121,48 @@ export function resolveKbScope({ active, explicit, error, saved, previous, manua
   if (previous?.length) return { ids: eligible(previous), blocked: false };
   return { ids: pickDefaultKbIds(active), blocked: false };
 }
+
+const sessionScopeMemory = new Map<string, string[]>();
+
+export function buildSessionScopeStorageKey(
+  storageIdentity: string,
+  spaceId: string,
+  sessionId?: string | null
+): string | null {
+  return sessionId ? `ks:session-kb-scope:${storageIdentity}:${spaceId}:${sessionId}` : null;
+}
+
+export function readSessionScope(storageKey: string | null): string[] | null {
+  if (!storageKey) {
+    return null;
+  }
+  const fallback = sessionScopeMemory.get(storageKey);
+  if (fallback) {
+    return fallback;
+  }
+  try {
+    const raw = window.localStorage.getItem(storageKey);
+    if (!raw) {
+      return null;
+    }
+    const parsed: unknown = JSON.parse(raw);
+    if (Array.isArray(parsed) && parsed.every((item) => typeof item === 'string')) {
+      return parsed;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+export function writeSessionScope(storageKey: string | null, kbIds: string[]): void {
+  if (!storageKey) {
+    return;
+  }
+  try {
+    window.localStorage.setItem(storageKey, JSON.stringify(kbIds));
+    sessionScopeMemory.delete(storageKey);
+  } catch {
+    sessionScopeMemory.set(storageKey, kbIds);
+  }
+}
