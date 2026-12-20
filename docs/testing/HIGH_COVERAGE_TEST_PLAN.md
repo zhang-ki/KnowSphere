@@ -62,7 +62,7 @@ docker exec knowsphere-rabbitmq rabbitmqctl list_queues name messages messages_u
 2. **4 行短 Markdown**（第 1 行为 `# Team Harbor SOP`，第 2 行空行，第 3–4 行为事实正文如 `VHF-16`、`DOCK-884`）；
 3. **双版本 Markdown (`v1` / `v2`)**（仅第 3 行数值变化，如 `08:43 → 09:26`）；
 4. **DOCX、TXT、HTML、合法 `.py` 与伪装二进制 `.py`、超限大文件、0 字节文件**；
-5. **本地可控 HTTP 测试网页服务**（支持动态切换 `v1 HTML → HTTP 503 故障 → v2 HTML`）；
+5. **网页更新故障验证夹具**：公网可访问静态网页（如 IANA 示例页）用于实机书签转导入与未变重导；`v1 HTML → HTTP 503 故障 → v2 HTML` 失败保护由后端隔离集成测试 Mock `PublicWebPageFetcher` 验证（实机回环/内网地址预期被 SSRF 防护拦截）；
 6. **公开 GitHub 样例仓库**（含 `.py` 源码与 `README.md`/`docs/*.md`，至少 2 个 Commit）。
 
 ### 2.3 收尾清理规范
@@ -70,7 +70,7 @@ docker exec knowsphere-rabbitmq rabbitmqctl list_queues name messages messages_u
 每轮实机测试结束后必须执行：
 1. 软删除本轮创建的全部临时资料，等待 `kw.commands.mutations` 队列消费归零；
 2. 归档临时知识库、临时会话与临时团队空间；
-3. 核验 `knowsphere.agent.dlq == 0`，且未修改既有业务数据或 9 份存量 `SYNC_PENDING_CONTRACT` 记录。
+3. 核验 `knowsphere.agent.dlq == 0`，且未修改既有业务数据或 9 份非删除态（`status <> 'DELETED'`）存量 `SYNC_PENDING_CONTRACT` 记录。
 
 ---
 
@@ -92,37 +92,37 @@ docker exec knowsphere-rabbitmq rabbitmqctl list_queues name messages messages_u
 |---|:---:|---|---|---|---|
 | **TC-06** | P0 | 邮箱密码登录、刷新保活与注销 | 使用主测试账号登录 → `F5` 刷新 → 点击「退出」→ 调用 `GET /api/v1/me` | 登录进入个人空间；刷新保持会话；退出后回到登录页且 `/api/v1/me` 返回 `401` | `EmailAuthAndOrganizationIntegrationTest` + `AuthPanel.test.tsx` |
 | **TC-07** | P1 | 真实 SMTP 邮箱验证码注册 | 使用独立邮箱（或本地虚拟 SMTP 邮箱）发送验证码邮件并完成注册，含冷却限流、错码/过期拦截与认证失败保护 | 收到 6 位验证码，注册返回 `201`，自动初始化唯一个人空间，验证码一次性失效与频控生效，SMTP 拒信时安全降级且不落库不泄密 | `EmailAuthAndOrganizationIntegrationTest` + `SmtpEmailRegistrationEndToEndTest`（真实 TCP SMTP 虚拟邮箱闭环） |
-| **TC-08** | P0 | 组织创建、邀请与团队空间创建 | 创建组织 → 发出组织邀请 → 接受邀请 → 在组织下创建 `TEAM` 空间 | 组织与团队空间列表一致，跨组织隔离生效，重复 `slug` 返回 `409` | `SpaceAuthorizationAndIdempotencyTest` + `Organizations.test.tsx` |
+| **TC-08** | P0 | 组织创建、邀请与团队空间创建 | 创建组织 → 发出组织邀请 → 接受邀请 → 在组织下创建 `TEAM` 空间 | 组织与团队空间列表一致，跨组织隔离生效，重复 `slug` 返回 `409` | `EmailAuthAndOrganizationIntegrationTest` + `SpaceAuthorizationAndIdempotencyTest` + `Organizations.test.tsx` |
 | **TC-09** | P0 | 成员角色增删改与最后 OWNER 保护 | 依次添加成员、重复添加（`409`）、切换角色（`CONTRIBUTOR → VIEWER`）、移除与重新加入；尝试降级/移除唯一 `OWNER`；`ADMIN` 尝试修改 `OWNER` | 正常变更实时生效；唯一 `OWNER` 降级/移除被拒（`422 INVALID_STATE`，含并发双 OWNER 同时自降级仅 1 成功 1 返回 `422`）；`ADMIN` 改 `OWNER` 返回 `403` | `SpaceAuthorizationAndIdempotencyTest` + `SpacesAndMembers.test.tsx` |
-| **TC-10** | P0 | `VIEWER` 只读权限与跨空间防探测 | 使用 `viewer_test`（团队 `VIEWER`）访问团队空间、历史回答与引用；尝试建库/上传/提问/归档；直接访问他人个人空间资源 | 只读浏览与引用原文打开正常；所有写按钮禁用/隐藏且写接口返回 `403 FORBIDDEN`；未授权空间任意接口均返回 `404 NOT_FOUND` 零泄露 | `SpaceAuthorizationAndIdempotencyTest` + 实机浏览器 |
-| **TC-11** | P0 | 团队空间归档/恢复与侧边栏过滤 | `OWNER`/`ADMIN` 归档当前活跃团队空间 → 检查侧边栏与「我的空间」（默认仅显示使用中）→ 切筛选至「已归档」（或点侧边栏「另有 N 个已归档空间」）→ 点击「恢复」→ 再测试 `VIEWER` 归档与归档个人空间 | 归档后立即从侧边栏与「我的空间」默认列表隐藏并自动切回个人空间；在「已归档」筛选可查并可恢复，恢复或新加入后侧边栏下拉列表自动同步；`VIEWER` 返回 `403`、非成员 `404`；归档个人空间返回 `422 PERSONAL_SPACE_CANNOT_ARCHIVE` | `SpaceAuthorizationAndIdempotencyTest` + `SpacesAndMembers.test.tsx` |
-| **TC-12** | P1 | 已归档团队空间只读保护 | 直接进入已归档团队空间详情页 | 展示已归档只读提示条，禁止新建知识库；侧边栏「当前空间」不被污染为该已归档空间 | `SpaceDetailPage` + 实机浏览器 |
+| **TC-10** | P0 | `VIEWER`/`CONTRIBUTOR` 权限与跨空间防探测 | 使用 `viewer_test`（`VIEWER`）访问团队空间、历史回答与引用并尝试写操作；切换 `CONTRIBUTOR` 核查建库与上传；直接访问他人个人空间资源 | `VIEWER` 只读浏览与引用正常、所有写按钮禁用/隐藏且写接口返回 `403`；`CONTRIBUTOR` 界面不展示建库入口、建库返回 `403` 但上传资料返回 `201`；未授权空间任意接口均返回 `404` 零泄露 | `SpaceAuthorizationAndIdempotencyTest` + `SpacesAndMembers.test.tsx` + 实机浏览器 |
+| **TC-11** | P0 | 团队空间归档/恢复与侧边栏过滤 | `OWNER`/`ADMIN` 归档当前活跃团队空间 → 检查侧边栏与「我的空间」（默认仅显示使用中）→ 切筛选至「已归档」（或点侧边栏「另有 N 个已归档空间」）→ 点击「恢复」→ 再测试 `VIEWER` 归档与归档个人空间 | 归档后立即从侧边栏与「我的空间」默认列表隐藏并自动切回个人空间；在「已归档」筛选可查并可恢复，恢复或新加入后侧边栏下拉列表自动同步，URL 筛选支持前进/后退复位；`VIEWER` 返回 `403`、非成员 `404`；归档个人空间返回 `422 PERSONAL_SPACE_CANNOT_ARCHIVE` | `SpaceAuthorizationAndIdempotencyTest` + `SpacesAndMembers.test.tsx` + `FrontendAuditRegressions.test.tsx` |
+| **TC-12** | P1 | 已归档团队空间只读保护 | 以 `OWNER` 直接进入已归档团队空间及其知识库/资料详情页 | 展示已归档只读提示条，即使 `OWNER` 也隐藏/禁止新建、归档或设置知识库、上传资料与「去提问」入口（写接口返回 `422`）；侧边栏「当前空间」不被污染为该已归档空间 | `SpacesAndMembers.test.tsx` + `SpaceDetailPage` + 实机验证 |
 
 ### 模块 C：知识库与多来源资料接入（10 项）
 
 | 编号 | 优先级 | 用例名称 | 测试步骤 | 预期结果 | 自动化映射 |
 |---|:---:|---|---|---|---|
-| **TC-13** | P0 | 知识库创建、归档与恢复 | 新建知识库 → 归档 → 检查会话页选库区并直调任务提交接口 → 恢复 | 归档后隐藏出提问区，向归档库提交任务返回 `422 INVALID_STATE`；恢复后重新可选 | `KnowledgeBaseAndResourceIntegrationTest` + `KnowledgeBasesAndResources.test.tsx` |
-| **TC-14** | P0 | 多格式白名单上传与安全校验 | 上传合法 PDF/DOCX/MD/TXT/HTML/PY/ZIP（含可索引代码/Markdown）与不含可索引文件的纯元数据 ZIP；分别上传伪装二进制 `.py`、`.exe`、0 字节文件、含 `../` 文件名、>100 MiB 文件 | 7 种合法格式均达 `SYNCED` 且 SHA-256 一致，ZIP 内文件可问答并定位包内路径；无可索引文件的 ZIP 达终态 `SYNC_FAILED`；伪装/不支持扩展名返回 `415`；空文件与路径穿越返回 `400`；超限返回 `413` | `ResourceUploadValidatorTest` + `test_mq_bridge.py` |
+| **TC-13** | P0 | 知识库创建、归档与恢复 | 新建知识库 → 归档 → 检查会话页选库区并直调任务提交接口 → 恢复 | 归档后隐藏出提问区，向归档库提交任务返回 `422 INVALID_STATE`；恢复后重新可选 | `B03ApiContractAndFlowIntegrationTest` + `KnowledgeBasesAndResources.test.tsx` |
+| **TC-14** | P0 | 多格式白名单上传与安全校验 | 上传合法 PDF/DOCX/MD/TXT/HTML/PY/ZIP（含可索引代码/Markdown）与不含可索引文件的纯元数据 ZIP；分别上传伪装二进制 `.py`、`.exe`、0 字节文件、含 `../` 文件名、>100 MiB 文件 | 7 种合法格式均达 `SYNCED` 且 SHA-256 一致，ZIP 内文件可问答并定位包内路径；无可索引文件的 ZIP 达终态 `SYNC_FAILED`；伪装/不支持扩展名返回 `415`；空文件与路径穿越返回 `400`；超限返回 `413` | `B03AuthorizationAndValidationTest` + `B03PayloadLimitIntegrationTest` + `test_mq_bridge.py` |
 | **TC-15** | P0 | 多页 PDF 精准页码解析 | 上传 3 页 PDF（目标口令仅在第 2 页），同步后提问该口令并按第 2 页精读 | 第 1、2 页不错误合并；回答引用精确为 `第 2 页`，点击打开第 2 页正文无空白 | `test_parser_chunker.py` + 实机 |
-| **TC-16** | P0 | 公开网页导入正文 vs 仅保存链接 | ① 导入公开网页正文并提问；② 导入另一链接选「仅保存链接」；③ 无法抓取 URL 在同弹窗改选「仅保存链接」 | ① 正文可提问、引用可核对原文并可跳原网址；② 书签不计入可提问数量且不参与问答；③ 同弹窗降级顺畅 | `KnowledgeBaseAndResourceIntegrationTest` + `KnowledgeBasesAndResources.test.tsx` |
-| **TC-17** | P0 | 书签转可提问 & 网页更新失败恢复 | ① 书签列表行内或详情页点「导入正文」；② 可控测试网页完成 `v1 入库 → 内容未变重导 → 503 抓取失败（期间提问 v1 + 刷新页面） → 恢复 v2 重试成功` | ① 原地转换无重复条目；② 未变不增版本；失败期间旧版 `v1` 仍可提问、刷新保留失败原因与行内/详情页「重新导入」入口；重试成功后新回答引用 `v2`，旧回答引用仍可看 `v1` | `test_mq_bridge.py` + 隔离可控网页 E2E |
-| **TC-18** | P0 | 公开 GitHub 仓库联合入库与刷新回写 | 按分支/标签/提交导入含 `.py` + `README.md` 的公开仓 → 通过行末「⋯ → 刷新仓库」或详情页触发刷新 → 尝试导入私有仓 | 代码与设计文档联合入库；刷新由 `SYNC_PENDING` 自动回写至 `SYNCED` 且 Commit/Revision 一致；私有库请求被拒 | `test_agent_tools_and_evolution.py` + `KwEvolutionAndTraces.test.tsx` |
+| **TC-16** | P0 | 公开网页导入正文 vs 仅保存链接 | ① 导入公开网页正文并提问；② 导入另一链接选「仅保存链接」；③ 无法抓取 URL 在同弹窗改选「仅保存链接」 | ① 正文可提问、引用可核对原文并可跳原网址；② 书签不计入可提问数量且不参与问答；③ 同弹窗降级顺畅 | `KnowledgeWeaverGitOutboxModeTest` + `PublicWebPageFetcherTest` + `KnowledgeBasesAndResources.test.tsx` |
+| **TC-17** | P0 | 书签转可提问 & 网页更新失败恢复 | ① 书签列表行内或详情页点「导入正文」；② 验证 `v1 入库 → 内容未变重导 → 503 抓取失败（期间保留 v1 可搜与报错） → 恢复 v2 重试成功`（因 SSRF 拦截本机/内网地址，503 故障态通过 Mock `PublicWebPageFetcher` 集成测试或公网可控端点覆盖） | ① 原地转换无重复条目；② 未变不增版本；失败期间旧版 `v1` 仍可提问、刷新保留失败原因与行内/详情页「重新导入」入口；重试成功后新回答引用 `v2`，旧回答引用仍可看 `v1` | `KnowledgeWeaverGitOutboxModeTest` + `test_mq_bridge.py` + 实机公网网页 |
+| **TC-18** | P0 | 公开 GitHub 仓库联合入库与刷新回写 | 按分支/标签/提交导入含 `.py` + `README.md` 的公开仓 → 通过行末「⋯ → 刷新仓库」或详情页触发刷新 → 尝试导入私有仓 | 代码与设计文档联合入库；刷新由 `SYNC_PENDING` 自动回写至 `SYNCED` 且 Commit/Revision 一致；私有库请求被拒 | `KnowledgeWeaverGitOutboxModeTest` + `test_agent_tools_and_evolution.py` + `KwEvolutionAndTraces.test.tsx` |
 | **TC-19** | P1 | 升级前老仓库同 Commit 文档补索引 | 对仅索引过 `.py` 的旧仓库在 Commit 未变时执行补索引/刷新 | 同 Commit 下的 `README.md` 与 `docs/*.md` 成功补入索引，再次无变更刷新保持幂等无操作 | `test_legacy_repo_doc_backfill.py` |
-| **TC-20** | P0 | 文件版本链追加与跨格式族拦截 | 向 `.md` 资料追加新版 `.md` 或 `.html`；再尝试追加 `.pdf` | 同族追加复用同一 KW Source（`v1 → v2`，父修订连续）；跨族追加在写入前返回 `422 CROSS_FORMAT_VERSION_APPEND_FORBIDDEN`，原版本与 KW Source 均未改变 | `KnowledgeBaseAndResourceIntegrationTest` + `test_mq_bridge.py` |
-| **TC-21** | P1 | 存量 `SYNC_PENDING_CONTRACT` 一键补同步 | 查看历史 `SYNC_PENDING_CONTRACT` 资料展示并在列表行内或详情页触发「立即同步」 | 展示静态「待同步索引」徽标（不计入索引中），选库区单列 `待同步`；点击后不重传文件直接建索引达「可以提问」 | `KnowledgeBasesAndResources.test.tsx` + 实机 |
-| **TC-22** | P0 | 单条资料归档、恢复与软删除 | 通过资料行末「⋯」菜单或详情页管理入口执行「归档 → 提问验证跳过 → 恢复 → 提问验证命中 → 删除」 | 归档前可搜、归档后新提问跳过但旧引用仍可读、恢复后可再搜；软删除移出活跃列表与活跃索引且 DLQ 为 `0` | `test_mq_bridge.py` + `KnowledgeBasesAndResources.test.tsx` |
+| **TC-20** | P0 | 文件版本链追加与跨格式族拦截 | 向 `.md` 资料追加新版 `.md` 或 `.html`；再尝试追加 `.pdf` | 同族追加复用同一 KW Source（`v1 → v2`，父修订连续）；跨族追加在写入前返回 `422 CROSS_FORMAT_VERSION_APPEND_FORBIDDEN`，原版本与 KW Source 均未改变 | `B03ApiContractAndFlowIntegrationTest` + `test_mq_bridge.py` |
+| **TC-21** | P1 | 存量 `SYNC_PENDING_CONTRACT` 一键补同步 | 查看历史 `SYNC_PENDING_CONTRACT` 资料展示并在列表行内或详情页触发「立即同步」 | 展示静态「待同步索引」徽标（不计入索引中），选库区单列 `待同步`；点击后不重传文件直接建索引达「可以提问」 | `KnowledgeWeaverGitOutboxModeTest` + `KnowledgeBasesAndResources.test.tsx` + 实机 |
+| **TC-22** | P0 | 单条资料归档、恢复、软删除与映射兜底 | 通过资料行末「⋯」菜单或详情页管理入口执行单条/同库双资料部分归档、全归档、恢复与软删除；另验证来源不在本地 `ks_source_map.json` 时凭 `sourceMetadataByKwId` 检索 | 归档前可搜、归档后新提问跳过（全归档返回 `INSUFFICIENT`）但旧引用仍可读、恢复后可再搜；无本地映射时仍可精准命中与引用；软删除移出活跃列表与活跃索引且 DLQ 为 `0` | `test_mq_bridge.py` + `KnowledgeBasesAndResources.test.tsx` + 实机 |
 
 ### 模块 D：问答、深度调查、引用精度与探索工具（8 项）
 
 | 编号 | 优先级 | 用例名称 | 测试步骤 | 预期结果 | 自动化映射 |
 |---|:---:|---|---|---|---|
-| **TC-23** | P0 | 选库器就绪度、默认预选与 20 库上限 | 从知识库入口点「去提问」；点击底部知识库范围按钮展开选库面板，切换勾选并验证会话记忆；模拟选超 20 库或勾选空/全书签库 | 显示分色就绪明细；默认预选来源库且同会话记住；无可用资料直接说明原因；超过 20 个前提示且后端拒收超限请求 | `ProductRedesignUx.test.tsx` + `TaskService` 测试 |
+| **TC-23** | P0 | 选库器就绪度、多页/显式范围保护与 20 库上限 | 从知识库入口或旧任务「修改问题 / 调整知识库范围（`adjustScope=1`）」进入提问；覆盖 >100 库完整分页、显式 `?kbId=`（空白/多值/404/500/跨空间/已归档/ID 不一致）、清空选库与 >20 库上限 | 显示分色就绪明细；来源库与 `adjustScope=1` 保留原范围并展开选库器；失效/异常显式参数 fail-closed 不回退或扩大范围；未选库时禁用「发送提问」按钮并拦截快捷键；超过 20 个前提示且后端拒收超限请求 | `ProductRedesignUx.test.tsx` + `FrontendAuditRegressions.test.tsx` + `B05AuthorizationAndValidationTest` |
 | **TC-24** | P0 | 短 Markdown 问答正文行引用优先 | 上传 4 行短 Markdown（L1 标题 + L3–L4 事实），发起 `QNA` 提问并核对持久化引用与跳转 | 答案正确；持久化 `locatorHint` 为 `#L3-L4`（**非 `#L1-L1`**），摘录为正文事实，点击跳转直接展示第 3–4 行 | `test_agent_tools_and_evolution.py` + 实机 |
 | **TC-25** | P0 | 大纲「阅读片段」小节展开保留原定位 | 打开 Markdown 资料「内容」页，点击目录中 `Team Harbor SOP` 的「阅读片段」 | KW 大纲保留 `line_start=1` 并将 `line_end` 展开至小节末尾（如 `4`）；正文区标题显示 `Team Harbor SOP · 第 1 行（小节第 1–4 行）` 并展示完整标题与正文 | `test_agent_tools_and_evolution.py` + `KwEvolutionAndTraces.test.tsx` |
 | **TC-26** | P0 | 深度调查（13 工具）与双版本精准变更行引用 | 对 `v1 → v2`（含局部行修改或函数签名变更）发起 `INVESTIGATION` 对比调查 | Agent 自主调用 `list_source_revisions`/`diff_versions`/`read_context`/`trace_call_graph` 等工具；回答附带双版本引用（历史 `v1` + 当前 `v2`），且均落在实际变更行（如 `#L3-L3`） | `test_agent_tools_and_evolution.py` + 实机 |
 | **TC-27** | P1 | 调查过程分层展示与终态 SSE 历史回放 | 打开已完成历史任务，分别展开「查看调查过程」与「技术详情」 | 默认折叠；过程用中文清晰解释检索与比对步骤；技术详情完整加载历史 SSE 状态事件记录（非 0 条），支持复制 UUID | `KwEvolutionAndTraces.test.tsx` + `TaskDetailPage` |
-| **TC-28** | P0 | 实时 SSE 流与 `Last-Event-ID` 断线重放 | 提交任务监听 Nginx SSE；断开连接后带 `Last-Event-ID` 重连 | 实时收到 `QUEUED → DISPATCHED → RUNNING → SUCCEEDED` 帧；断线重连精准补回后续帧不丢不重 | `TaskSseStreamingIntegrationTest` + 实机 |
+| **TC-28** | P0 | 实时 SSE 流与 `Last-Event-ID` 断线重放 | 提交任务监听 Nginx SSE；断开连接后带 `Last-Event-ID` 重连 | 实时收到 `QUEUED → DISPATCHED → RUNNING → SUCCEEDED` 帧；断线重连精准补回后续帧不丢不重 | `B05SseEventStreamIntegrationTest` + 实机 |
 | **TC-29** | P0 | 证据不足拒答（`INSUFFICIENT`）与冲突检测 | ① 提库外问题或对空库提问；② 对同一条件下数值直接冲突的两份文档分别执行 QNA 和 INVESTIGATION；③ 对照同值、适用条件不同、单侧无证据三种情形 | ① 返回 `INSUFFICIENT`、0 引用并带修改问题/调范围入口；② 两种模式均返回 `CONFLICTED` 并同时引用矛盾双方；③ 不得误判冲突，证据不足时拒答 | `test_agent.py` + `ProductRedesignUx.test.tsx` |
 | **TC-30** | P1 | 5 层 Diff、调用图、历史 Grep 与 Streamlit 核验 | 在 KS「对比」「探索」标签及 KW API / Streamlit（`:8501`）执行历史 Revision 对比、Grep、调用图与省略 `generation_id` 的 `/v1/evidence/{id}` | 5 层 Diff（含参数默认值变化识别）、跨文件调用图与历史 Grep 正常；省略 `generation_id` 的证据查询受 `allow_historical` 正确门控 | `test_agent_tools_and_evolution.py` + `test_api_and_cli.py` |
 
@@ -130,27 +130,27 @@ docker exec knowsphere-rabbitmq rabbitmqctl list_queues name messages messages_u
 
 | 编号 | 优先级 | 用例名称 | 测试步骤 | 预期结果 | 自动化映射 |
 |---|:---:|---|---|---|---|
-| **TC-31** | P0 | 代词追问消解与 `INSUFFICIENT` 去噪 | Turn 1 问明确主题（`ANSWERED`）→ Turn 2 问库外问题（`INSUFFICIENT`）→ Turn 3 用「它」追问 Turn 1 主题 | 跳过 Turn 2 无效轮次；Turn 3 准确消解代词并给出当前库带引用回答 | `SessionAndTaskIntegrationTest` + 实机 |
+| **TC-31** | P0 | 代词追问消解与 `INSUFFICIENT` 去噪 | Turn 1 问明确主题（`ANSWERED`）→ Turn 2 问库外问题（`INSUFFICIENT`）→ Turn 3 用「它」追问 Turn 1 主题 | 跳过 Turn 2 无效轮次；Turn 3 准确消解代词并给出当前库带引用回答 | `B05ApiContractAndFlowIntegrationTest` + `SessionContextLoaderTest` + 实机 |
 | **TC-32** | P0 | 同会话切换知识库防旧事实串用 | 同会话先在 A 库问 A 独有事实 → 切至仅有其他活跃资料的 B 库追问该事实（分别测最近窗口与滚动摘要场景） | 理解指代但不串用 A 库事实；B 库无依据时返回 `INSUFFICIENT` 且参考来源为 `0` | `test_agent.py` + `test_mq_bridge.py` + 实机 |
 | **TC-33** | P0 | 归档单条资料后同会话同库追问防泄漏 | 同库含多份资料，Turn 1 命中目标 PDF 第 2 页数值 → 归档该 PDF → 同会话同库 Turn 2 追问该数值及页码 | Turn 2 返回 `INSUFFICIENT`、0 引用，**正文与「仍待进一步核实」均不复述被归档文档的数值或页码**；Turn 1 旧引用仍可打开第 2 页 | `test_agent.py` + 实机 |
 | **TC-34** | P0 | 双非空知识库双向越界隔离 | 在两座均含「可以提问」资料的库 A、B 中互相提问对方独有事实 | 双向均返回 `INSUFFICIENT`、零引用 | 实机验证 |
-| **TC-35** | P1 | 长会话滚动摘要压缩（≥ 5 轮）与空库快速返回竞态 | 连续完成 5–6 轮有效问答后查库并继续追问第 1 轮主题；连续多次切换空知识库提问（覆盖 `RUNNING` 早于派发确认到达的竞态窗口） | 无 Token 溢出；`sessions.context_summary` 自动落库且 `summary_covered_turns >= 1`；空库提问 100% 走完 `QUEUED → DISPATCHED → RUNNING → SUCCEEDED`（`INSUFFICIENT`、零引用），不卡在 `DISPATCHED` | `SessionAndTaskIntegrationTest` + `B07MessagingReliabilitySeamTest` + 实机 |
-| **TC-36** | P0 | 活跃范围计算失败熔断与重试重算 | 故障注入使 KS 查询活跃资源范围失败 → 期间归档目标文档 → 恢复查询并重试 | 范围无法确认时任务滞留 `QUEUED`、KW **不启动调查且不回退旧缓存映射**；恢复重试后按最新范围排除已归档文档，返回 `INSUFFICIENT`（0 引用） | `RabbitMqAdapterTest` + `test_mq_bridge.py` + 隔离故障注入 |
+| **TC-35** | P1 | 长会话滚动摘要压缩（≥ 5 轮）与空库快速返回竞态 | 连续完成 5–6 轮有效问答后查库并继续追问第 1 轮主题；连续多次切换空知识库提问（覆盖 `RUNNING` 早于派发确认到达的竞态窗口） | 无 Token 溢出；`sessions.context_summary` 自动落库且 `summary_covered_turns >= 1`；空库提问 100% 走完 `QUEUED → DISPATCHED → RUNNING → SUCCEEDED`（`INSUFFICIENT`、零引用），不卡在 `DISPATCHED` | `B05ApiContractAndFlowIntegrationTest` + `SessionContextLoaderTest` + `B07MessagingReliabilitySeamTest` + 实机 |
+| **TC-36** | P0 | 活跃范围计算失败熔断与重试重算 | 故障注入使 KS 查询活跃资源范围失败（含携带 `kwSourceIds`/`sourceIds` 提示）→ 期间归档目标文档 → 恢复查询并重试 | 范围无法确认时返回可重试 `SCOPE_UNAVAILABLE`、任务滞留 `QUEUED`、KW **不启动调查且不回退旧缓存映射或原始来源提示**；恢复重试后按最新 `activeResourceIds` 排除已归档文档，返回 `INSUFFICIENT`（0 引用） | `RabbitMqAdapterTest` + `test_mq_bridge.py` + 隔离故障注入 |
 
 ### 模块 F：前端体验、会话管理、竞态与响应式（4 项）
 
 | 编号 | 优先级 | 用例名称 | 测试步骤 | 预期结果 | 自动化映射 |
 |---|:---:|---|---|---|---|
-| **TC-37** | P1 | 首页工作台与「最近会话」分组 | `1280 × 800` 访问 `/` 检查阅读型扁平首页、侧边栏空间下拉与高亮、按 `今天 / 昨天 / 更早` 分组的「最近会话」、内联「+ 新对话」及紧凑知识库条带 | 信息层级克制清晰，无冗余统计卡片与裸露工程 UUID；侧边栏仅列 `ACTIVE` 空间（含归档轻提示）；「+ 新对话」与「继续对话」直达会话 | `DashboardPage` + `AppShell.test.tsx` + 实机浏览器 |
-| **TC-38** | P1 | 会话重命名与归档闭环 | 通过会话顶部「⋯」菜单或会话列表执行重命名 → `F5` 刷新 → 归档该会话 → 核查首页与默认/归档列表 | 重命名持久化；归档后移出默认列表与首页最近会话；归档列表仍可查看旧回答并跳转原文引用，且可一键「恢复会话」 | `SessionsAndTasks.test.tsx` + 实机 |
-| **TC-39** | P1 | 快速切空间防乱序脏写与 SSE 取消 | 在慢网/模拟延迟下快速执行 `Space A → Space B` 切换并观察成员/任务/SSE 请求 | 自动 `AbortController` 取消旧请求与 SSE，延迟返回的 Space A 响应不会覆盖 Space B 页面 | `SpaceSwitchRace.test.tsx` + `SessionsAndTasks.test.tsx` |
-| **TC-40** | P1 | 窄屏移动端适配与无障碍检查 | 切换视口至 `430 × 844` 完成选库提问与引用跳转；核查 `skip-link`、语义 landmark 与键盘焦点 | 无横向滚动溢出，提问区首屏可达，追问与引用跳转正常；语义标签和错误 `role="alert"` 完整 | `AccessibilityAndStates.test.tsx` + 实机浏览器 |
+| **TC-37** | P1 | 首页工作台与「最近会话」分组 | `1280 × 800` 访问 `/` 检查阅读型扁平首页、侧边栏空间下拉与高亮、按 `今天 / 昨天 / 更早` 分组的「最近会话」、内联「+ 新对话」及全空间聚合知识库统计 | 信息层级克制清晰，无冗余统计卡片与裸露工程 UUID；侧边栏仅列 `ACTIVE` 空间（含归档轻提示）；首页可提问资料数跨页准确聚合；「+ 新对话」与「继续对话」直达会话 | `DashboardPage` + `AppShell.test.tsx` + `FrontendAuditRegressions.test.tsx` + 实机浏览器 |
+| **TC-38** | P1 | 会话重命名与归档闭环 | 通过会话顶部「⋯」菜单或会话列表执行重命名 → `F5` 刷新 → 归档该会话 → 核查首页与默认/归档列表 | 重命名持久化；归档后移出默认列表与首页最近会话；归档列表仍可查看旧回答并跳转原文引用，且可一键「恢复会话」 | `SessionsAndTasks.test.tsx` + `FrontendAuditRegressions.test.tsx` + 实机 |
+| **TC-39** | P1 | 快速切空间防乱序脏写与 SSE 取消 | 在慢网/模拟延迟下快速执行 `Space A → Space B`（含首页内联新建会话 `A → B`、`A → B → A` 及延迟失败响应）并观察成员/任务/SSE 请求 | 自动 `AbortController` 取消旧请求与 SSE，延迟返回的 Space A 响应不会覆盖 Space B 页面或强制跳转回旧空间 | `SpaceSwitchRace.test.tsx` + `SessionsAndTasks.test.tsx` + `FrontendAuditRegressions.test.tsx` |
+| **TC-40** | P1 | 窄屏移动端适配、键盘导航与长标题交互 | 切换视口至 `430 × 844` 完成选库提问与引用跳转；核查 `skip-link`、语义 landmark、`ActionMenu` 菜单键盘导航（`Enter`/`Arrow`/`Home`/`End`/`Escape`）及提问记录多行长标题行间点击 | 无横向滚动溢出，提问区首屏可达，追问与引用跳转正常；语义标签和错误 `role="alert"` 完整；`ActionMenu` 跳过禁用项并正确恢复焦点；长标题换行整块区域均可点击进入任务详情 | `AccessibilityAndStates.test.tsx` + `FrontendAuditRegressions.test.tsx` + `SessionsAndTasks.test.tsx` + 实机浏览器 |
 
 ### 模块 G：安全、幂等性与契约一致性（2 项）
 
 | 编号 | 优先级 | 用例名称 | 测试步骤 | 预期结果 | 自动化映射 |
 |---|:---:|---|---|---|---|
-| **TC-41** | P0 | `Idempotency-Key` 重放与载荷冲突 | 对创建组织/空间/成员/知识库/会话/任务使用同一 `Idempotency-Key`：① 相同载荷重放；② 篡改载荷重放 | ① 返回原始资源与状态码不重复创建；② 返回 `409 CONFLICT`（`IDEMPOTENCY_PAYLOAD_CONFLICT`） | `SpaceAuthorizationAndIdempotencyTest` + `SessionAndTaskIntegrationTest` |
+| **TC-41** | P0 | `Idempotency-Key` 重放与载荷冲突 | 对创建组织/空间/成员/知识库/会话/任务使用同一 `Idempotency-Key`：① 相同载荷重放；② 篡改载荷重放 | ① 返回原始资源与状态码不重复创建；② 返回 `409 CONFLICT`（`IDEMPOTENCY_PAYLOAD_CONFLICT`） | `SpaceAuthorizationAndIdempotencyTest` + `B05ApiContractAndFlowIntegrationTest` |
 | **TC-42** | P0 | OpenAPI 契约同步、防注入与 XSS 防护 | 运行 `openapi:check`；提交含未知额外字段（如伪造 `ownerUserId`）的 JSON；在回答渲染中测试 `javascript:` 链接 | OpenAPI 规范 LF SHA-256 与 `schema.d.ts` 严格一致；未知字段返回 `400`；危险链接被 Markdown 渲染器安全屏蔽 | `openapi-sync.mjs` + `ProductRedesignUx.test.tsx` |
 
 ---
