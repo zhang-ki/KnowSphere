@@ -12,9 +12,9 @@
 
 ```mermaid
 flowchart TB
-    L3["L3 真实联机与内置浏览器 E2E 验收（42 项核心用例 · 真实 PG/Qdrant/RMQ/Cloud LLM）"]
+    L3["L3 真实联机与内置浏览器 E2E 验收（43 项核心用例 · 真实 PG/Qdrant/RMQ/Cloud LLM）"]
     L2["L2 隔离环境故障注入与并发压测（独立 RMQ vhost / 可控 HTTP 网页 / DB 故障注入）"]
-    L1["L1 双仓自动化回归底座（KS 后端 89 项 + 前端 95 项 + OpenAPI 契约 + KW Ruff/mypy/Pytest 离线 585 项通过）"]
+    L1["L1 双仓自动化回归底座（KS 后端 89 项 + 前端 108 项 + OpenAPI 契约 + KW Ruff/mypy/Pytest 离线 591 项通过）"]
     L1 --> L2 --> L3
 ```
 
@@ -74,7 +74,7 @@ docker exec knowsphere-rabbitmq rabbitmqctl list_queues name messages messages_u
 
 ---
 
-## 3. 全链路端到端测试用例矩阵（共 42 项）
+## 3. 全链路端到端测试用例矩阵（共 43 项）
 
 ### 模块 A：启动、模型路由、重启恢复与队列可靠性（5 项）
 
@@ -137,14 +137,15 @@ docker exec knowsphere-rabbitmq rabbitmqctl list_queues name messages messages_u
 | **TC-35** | P1 | 长会话滚动摘要压缩（≥ 5 轮）与空库快速返回竞态 | 连续完成 5–6 轮有效问答后查库并继续追问第 1 轮主题；连续多次切换空知识库提问（覆盖 `RUNNING` 早于派发确认到达的竞态窗口） | 无 Token 溢出；`sessions.context_summary` 自动落库且 `summary_covered_turns >= 1`；空库提问 100% 走完 `QUEUED → DISPATCHED → RUNNING → SUCCEEDED`（`INSUFFICIENT`、零引用），不卡在 `DISPATCHED` | `B05ApiContractAndFlowIntegrationTest` + `SessionContextLoaderTest` + `B07MessagingReliabilitySeamTest` + 实机 |
 | **TC-36** | P0 | 活跃范围计算失败熔断与重试重算 | 故障注入使 KS 查询活跃资源范围失败（含携带 `kwSourceIds`/`sourceIds` 提示）→ 期间归档目标文档 → 恢复查询并重试 | 范围无法确认时返回可重试 `SCOPE_UNAVAILABLE`、任务滞留 `QUEUED`、KW **不启动调查且不回退旧缓存映射或原始来源提示**；恢复重试后按最新 `activeResourceIds` 排除已归档文档，返回 `INSUFFICIENT`（0 引用） | `RabbitMqAdapterTest` + `test_mq_bridge.py` + 隔离故障注入 |
 
-### 模块 F：前端体验、会话管理、竞态与响应式（4 项）
+### 模块 F：前端体验、三栏笔记本工作台、会话管理、竞态与响应式（5 项）
 
 | 编号 | 优先级 | 用例名称 | 测试步骤 | 预期结果 | 自动化映射 |
 |---|:---:|---|---|---|---|
 | **TC-37** | P1 | 首页工作台与「最近会话」分组 | `1280 × 800` 访问 `/` 检查阅读型扁平首页、侧边栏空间下拉与高亮、按 `今天 / 昨天 / 更早` 分组的「最近会话」、内联「+ 新对话」及全空间聚合知识库统计 | 信息层级克制清晰，无冗余统计卡片与裸露工程 UUID；侧边栏仅列 `ACTIVE` 空间（含归档轻提示）；首页可提问资料数跨页准确聚合；「+ 新对话」与「继续对话」直达会话 | `DashboardPage` + `AppShell.test.tsx` + `FrontendAuditRegressions.test.tsx` + 实机浏览器 |
 | **TC-38** | P1 | 会话重命名与归档闭环 | 通过会话顶部「⋯」菜单或会话列表执行重命名 → `F5` 刷新 → 归档该会话 → 核查首页与默认/归档列表 | 重命名持久化；归档后移出默认列表与首页最近会话；归档列表仍可查看旧回答并跳转原文引用，且可一键「恢复会话」 | `SessionsAndTasks.test.tsx` + `FrontendAuditRegressions.test.tsx` + 实机 |
 | **TC-39** | P1 | 快速切空间防乱序脏写与 SSE 取消 | 在慢网/模拟延迟下快速执行 `Space A → Space B`（含首页内联新建会话 `A → B`、`A → B → A` 及延迟失败响应）并观察成员/任务/SSE 请求 | 自动 `AbortController` 取消旧请求与 SSE，延迟返回的 Space A 响应不会覆盖 Space B 页面或强制跳转回旧空间 | `SpaceSwitchRace.test.tsx` + `SessionsAndTasks.test.tsx` + `FrontendAuditRegressions.test.tsx` |
-| **TC-40** | P1 | 窄屏移动端适配、键盘导航与长标题交互 | 切换视口至 `430 × 844` 完成选库提问与引用跳转；核查 `skip-link`、语义 landmark、`ActionMenu` 菜单键盘导航（`Enter`/`Arrow`/`Home`/`End`/`Escape`）及提问记录多行长标题行间点击 | 无横向滚动溢出，提问区首屏可达，追问与引用跳转正常；语义标签和错误 `role="alert"` 完整；`ActionMenu` 跳过禁用项并正确恢复焦点；长标题换行整块区域均可点击进入任务详情 | `AccessibilityAndStates.test.tsx` + `FrontendAuditRegressions.test.tsx` + `SessionsAndTasks.test.tsx` + 实机浏览器 |
+| **TC-40** | P1 | 窄屏移动端适配、键盘导航与长标题交互 | 切换视口至 `430 × 844` 完成三栏分栏切换（`来源 / 对话 / Studio`）、选库提问与引用跳转；核查 `skip-link`、语义 landmark、`ActionMenu` 菜单键盘导航（`Enter`/`Arrow`/`Home`/`End`/`Escape`）及提问记录多行长标题行间点击 | 无横向滚动溢出，提问区首屏可达，追问与引用跳转正常；语义标签和错误 `role="alert"` 完整；`ActionMenu` 跳过禁用项并正确恢复焦点；长标题换行整块区域均可点击进入任务详情 | `AccessibilityAndStates.test.tsx` + `FrontendAuditRegressions.test.tsx` + `SessionsAndTasks.test.tsx` + `NotebookWorkspace.test.tsx` + 实机浏览器 |
+| **TC-43** | P1 | 三栏笔记本工作台（来源联动、保存笔记与无音频 Studio） | 在 `1280 × 800` 进入会话页：① 核查左栏来源勾选框与中栏范围胶囊双向同步及就地添加/归档/恢复资料；② 点击回答「保存为笔记」并「存入资料库」；③ 点击引用「同屏预览」并测试跨空间 `403` 拦截；④ 在右栏 Studio 生成「结构导图（点击章节直跳原文）」与 4 项资料工坊卡片（核查无音频入口）；⑤ 切换 `VIEWER` 校验只读门控 | 左中右三栏范围严格一致且空范围禁用发送；笔记持久化且可作为 `.md` 上传入库；同屏预览遵循 `GET /resources/{id}` 鉴权保护；结构导图与 Studio 任务基于真实大纲与任务接口运行且零音频元素；`VIEWER` 禁用添加来源与 AI 生成入口 | `NotebookWorkspace.test.tsx` + 实机浏览器 |
 
 ### 模块 G：安全、幂等性与契约一致性（2 项）
 
@@ -210,14 +211,14 @@ docker exec knowsphere-rabbitmq rabbitmqctl list_queues name messages messages_u
 cd D:\agent\KnowSphere\backend
 mvn -B test
 
-# 2. KnowSphere 前端契约、类型、单测与生产构建（当前 95 项）
+# 2. KnowSphere 前端契约、类型、单测与生产构建（当前 108 项）
 cd D:\agent\KnowSphere\frontend
 pnpm run openapi:check
 pnpm exec tsc --noEmit
 pnpm exec vitest run
 pnpm run build
 
-# 3. KnowledgeWeaver 静态检查、全仓严格类型检查与离线全量回归（当前 585 通过 / 1 Windows 符号链接跳过 / 9 外部标记排除）
+# 3. KnowledgeWeaver 静态检查、全仓严格类型检查与离线全量回归（当前 591 通过 / 1 Windows 符号链接跳过 / 9 外部标记排除）
 cd D:\codex\1190\KnowledgeWeaver
 $env:PYTHONPATH = "D:\codex\1190\KnowledgeWeaver\src"
 & D:\agent\KnowledgeWeaver\.venv\Scripts\ruff.exe check src tests
@@ -235,7 +236,7 @@ git -C D:\codex\1190\KnowledgeWeaver diff --check
 - **P1 严重级（发布前修复或明确签署豁免）**：状态展示不准确、失败恢复流程断裂、历史版本对比/探索工具缺项、窄屏核心按钮不可点击。
 - **P2 一般级（可纳入下迭代）**：文案细节、次要视觉微调、非关键性能告警。
 - **准出门槛**：
-  1. 双仓自动化回归 **100% 通过**（KS 后端 89/89、KS 前端 95/95 + `openapi:check` + `vite build`、KW 静态检查与离线 585 项通过）；
+  1. 双仓自动化回归 **100% 通过**（KS 后端 89/89、KS 前端 108/108 + `openapi:check` + `vite build`、KW 静态检查与离线 591 项通过）；
   2. 模块 A–G 所有 **P0 用例 100% 实机或隔离通过**；
   3. 压测与测试收尾后，RabbitMQ 三条业务队列消费者数均为 `1`、积压为 `0`、**DLQ 为 `0`**，且测试脏数据清理完毕。
 
