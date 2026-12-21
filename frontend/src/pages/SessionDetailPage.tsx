@@ -107,6 +107,24 @@ async function loadSessionInSpace(
   return session.spaceId === spaceId ? session : null;
 }
 
+// Replace only the passage locator, retaining historical version and revision metadata.
+function readerJumpUrl(url: string, request: Partial<ResourceContextReadRequest>): string {
+  const [path, query] = url.split('?');
+  const params = new URLSearchParams(query);
+  for (const key of ['page', 'lineStart', 'lineEnd', 'evidenceId']) params.delete(key);
+  if (request.path) params.set('path', request.path);
+  if (request.revisionId) params.set('revisionId', request.revisionId);
+  if (request.pageStart) {
+    params.set('page', String(request.pageStart));
+  } else if (request.lineStart) {
+    params.set('lineStart', String(request.lineStart));
+    if (request.lineEnd) params.set('lineEnd', String(request.lineEnd));
+  } else if (request.evidenceId) {
+    params.set('evidenceId', request.evidenceId);
+  }
+  return `${path}?${params}`;
+}
+
 export function SessionDetailPage(): React.ReactElement {
   const { spaceId = '', sessionId = '' } = useParams<{
     spaceId: string;
@@ -661,7 +679,16 @@ function SessionWorkspace({ spaceId, sessionId }: { spaceId: string; sessionId: 
       readerAbortRef.current = controller;
 
       const previewKey = `res:${options.resourceId}:${Date.now()}`;
-      const jumpUrl = `/spaces/${spaceId}/knowledge-bases/${options.knowledgeBaseId}/resources/${options.resourceId}?tab=content`;
+      const jumpUrl = readerJumpUrl(
+        `/spaces/${spaceId}/knowledge-bases/${options.knowledgeBaseId}/resources/${options.resourceId}?tab=content`,
+        {
+          path: options.relativePath ?? null,
+          pageStart: options.page ?? null,
+          lineStart: options.lineStart ?? null,
+          lineEnd: options.lineEnd ?? null,
+          evidenceId: options.evidenceId ?? null,
+        }
+      );
       const initialLabel = options.page
         ? `第 ${options.page} 页`
         : options.lineStart
@@ -859,18 +886,25 @@ function SessionWorkspace({ spaceId, sessionId }: { spaceId: string; sessionId: 
       if (!readerPreview) return;
       const targetKey = readerPreview.key;
       const targetResourceId = readerPreview.resourceId;
+      readerAbortRef.current?.abort();
+      const controller = new AbortController();
+      readerAbortRef.current = controller;
       setReaderPreview((prev) =>
         prev && prev.key === targetKey
-          ? { ...prev, loading: true, error: null, locationLabel: label }
+          ? { ...prev, loading: true, error: null }
           : prev
       );
       try {
-        const res = await api.readResourceContext(targetResourceId, req);
+        const res = await api.readResourceContext(targetResourceId, req, controller.signal);
+        if (controller.signal.aborted) return;
         setReaderPreview((prev) =>
-          prev && prev.key === targetKey ? { ...prev, loading: false, context: res } : prev
+          prev && prev.key === targetKey
+            ? { ...prev, loading: false, context: res, locationLabel: label,
+                jumpUrl: readerJumpUrl(prev.jumpUrl, req) }
+            : prev
         );
       } catch (err) {
-        if (!isAbortError(err)) {
+        if (!controller.signal.aborted && !isAbortError(err)) {
           setReaderPreview((prev) =>
             prev && prev.key === targetKey
               ? { ...prev, loading: false, error: toPlatformApiError(err) }

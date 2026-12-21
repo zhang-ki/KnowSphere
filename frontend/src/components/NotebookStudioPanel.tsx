@@ -236,6 +236,10 @@ export function NotebookStudioPanel({
 
   // Reader PDF page jump
   const [readerPdfPage, setReaderPdfPage] = useState('1');
+  useEffect(() => {
+    const query = readerPreview?.jumpUrl.split('?')[1];
+    setReaderPdfPage(new URLSearchParams(query).get('page') ?? '1');
+  }, [readerPreview?.key, readerPreview?.jumpUrl]);
 
   // Cleanup SSE streams on session change or unmount
   useEffect(() => {

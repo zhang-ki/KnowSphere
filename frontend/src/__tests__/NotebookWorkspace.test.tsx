@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter } from 'react-router';
+import { Link, MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppRoutes } from '../App';
 import { type MockPersonaId, MockPlatformStore } from '../api/mockServer';
@@ -29,6 +29,7 @@ function renderNotebook(
     persona?: MockPersonaId;
     store?: MockPlatformStore;
     customFetch?: typeof globalThis.fetch;
+    retryLink?: string;
   }
 ) {
   const store = options?.store ?? new MockPlatformStore();
@@ -36,6 +37,7 @@ function renderNotebook(
     store,
     ...render(
       <MemoryRouter initialEntries={[initialRoute]}>
+        {options?.retryLink && <Link to={options.retryLink}>重选原问题范围</Link>}
         <AppProvider
           initialMode={options?.mode ?? 'mock'}
           initialPersona={options?.persona ?? 'alice'}
@@ -140,6 +142,71 @@ describe('Three-Column Notebook Workspace (Sources, Conversation + Notes, Ground
       { timeout: 5000 });
     expect(launched).toBe(2);
   }, 15000);
+
+  it('responds to a retry link without remounting the notebook', async () => {
+    const path = `/spaces/${SPACE_TEAM_ID}/sessions/${SESSION_TEAM_ID}`;
+    renderNotebook(path, { retryLink: '?adjustScope=1&prefill=retry-question' });
+    const panel = await screen.findByTestId('notebook-sources-panel');
+    await userEvent.click(screen.getByText('重选原问题范围'));
+    expect(await screen.findByDisplayValue('retry-question')).toBeInTheDocument();
+    expect(screen.getByTestId('kb-scope-trigger')).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByTestId('notebook-sources-panel')).toBe(panel);
+  });
+
+  it('keeps the manually selected PDF page in the full page link', async () => {
+    renderNotebook(`/spaces/${SPACE_TEAM_ID}/sessions/${SESSION_TEAM_ID}`);
+    const row = await screen.findByTestId(`source-resource-row-${RES_REPORT_ID}`);
+    await userEvent.click(within(row).getByText('2026 市场报告'));
+    const input = await screen.findByLabelText(/跳至 PDF 第/);
+    const submit = screen.getByRole('button', { name: '查看' });
+    await waitFor(() => expect(submit).toBeEnabled());
+    fireEvent.change(input, { target: { value: '2' } });
+    await userEvent.click(submit);
+    await waitFor(() =>
+      expect(screen.getByRole('link', { name: /完整页/ })).toHaveAttribute(
+        'href', expect.stringContaining('page=2')
+      )
+    );
+  });
+
+  it('hands a complete Markdown file to the browser when exporting an answer note', async () => {
+    renderNotebook(`/spaces/${SPACE_TEAM_ID}/sessions/${SESSION_TEAM_ID}`);
+    await userEvent.click(await screen.findByTestId(`save-note-btn-${TASK_SUCCEEDED_ID}`));
+    const notes = await screen.findByTestId('notebook-notes-list');
+    const create = vi.fn((_file: Blob) => 'blob:note-export');
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    class DownloadURL extends URL {
+      static createObjectURL = create;
+      static revokeObjectURL = vi.fn();
+    }
+    vi.stubGlobal('URL', DownloadURL);
+    try {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      fireEvent.click(within(notes).getByText('.md'));
+      expect(click).toHaveBeenCalledOnce();
+      expect(click.mock.instances[0]).toHaveProperty('download', expect.stringMatching(/\.md$/));
+      expect(click.mock.instances[0]).toHaveProperty('href', 'blob:note-export');
+      vi.advanceTimersByTime(1000);
+      expect(DownloadURL.revokeObjectURL).toHaveBeenCalledWith('blob:note-export');
+      vi.useRealTimers();
+      const file = create.mock.calls[0]![0];
+      expect(file.type).toContain('text/markdown');
+      const markdown = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result));
+        reader.onerror = () => reject(reader.error);
+        reader.readAsText(file);
+      });
+      expect(markdown).toMatch(/^# .+\n/);
+      expect(markdown).toContain('来源问题：');
+      expect(markdown).toContain('## 参考来源');
+      expect(markdown).toContain('2026 市场报告');
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+      click.mockRestore();
+    }
+  });
 
   it('exports a note with its original question and verifiable location', () => {
     const md = buildNoteMarkdownExport({
