@@ -1,7 +1,7 @@
 # KnowSphere + KnowledgeWeaver 近期改动与三栏知识工作台演进记录
 
-> - **记录日期**：`2026-12-20`
-> - **覆盖范围**：上一轮两阶段改动（`2026-12-14` 去 AI 化改版与审计收口、`2026-12-18 ～ 2026-12-20` 架构优化与全量验收）+ 本轮借鉴 Gemini Notebook 的三栏知识工作台升级（明确排除音频/播客功能）
+> - **记录日期**：`2026-12-21`（里程碑正式封版）
+> - **覆盖范围**：上一轮两阶段改动（`2026-12-14` 去 AI 化改版与审计收口、`2026-12-18 ～ 2026-12-20` 架构优化与全量验收）+ 借鉴 Gemini Notebook 的三栏知识工作台升级（明确排除音频/播客功能）+ `2026-12-21` 全量实机重测收口与正式封版
 > - **涉及仓库**：KnowSphere（`integration`）与 KnowledgeWeaver（`task/b08-product`）
 
 ---
@@ -124,3 +124,32 @@
 | Git 格式与尾随空白检查 | `git diff --check`（KS & KW） | ✅ 双仓均通过（退出码 0） |
 
 > 存量基线说明：本轮验收前数据库实测存量 `SYNC_PENDING_CONTRACT` 记录为 **8 份非删除态（`STORED`）+ 1 份已删除态（`DELETED`）**（共 9 条，与旧文档中“9 份非删除”表述有 1 条口径差异），全流程严格保持原状未改动。
+
+---
+
+## 四、2026-12-21 终轮修复、56/56 全量实机重测与里程碑正式封版
+
+> [!IMPORTANT]
+> **里程碑状态：已正式封版，暂停继续增加新功能。**
+> 后续仅在出现实测缺陷时执行定向修复与回归验证，以当前双仓封版基线作为稳定演示与评估版本。
+
+### 4.1 独立全量实机重测发现与修复提交
+
+在不复用前序验收证据的前提下，围绕 56 项系统计划执行两轮全新实机重测（[初测发现报告](../testing/FULL_SYSTEM_LIVE_RETEST_2026-12-21.md) → [修复后 56/56 通过报告](../testing/FULL_SYSTEM_FIX_RETEST_2026-12-21.md)），修复并合入以下收口提交：
+
+| 仓库 | Commit | 核心改动 | 涉及主要文件 |
+|---|---|---|---|
+| KW | `4459084` | **修复 ST-29 正文显式冲突判定漏检**：在证据校验前先识别正文中的显式冲突声明再做有证据约束复核，避免同条件 `14 天` vs `60 天` 被误标为 `ANSWERED`（实机 `QNA` 4/4、`INVESTIGATION` 2/2 稳定返回 `CONFLICTED`），新增 8 项回归用例。 | `src/knowledge_weaver/agent/service.py`、`tests/b06/test_agent.py` |
+| KS | `8eba0f3` | **修复 ST-53 路由挂起期快切空间竞态**：慢网进入提问记录瞬间切换空间时，确保以最新目标空间为准并阻止旧路由渲染完成后的反向覆盖，新增 `SpaceSwitchRace.test.tsx` 回归（共 4 项）。 | `frontend/src/App.tsx`、`frontend/src/components/AppShell.tsx`、`frontend/src/__tests__/SpaceSwitchRace.test.tsx` |
+| KS | `5bceb3d` | **修复 PDF 同屏阅读器跳完整页页码重置并补齐回归**：同步完整页链接的 `page` 参数，切换资料/范围时中止过期请求，补充选库重试与 ST-49 Markdown 导出 Blob/文件名回归（`NotebookWorkspace.test.tsx` 增至 15 项）。 | `frontend/src/pages/SessionDetailPage.tsx`、`frontend/src/components/NotebookStudioPanel.tsx`、`frontend/src/__tests__/NotebookWorkspace.test.tsx` |
+| KS | `d1cec40` | **沉淀 2026-12-21 两轮实机验收报告**：完整记录 56/56 逐项证据、60 个真实 KW 任务统计与 ST-49 导出 `.md` 文件磁盘逐字及 SHA-256 核验结果。 | `docs/testing/FULL_SYSTEM_LIVE_RETEST_2026-12-21.md`、`docs/testing/FULL_SYSTEM_FIX_RETEST_2026-12-21.md` |
+
+### 4.2 封版最终基线（2026-12-21）
+
+| 检查项 | 封版结果 |
+|---|---|
+| KS 后端 Maven 全量测试 | ✅ **89/89 通过** |
+| KS 前端 Vitest / OpenAPI / TypeScript / Vite 构建 | ✅ **15 个文件、112/112 通过**（含 `NotebookWorkspace.test.tsx` 15 项、`SpaceSwitchRace.test.tsx` 4 项；`openapi:check`、`tsc --noEmit`、`build` 全过） |
+| KW Ruff / 严格 MyPy / 离线 Pytest | ✅ **Ruff & MyPy（108 源文件）0 错，Pytest 599 通过**（1 项 Windows 符号链接跳过，9 项外部标记排除） |
+| 双仓自动化总计 | ✅ **800 项通过** |
+| 全系统实机与浏览器验收（ST-01 ～ ST-56） | ✅ **56/56 PASS（0 失败、0 阻塞）**；60/60 真实 KW 任务无跨库引用，ST-49 导出 `.md` 真实落盘核验通过；6 容器健康、RabbitMQ 3 业务队列各 1 消费者 / 0 积压 / 0 DLQ，存量 9 条 `SYNC_PENDING_CONTRACT` 原状保留 |
