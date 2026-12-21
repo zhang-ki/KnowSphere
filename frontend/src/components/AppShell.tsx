@@ -21,7 +21,7 @@ const SPACE_TYPE_SHORT: Record<string, string> = {
   TEAM: '团队',
 };
 
-export function AppShell(): React.ReactElement {
+export function AppShell({ browserLocation }: { browserLocation?: Pick<Location, 'pathname'> }): React.ReactElement {
   const {
     mode,
     persona,
@@ -41,15 +41,12 @@ export function AppShell(): React.ReactElement {
     if (!nextSpaceId) {
       return;
     }
+    // BrowserRouter updates history before the new route finishes rendering.
+    const pathname = browserLocation?.pathname ?? location.pathname;
+    const route = /^\/spaces\/[^/]+(?:\/(members|sessions|tasks)\b)?/.exec(pathname);
     selectSpace(nextSpaceId);
-    if (/^\/spaces\/[^/]+\/members/.test(location.pathname)) {
-      navigate(`/spaces/${nextSpaceId}/members`);
-    } else if (/^\/spaces\/[^/]+\/sessions/.test(location.pathname)) {
-      navigate(`/spaces/${nextSpaceId}/sessions`);
-    } else if (/^\/spaces\/[^/]+\/tasks/.test(location.pathname)) {
-      navigate(`/spaces/${nextSpaceId}/tasks`);
-    } else if (/^\/spaces\/[^/]+/.test(location.pathname)) {
-      navigate(`/spaces/${nextSpaceId}`);
+    if (route) {
+      navigate(`/spaces/${nextSpaceId}${route[1] ? '/' + route[1] : ''}`);
     }
   };
 

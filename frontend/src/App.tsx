@@ -52,10 +52,10 @@ function withRouteSuspense(element: React.ReactElement): React.ReactElement {
   );
 }
 
-export function AppRoutes(): React.ReactElement {
+export function AppRoutes({ browserLocation }: { browserLocation?: Pick<Location, 'pathname'> }): React.ReactElement {
   return (
     <Routes>
-      <Route element={<AppShell />}>
+      <Route element={<AppShell browserLocation={browserLocation} />}>
         <Route index element={withRouteSuspense(<DashboardPage />)} />
         <Route path="organizations" element={withRouteSuspense(<OrganizationsPage />)} />
         <Route
@@ -93,7 +93,7 @@ export function App(props: Omit<AppProviderProps, 'children'>): React.ReactEleme
   return (
     <BrowserRouter>
       <AppProvider {...props}>
-        <AppRoutes />
+        <AppRoutes browserLocation={window.location} />
       </AppProvider>
     </BrowserRouter>
   );

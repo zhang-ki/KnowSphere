@@ -1,8 +1,8 @@
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
-import { AppRoutes } from '../App';
+import { App, AppRoutes } from '../App';
 import { MockPlatformStore } from '../api/mockServer';
 import { AppProvider } from '../context/AppContext';
 
@@ -62,6 +62,27 @@ function createDeferredSpaceFetch(store: MockPlatformStore) {
 }
 
 describe('Fast space switching race-condition protection (no stale cache leakage)', () => {
+  it('respects a space switch while navigation from home is still pending', async () => {
+    const original = window.location.href;
+    try {
+      window.history.replaceState(null, '', '/');
+      render(<App initialMode="mock" mockStore={new MockPlatformStore()} />);
+      const selector = await screen.findByLabelText('当前空间');
+      await waitFor(() => expect(selector).toBeEnabled());
+      const from = (selector as HTMLSelectElement).value;
+      const to = from === SPACE_A_ID ? SPACE_B_ID : SPACE_A_ID;
+      const tasks = await screen.findByRole('link', { name: '提问记录' });
+      act(() => {
+        fireEvent.click(tasks);
+        fireEvent.change(selector, { target: { value: to } });
+      });
+      await waitFor(() => expect(window.location.pathname).toBe(`/spaces/${to}/tasks`));
+      expect(selector).toHaveValue(to);
+    } finally {
+      window.history.replaceState(null, '', original);
+    }
+  });
+
   it('prevents out-of-order Space A detail response from overwriting Space B', async () => {
     const store = new MockPlatformStore();
     const { controlledFetch, abortedPaths, waitForInFlight, releaseSpace } =
