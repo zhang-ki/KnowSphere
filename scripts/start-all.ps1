@@ -85,7 +85,13 @@ $backendPort  = Read-PortFromDotEnv -Path $ksEnvFile -Key "KNOWSPHERE_BACKEND_PO
 $rmqMgmtPort  = Read-PortFromDotEnv -Path $ksEnvFile -Key "KNOWSPHERE_RABBITMQ_MGMT_PORT" -DefaultValue "15672"
 
 Write-Host ""
-Write-Host "=== 全部服务已就绪 ===" -ForegroundColor Green
+. (Join-Path $PSScriptRoot "wait-kw-ready.ps1")
+$answerReady = Wait-KwAnswerReady -ApiPort $ApiPort
+if ($answerReady) {
+    Write-Host "=== 全部服务已就绪 ===" -ForegroundColor Green
+} else {
+    Write-Warning "服务已启动，但知识问答尚未就绪。请检查下方 /readyz 的 status 和 can_answer。"
+}
 $summaryLines = @(
     "KnowSphere Web:       http://127.0.0.1:$frontendPort/",
     "KnowSphere Backend:   http://127.0.0.1:$backendPort/actuator/health",
@@ -106,6 +112,7 @@ $urlsFile = Join-Path $varDir "LOCAL_URLS.txt"
 Set-Content -Path $urlsFile -Value ($summaryLines -join "`r`n") -Encoding UTF8
 Write-Host "  网址已保存至:         $urlsFile"
 Write-Host ""
+if (-not $answerReady) { exit 1 }
 if (-not $NoPause -and [Environment]::UserInteractive) {
     Read-Host "按回车键关闭窗口（全部服务会继续在后台运行）" | Out-Null
 }
