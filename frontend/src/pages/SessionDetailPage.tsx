@@ -1,3 +1,4 @@
+import { answerText } from '../utils/citations';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { isAbortError, PlatformApiError, toPlatformApiError } from '../api/errors';
@@ -111,6 +112,10 @@ async function loadSessionInSpace(
 function readerJumpUrl(url: string, request: Partial<ResourceContextReadRequest>): string {
   const [path, query] = url.split('?');
   const params = new URLSearchParams(query);
+  const originalPage = params.get('page');
+  if (originalPage && !params.has('citedPage') && params.has('evidenceId') && request.pageStart) {
+    params.set('citedPage', originalPage);
+  }
   for (const key of ['page', 'lineStart', 'lineEnd', 'evidenceId']) params.delete(key);
   if (request.path) params.set('path', request.path);
   if (request.revisionId) params.set('revisionId', request.revisionId);
@@ -134,7 +139,7 @@ export function SessionDetailPage(): React.ReactElement {
 }
 
 function SessionWorkspace({ spaceId, sessionId }: { spaceId: string; sessionId: string }) {
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { api, mode, storageIdentity, selectSpace } = useAppContext();
   const navigate = useNavigate();
 
@@ -207,7 +212,13 @@ function SessionWorkspace({ spaceId, sessionId }: { spaceId: string; sessionId: 
   const explicitKbSignature = explicitKbParams.hasExplicitParam
     ? explicitKbParams.queryString
     : '';
-  const headKey = `${storageIdentity}:${spaceId}:${sessionId}:${explicitKbSignature}:${headReloadTick}`;
+  const headBaseKey = `${storageIdentity}:${spaceId}:${sessionId}:${headReloadTick}:`;
+  const headKey = headBaseKey + explicitKbSignature;
+  // Dropping an entry preset must not unmount the composer or discard a draft.
+  const canReuseHead = useCallback((state: SessionHeadState) =>
+    state.status === 'ready' && (state.key === headKey ||
+      (!explicitKbSignature && state.key.startsWith(headBaseKey))),
+    [headKey, headBaseKey, explicitKbSignature]);
   const tasksBaseKey = `${storageIdentity}:${spaceId}:${sessionId}:${statusFilter}:${page}:${pageSize}`;
   const tasksKey = `${tasksBaseKey}:${tasksReloadTick}`;
 
@@ -251,7 +262,11 @@ function SessionWorkspace({ spaceId, sessionId }: { spaceId: string; sessionId: 
 
   useEffect(() => {
     setManualKbIds(null);
-  }, [storageIdentity, spaceId, sessionId, explicitKbSignature]);
+  }, [storageIdentity, spaceId, sessionId]);
+
+  useEffect(() => {
+    if (explicitKbSignature) setManualKbIds(null);
+  }, [explicitKbSignature]);
 
   useEffect(() => {
     setPage(1);
@@ -923,8 +938,8 @@ function SessionWorkspace({ spaceId, sessionId }: { spaceId: string; sessionId: 
     const keySnapshot = headKey;
 
     setHeadState((prev) =>
-      prev.key === keySnapshot && prev.status === 'ready'
-        ? prev
+      canReuseHead(prev)
+        ? { ...prev, key: keySnapshot, explicitScopeError: explicitKbSignature ? prev.explicitScopeError : null }
         : {
             key: keySnapshot,
             status: 'loading',
@@ -996,7 +1011,7 @@ function SessionWorkspace({ spaceId, sessionId }: { spaceId: string; sessionId: 
       });
 
     return () => controller.abort();
-  }, [api, spaceId, sessionId, explicitKbParams, headKey, headRefreshTick]);
+  }, [api, spaceId, sessionId, explicitKbParams, headKey, headRefreshTick, canReuseHead, explicitKbSignature]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -1047,7 +1062,7 @@ function SessionWorkspace({ spaceId, sessionId }: { spaceId: string; sessionId: 
   }, [api, spaceId, sessionId, statusFilter, page, pageSize, tasksBaseKey, tasksKey]);
 
   const effectiveHead: SessionHeadState =
-    headState.key === headKey
+    headState.key === headKey || canReuseHead(headState)
       ? headState
       : {
           key: headKey,
@@ -1137,7 +1152,7 @@ function SessionWorkspace({ spaceId, sessionId }: { spaceId: string; sessionId: 
   );
   const savedScopeIds = useMemo(
     () => readSessionScope(sessionScopeStorageKey),
-    [sessionScopeStorageKey]
+    [sessionScopeStorageKey, explicitKbSignature]
   );
 
   const resolvedScope = useMemo(
@@ -1164,8 +1179,19 @@ function SessionWorkspace({ spaceId, sessionId }: { spaceId: string; sessionId: 
     (ids: string[]) => {
       setManualKbIds(ids);
       writeSessionScope(sessionScopeStorageKey, ids);
+      if (searchParams.has('kbId')) {
+        const next = new URLSearchParams(searchParams);
+        next.delete('kbId');
+        setSearchParams(next, { replace: true });
+      }
+      if (previewingRefId || (readerPreview && !ids.includes(readerPreview.knowledgeBaseId))) {
+        readerAbortRef.current?.abort();
+        setPreviewingRefId(null);
+        setReaderPreview(null);
+        setStudioTab((curr) => (curr === 'reader' ? 'studio' : curr));
+      }
     },
-    [sessionScopeStorageKey]
+    [sessionScopeStorageKey, searchParams, setSearchParams, readerPreview, previewingRefId]
   );
 
   const handleSourcesMutated = useCallback(
@@ -1180,11 +1206,10 @@ function SessionWorkspace({ spaceId, sessionId }: { spaceId: string; sessionId: 
         resolvedScope.ids.length < MAX_TASK_KNOWLEDGE_BASES
       ) {
         const nextIds = [...resolvedScope.ids, options.ensureCheckedKbId];
-        setManualKbIds(nextIds);
-        writeSessionScope(sessionScopeStorageKey, nextIds);
+        handleSelectKbIds(nextIds);
       }
     },
-    [handleRequestLoadKbResources, resolvedScope.ids, sessionScopeStorageKey]
+    [handleRequestLoadKbResources, resolvedScope.ids, handleSelectKbIds]
   );
 
   const handleTaskCreated = (task: Task) => {
@@ -1607,7 +1632,7 @@ function SessionWorkspace({ spaceId, sessionId }: { spaceId: string; sessionId: 
                                       <p className={styles.hint} style={{ margin: '4px 0 8px' }}>
                                         可在左栏勾选更多知识库，或换个问法再试。
                                       </p>
-                                      {!isArchivedSession ? (
+                                      {canManageSession && !isArchivedSession ? (
                                         <div className={styles.rowActions}>
                                           <button
                                             type="button"
@@ -1629,7 +1654,7 @@ function SessionWorkspace({ spaceId, sessionId }: { spaceId: string; sessionId: 
                                   ) : null}
 
                                   <MarkdownContent
-                                    content={result.summary}
+                                    content={answerText(result.summary)}
                                     testId={`chat-answer-${task.id}`}
                                   />
 
@@ -1673,7 +1698,7 @@ function SessionWorkspace({ spaceId, sessionId }: { spaceId: string; sessionId: 
                                 <div className={styles.noticeWarning}>
                                   <strong>本次回答未能完成</strong>：
                                   {view.error?.message ?? '服务处理异常，请稍后重试。'}
-                                  {!isArchivedSession ? (
+                                  {canManageSession && !isArchivedSession ? (
                                     <div className={styles.rowActions} style={{ marginTop: 8 }}>
                                       <button
                                         type="button"

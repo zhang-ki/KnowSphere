@@ -116,6 +116,19 @@ export function ResourceDetailPage(): React.ReactElement {
   const isCitationHistorical = searchParams.get('historical') === '1';
   const citationPath = searchParams.get('path')?.trim() || null;
   const citationPage = parsePositiveInt(searchParams.get('page'));
+  const originalPage = parsePositiveInt(searchParams.get('citedPage')) ?? citationPage;
+  const openPdfPage = (page: number, path?: string | null) => {
+    const next = new URLSearchParams(searchParams);
+    next.set('tab', 'content');
+    if (originalPage && !next.has('citedPage') && citationEvidenceId) {
+      next.set('citedPage', String(originalPage));
+    }
+    next.set('page', String(page));
+    if (path) next.set('path', path);
+    // A range on a different page must never fall back to the old evidence.
+    for (const key of ['lineStart', 'lineEnd', 'evidenceId']) next.delete(key);
+    setSearchParams(next, { replace: true });
+  };
   const citationLineStart = parsePositiveInt(searchParams.get('lineStart'));
   const citationLineEnd = parsePositiveInt(searchParams.get('lineEnd')) ?? citationLineStart;
   const citationEvidenceId = searchParams.get('evidenceId')?.trim() || null;
@@ -478,6 +491,8 @@ export function ResourceDetailPage(): React.ReactElement {
 
     const loadCitationOrOutline = async () => {
       if (hasCitationTarget) {
+        setContentContext(null);
+        setActivePassageLabel(null);
         setContentLoading(true);
         setContentError(null);
         try {
@@ -1348,7 +1363,7 @@ export function ResourceDetailPage(): React.ReactElement {
             <div className={styles.citationTargetBanner} data-testid="citation-target-banner">
               <div>
                 <strong>
-                  已定位到引用位置：{isImportedWeb
+                  {citationPage && !citationEvidenceId ? '阅读位置：' : '已定位到引用位置：'}{isImportedWeb || citationPath === 'document.md'
                     ? resource.displayName
                     : citationPath ?? resource.latestVersion?.fileName ?? resource.displayName}
                   {citationPage !== null ? ` · 第 ${citationPage} 页` : ''}
@@ -1368,6 +1383,11 @@ export function ResourceDetailPage(): React.ReactElement {
                 ) : null}
               </div>
               <div className={styles.rowActions}>
+                {citationPage && originalPage && citationPage !== originalPage ? (
+                  <button type="button" className={styles.btnSecondary} onClick={() => openPdfPage(originalPage)}>
+                    回到引用页（第 {originalPage} 页）
+                  </button>
+                ) : null}
                 {highlightedVersionId || highlightedRevisionId ? (
                   <button
                     type="button"
@@ -1445,17 +1465,7 @@ export function ResourceDetailPage(): React.ReactElement {
                       e.preventDefault();
                       const p = parsePositiveInt(pdfPageInput);
                       if (!p) return;
-                      void handleReadPassage(
-                        {
-                          mode: 'range',
-                          path: citationPath || resource.latestVersion?.fileName || null,
-                          revisionId: highlightedRevisionId,
-                          pageStart: p,
-                          pageEnd: p,
-                          maxChars: 8000,
-                        },
-                        `第 ${p} 页`
-                      );
+                      openPdfPage(p, citationPath || resource.latestVersion?.fileName);
                     }}
                   >
                     <label htmlFor="pdf-quick-page-input" className={styles.label}>
@@ -1598,18 +1608,7 @@ export function ResourceDetailPage(): React.ReactElement {
                                       className={styles.linkBtn}
                                       onClick={() => {
                                         if (entry.page) {
-                                          setPdfPageInput(String(entry.page));
-                                          void handleReadPassage(
-                                            {
-                                              mode: 'range',
-                                              path: doc.relativePath,
-                                              revisionId: highlightedRevisionId,
-                                              pageStart: entry.page,
-                                              pageEnd: entry.page,
-                                              maxChars: 8000,
-                                            },
-                                            `${entry.title} · 第 ${entry.page} 页`
-                                          );
+                                          openPdfPage(entry.page, doc.relativePath);
                                         } else if (entry.lineStart) {
                                           const expandedLineEnd =
                                             computeSectionLineEnd() ?? entry.lineStart + 40;

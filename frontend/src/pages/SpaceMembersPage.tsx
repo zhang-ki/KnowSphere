@@ -592,6 +592,11 @@ export function SpaceMembersPage(): React.ReactElement {
             ) : null}
 
             <div className={styles.field}>
+              {space.organizationId && (
+                <p className={styles.hint}>
+                  不知道成员账号 ID？可前往 <Link to={`/organizations/${space.organizationId}`}>组织管理</Link>，通过邮箱邀请并选择本空间。
+                </p>
+              )}
               <label htmlFor="member-user-id" className={styles.label}>
                 成员账号 ID
               </label>

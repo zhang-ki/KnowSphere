@@ -1,3 +1,4 @@
+import { answerText } from '../utils/citations';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { isAbortError, PlatformApiError, toPlatformApiError } from '../api/errors';
@@ -24,7 +25,7 @@ import {
 } from '../components/RoleBadge';
 import { EmptyState, ErrorAlert, LoadingSkeleton } from '../components/StatusFeedback';
 import { TechnicalDetails } from '../components/TechnicalDetails';
-import { useAppContext } from '../context/AppContext';
+import { canWriteSpaceContent, useAppContext } from '../context/AppContext';
 import { buildCitationJumpUrl } from '../utils/citations';
 import { formatFriendlyTime } from '../utils/format';
 import styles from './Pages.module.css';
@@ -397,6 +398,7 @@ export function TaskDetailPage(): React.ReactElement {
     activeView.result?.resultType === 'MOCK_PLACEHOLDER';
   const isInsufficient = activeView.result?.statusDetail === 'INSUFFICIENT';
   const isConflicted = activeView.result?.statusDetail === 'CONFLICTED';
+  const canRetryTask = canWriteSpaceContent(space.role) && space.status === 'ACTIVE';
   const retryBaseUrl = task.sessionId
     ? `/spaces/${space.id}/sessions/${task.sessionId}`
     : `/spaces/${space.id}/tasks`;
@@ -488,14 +490,16 @@ export function TaskDetailPage(): React.ReactElement {
           <p className={styles.noticeWarning}>
             {activeView.error?.message ?? '后台执行异常，请调整问题或稍后重试。'}
           </p>
-          <div className={styles.rowActions}>
-            <Link to={retryWithQuestionUrl} className={styles.btnPrimary}>
-              修改问题重试
-            </Link>
-            <Link to={`${retryWithQuestionUrl}&adjustScope=1`} className={styles.btnSecondary}>
-              调整知识库范围
-            </Link>
-          </div>
+          {canRetryTask ? (
+            <div className={styles.rowActions}>
+              <Link to={retryWithQuestionUrl} className={styles.btnPrimary}>
+                修改问题重试
+              </Link>
+              <Link to={`${retryWithQuestionUrl}&adjustScope=1`} className={styles.btnSecondary}>
+                调整知识库范围
+              </Link>
+            </div>
+          ) : null}
         </section>
       ) : null}
 
@@ -527,19 +531,21 @@ export function TaskDetailPage(): React.ReactElement {
               <p className={styles.hint} style={{ margin: '4px 0 10px' }}>
                 请确认目标资料已显示「可以提问」，或者切换知识库范围、换个问法再试。
               </p>
-              <div className={styles.rowActions}>
-                <Link to={retryWithQuestionUrl} className={styles.btnPrimary}>
-                  修改问题
-                </Link>
-                <Link to={`${retryWithQuestionUrl}&adjustScope=1`} className={styles.btnSecondary}>
-                  调整知识库范围
-                </Link>
-              </div>
+              {canRetryTask ? (
+                <div className={styles.rowActions}>
+                  <Link to={retryWithQuestionUrl} className={styles.btnPrimary}>
+                    修改问题
+                  </Link>
+                  <Link to={`${retryWithQuestionUrl}&adjustScope=1`} className={styles.btnSecondary}>
+                    调整知识库范围
+                  </Link>
+                </div>
+              ) : null}
             </div>
           ) : null}
 
           <MarkdownContent
-            content={activeView.result.summary}
+            content={answerText(activeView.result.summary)}
             testId="task-result-summary"
           />
 

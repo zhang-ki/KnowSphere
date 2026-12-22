@@ -12,6 +12,10 @@ export interface ParsedCitationLocation {
   displayHeader: string;
 }
 
+export function answerText(summary: string): string {
+  return summary.trim() === 'No grounded claims found for the query.' ? '' : summary;
+}
+
 function basename(path: string): string {
   const normalized = path.replace(/\\/g, '/').trim();
   const parts = normalized.split('/').filter(Boolean);
@@ -71,7 +75,7 @@ export function parseCitationLocation(ref: ResultReferenceItem): ParsedCitationL
 
   const labelFallback = ref.displayLabel.trim() || '来源文档';
   const locatorName = filePath && filePath.toLowerCase() !== 'source' ? basename(filePath) : null;
-  const fileName = locatorName && locatorName !== 'web-page.html' ? locatorName : labelFallback;
+  const fileName = locatorName && filePath !== 'document.md' && locatorName !== 'web-page.html' ? locatorName : labelFallback;
 
   let locationLabel: string | null = null;
   if (page !== null) {

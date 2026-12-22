@@ -117,7 +117,7 @@ export function resolveKbScope({ active, explicit, error, saved, previous, manua
       : { ids: [], blocked: true };
   }
   // An archived selection must not silently expand into unrelated knowledge bases.
-  if (saved?.length) return { ids: eligible(saved), blocked: false };
+  if (saved != null) return { ids: eligible(saved), blocked: false };
   if (previous?.length) return { ids: eligible(previous), blocked: false };
   return { ids: pickDefaultKbIds(active), blocked: false };
 }

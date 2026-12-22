@@ -1,7 +1,7 @@
 import { MAX_TASK_KNOWLEDGE_BASES } from '../utils/kbScope';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter } from 'react-router';
+import { MemoryRouter, useLocation } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { AppRoutes } from '../App';
 import { MockPlatformStore } from '../api/mockServer';
@@ -9,14 +9,64 @@ import type { KnowledgeBase, ResultReferenceItem, Space, Task } from '../api/typ
 import { MarkdownContent } from '../components/MarkdownContent';
 import { TaskLaunchForm } from '../components/TaskLaunchForm';
 import { AppProvider } from '../context/AppContext';
-import { buildCitationJumpUrl, parseCitationLocation } from '../utils/citations';
+import { answerText, buildCitationJumpUrl, parseCitationLocation } from '../utils/citations';
 import { formatFriendlyTime } from '../utils/format';
 
 const SPACE_TEAM_ID = '33333333-3333-4333-8333-333333333302';
 const KB_RESEARCH_ID = '55555555-5555-4555-8555-555555555501';
 const RES_FILE_ID = '66666666-6666-4666-8666-666666666601';
 
+function LocationProbe() {
+  const location = useLocation();
+  return <output data-testid="ux-url">{location.search}</output>;
+}
+
 describe('Product Redesign P0/P1 UX Primitives & Flows', () => {
+  it('starts a scoped chat without requiring a title', async () => {
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter initialEntries={[`/spaces/${SPACE_TEAM_ID}/sessions?kbId=${KB_RESEARCH_ID}`]}>
+        <AppProvider initialMode="mock"><AppRoutes /></AppProvider>
+      </MemoryRouter>
+    );
+    await user.click(await screen.findByRole('button', { name: '直接开始提问' }));
+    expect(await screen.findByTestId('kb-scope-trigger')).toHaveTextContent('市场与行业研究库');
+    expect(screen.getByLabelText('输入你的问题')).toBeEnabled();
+  });
+
+  it('retains PDF revision and reading position without falling back to stale evidence', async () => {
+    const user = userEvent.setup();
+    const store = new MockPlatformStore();
+    const base = store.createFetch({getPersona: () => 'alice'});
+    const customFetch: typeof fetch = async (input, init) => {
+      const req = input instanceof Request ? input : new Request(input, init);
+      const res = await base(req);
+      if (new URL(req.url).pathname !== `/api/v1/resources/${RES_FILE_ID}`) return res;
+      return Response.json({ ...await res.json(), agentSyncStatus: 'SYNCED' });
+    };
+    render(
+      <MemoryRouter initialEntries={[`/spaces/${SPACE_TEAM_ID}/knowledge-bases/${KB_RESEARCH_ID}/resources/${RES_FILE_ID}?page=2&tab=content&revisionId=r1&versionId=v1&evidenceId=old`]}>
+        <LocationProbe />
+        <AppProvider initialMode="mock" mockStore={store} customFetch={customFetch}><AppRoutes /></AppProvider>
+      </MemoryRouter>
+    );
+    const input = await screen.findByLabelText(/按页查看 PDF/);
+    fireEvent.change(input, {target: {value: '3'}});
+    await user.click(screen.getByRole('button', {name:'查看该页'}));
+    const url = screen.getByTestId('ux-url');
+    expect(url).toHaveTextContent('page=3');
+    expect(url).toHaveTextContent('revisionId=r1');
+    expect(url).toHaveTextContent('versionId=v1');
+    expect(url).not.toHaveTextContent('evidenceId');
+    await user.click(screen.getByRole('button', {name:/回到引用页/}));
+    expect(url).toHaveTextContent('page=2');
+  });
+
+  it('hides only the technical refusal fallback', () => {
+    expect(answerText('No grounded claims found for the query.')).toBe('');
+    expect(answerText('缺少有效期限')).toBe('缺少有效期限');
+  });
+
   it('renders Markdown headings, lists, GFM tables, code blocks, and blocks unsafe javascript links', () => {
     const md = [
       '# 核心结论',
@@ -64,6 +114,9 @@ describe('Product Redesign P0/P1 UX Primitives & Flows', () => {
       commitSha: null,
     };
 
+    const md = { ...pdfRef, locatorHint: 'document.md#L4-L5', displayLabel: '交接手册' };
+    expect(parseCitationLocation(md).displayHeader).toBe('交接手册 · 第 4–5 行');
+    expect(buildCitationJumpUrl(SPACE_TEAM_ID, md)).toContain('path=document.md');
     const parsedPdf = parseCitationLocation(pdfRef);
     expect(parsedPdf.displayHeader).toBe('计网笔记.pdf · 第 2 页');
     expect(parsedPdf.page).toBe(2);
@@ -155,6 +208,89 @@ describe('Product Redesign P0/P1 UX Primitives & Flows', () => {
     await userEvent.setup().click(adjust);
     expect(await screen.findByTestId('kb-scope-trigger')).toHaveAttribute('aria-expanded', 'true');
     expect(screen.getByLabelText('输入你的问题')).toHaveValue(task.input.question);
+  });
+
+  it('hides failed and INSUFFICIENT retry links on TaskDetailPage for read-only VIEWER', async () => {
+    const SPACE_READONLY_ID = '33333333-3333-4333-8333-333333333303';
+    const SESSION_READONLY_ID = '88888888-8888-4888-8888-888888888803';
+    const KB_READONLY_ID = '55555555-5555-4555-8555-555555555504';
+    const store = new MockPlatformStore();
+
+    const failedTask: Task = {
+      id: '99999999-9999-4999-8999-999999999978',
+      spaceId: SPACE_READONLY_ID,
+      sessionId: SESSION_READONLY_ID,
+      submittedBy: '11111111-1111-4111-8111-111111111101',
+      operation: 'QNA',
+      knowledgeBaseIds: [KB_READONLY_ID],
+      input: { question: '失败任务只读测试' },
+      status: 'FAILED',
+      executionMode: 'KNOWLEDGEWEAVER',
+      correlationId: 'cccccccc-cccc-4ccc-8ccc-cccccccccc78',
+      links: {
+        self: '/api/v1/tasks/99999999-9999-4999-8999-999999999978',
+        events: '/api/v1/tasks/99999999-9999-4999-8999-999999999978/events',
+      },
+      result: null,
+      error: {
+        code: 'AGENT_EXECUTION_FAILED',
+        message: '后台检索异常',
+        retryable: true,
+        occurredAt: '2026-12-22T10:00:01Z',
+      },
+      createdAt: '2026-12-22T10:00:00Z',
+      updatedAt: '2026-12-22T10:00:01Z',
+      finishedAt: '2026-12-22T10:00:01Z',
+    };
+    const insufficientTask: Task = {
+      ...failedTask,
+      id: '99999999-9999-4999-8999-999999999979',
+      input: { question: '拒答任务只读测试' },
+      status: 'SUCCEEDED',
+      correlationId: 'cccccccc-cccc-4ccc-8ccc-cccccccccc79',
+      links: {
+        self: '/api/v1/tasks/99999999-9999-4999-8999-999999999979',
+        events: '/api/v1/tasks/99999999-9999-4999-8999-999999999979/events',
+      },
+      error: null,
+      result: {
+        id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa79',
+        resultType: 'ANSWER_SUMMARY',
+        title: null,
+        summary: 'No grounded claims found for the query.',
+        statusDetail: 'INSUFFICIENT',
+        unansweredItems: [],
+        references: [],
+        storageRef: null,
+        createdAt: '2026-12-22T10:00:01Z',
+        toolTraces: [],
+      },
+    };
+    store.seedTask(failedTask);
+    store.seedTask(insufficientTask);
+
+    const view1 = render(
+      <MemoryRouter initialEntries={[`/spaces/${SPACE_READONLY_ID}/tasks/${failedTask.id}`]}>
+        <AppProvider initialMode="mock" initialPersona="carol" mockStore={store}>
+          <AppRoutes />
+        </AppProvider>
+      </MemoryRouter>
+    );
+    const failedCard = await screen.findByTestId('task-failed-summary');
+    expect(within(failedCard).queryByRole('link', { name: '修改问题重试' })).not.toBeInTheDocument();
+    expect(within(failedCard).queryByRole('link', { name: '调整知识库范围' })).not.toBeInTheDocument();
+    view1.unmount();
+
+    render(
+      <MemoryRouter initialEntries={[`/spaces/${SPACE_READONLY_ID}/tasks/${insufficientTask.id}`]}>
+        <AppProvider initialMode="mock" initialPersona="carol" mockStore={store}>
+          <AppRoutes />
+        </AppProvider>
+      </MemoryRouter>
+    );
+    const insufficientBanner = await screen.findByTestId('insufficient-banner');
+    expect(within(insufficientBanner).queryByRole('link', { name: '修改问题' })).not.toBeInTheDocument();
+    expect(within(insufficientBanner).queryByRole('link', { name: '调整知识库范围' })).not.toBeInTheDocument();
   });
 
   it('displays SYNC_FAILED reason and recovery button on ResourceDetailPage and format-mismatch hint in Upload New Version modal', async () => {
@@ -300,6 +436,7 @@ describe('Product Redesign P0/P1 UX Primitives & Flows', () => {
 
     const view1 = render(
       <MemoryRouter initialEntries={[`/spaces/${SPACE_TEAM_ID}/knowledge-bases/${KB_RESEARCH_ID}`]}>
+        <LocationProbe />
         <AppProvider initialMode="mock" mockStore={store}>
           <AppRoutes />
         </AppProvider>
@@ -327,7 +464,10 @@ describe('Product Redesign P0/P1 UX Primitives & Flows', () => {
     expect(kb2Checkbox).not.toBeChecked();
 
     // User customizes scope to ONLY kb2Id in this session
+    await user.type(screen.getByLabelText('输入你的问题'), '保留草稿');
     await user.click(kb1Checkbox);
+    expect(screen.getByTestId('ux-url')).not.toHaveTextContent('kbId');
+    expect(screen.getByLabelText('输入你的问题')).toHaveValue('保留草稿');
     await user.click(kb2Checkbox);
     expect(kb1Checkbox).not.toBeChecked();
     expect(kb2Checkbox).toBeChecked();

@@ -169,6 +169,136 @@ describe('Three-Column Notebook Workspace (Sources, Conversation + Notes, Ground
     );
   });
 
+  it('preserves citedPage across inline PDF page turns for full-page jump and inline return', async () => {
+    const store = new MockPlatformStore();
+    const baseFetch = store.createFetch({ getPersona: () => 'alice' });
+    const customFetch: typeof globalThis.fetch = async (input, init) => {
+      const req = input instanceof Request ? input : new Request(input, init);
+      const res = await baseFetch(req);
+      const url = new URL(req.url, 'http://localhost');
+      if (
+        req.method === 'GET' &&
+        url.pathname === '/api/v1/tasks' &&
+        url.searchParams.get('sessionId') === SESSION_TEAM_ID
+      ) {
+        const body = (await res.json()) as {
+          items: Array<{ result?: { references?: Array<Record<string, unknown>> } | null }>;
+        };
+        for (const item of body.items) {
+          for (const ref of item.result?.references ?? []) {
+            if (ref.id === REF_REPORT_ID) {
+              ref.locatorHint = 'market-report.pdf#page=2';
+              ref.opaqueRef = 'kw:evidence:rev-1:ev-pdf-p2';
+            }
+          }
+        }
+        return Response.json(body);
+      }
+      return res;
+    };
+
+    const user = userEvent.setup();
+    renderNotebook(`/spaces/${SPACE_TEAM_ID}/sessions/${SESSION_TEAM_ID}`, { store, customFetch });
+
+    await user.click(await screen.findByTestId(`preview-reference-${REF_REPORT_ID}`));
+    const input = await screen.findByLabelText(/跳至 PDF 第/);
+    const submit = screen.getByRole('button', { name: '查看' });
+    await waitFor(() => expect(submit).toBeEnabled());
+    expect(screen.queryByRole('button', { name: /回到引用页/ })).not.toBeInTheDocument();
+
+    fireEvent.change(input, { target: { value: '3' } });
+    await user.click(submit);
+
+    const fullLink = screen.getByRole('link', { name: /完整页/ });
+    await waitFor(() => {
+      expect(fullLink).toHaveAttribute('href', expect.stringContaining('page=3'));
+      expect(fullLink).toHaveAttribute('href', expect.stringContaining('citedPage=2'));
+      expect(fullLink).not.toHaveAttribute('href', expect.stringContaining('evidenceId'));
+    });
+
+    const backBtn = await screen.findByRole('button', { name: '回到引用页（第 2 页）' });
+    await user.click(backBtn);
+    await waitFor(() => {
+      expect(fullLink).toHaveAttribute('href', expect.stringContaining('page=2'));
+      expect(screen.queryByRole('button', { name: /回到引用页/ })).not.toBeInTheDocument();
+    });
+  });
+
+  it('keeps the Notes tab and draft active when unchecking a previously previewed knowledge base', async () => {
+    const user = userEvent.setup();
+    renderNotebook(`/spaces/${SPACE_TEAM_ID}/sessions/${SESSION_TEAM_ID}`);
+
+    await user.click(await screen.findByTestId(`preview-reference-${REF_REPORT_ID}`));
+    expect(await screen.findByTestId('studio-reader-content')).toBeInTheDocument();
+
+    await user.click(screen.getByTestId('studio-tab-notes'));
+    await user.click(screen.getByTestId('notebook-new-note-btn'));
+    const form = screen.getByTestId('notebook-new-note-form');
+    await user.type(within(form).getByLabelText('笔记内容'), '未保存草稿');
+
+    const kb1Checkbox = screen.getByTestId(`source-kb-checkbox-${KB_RESEARCH_ID}`);
+    await user.click(kb1Checkbox);
+
+    expect(screen.getByTestId('studio-tab-notes')).toHaveAttribute('aria-selected', 'true');
+    expect(within(screen.getByTestId('notebook-new-note-form')).getByLabelText('笔记内容')).toHaveValue(
+      '未保存草稿'
+    );
+
+    await user.click(screen.getByTestId('studio-tab-reader'));
+    expect(screen.queryByTestId('studio-reader-content')).not.toBeInTheDocument();
+  });
+
+  it('hides refusal retry actions for read-only VIEWER sessions', async () => {
+    const store = new MockPlatformStore();
+    const baseFetch = store.createFetch({ getPersona: () => 'carol' });
+    const customFetch: typeof globalThis.fetch = async (input, init) => {
+      const req = input instanceof Request ? input : new Request(input, init);
+      const res = await baseFetch(req);
+      const url = new URL(req.url, 'http://localhost');
+      if (
+        req.method === 'GET' &&
+        url.pathname === '/api/v1/tasks' &&
+        url.searchParams.get('sessionId') === SESSION_READONLY_ID
+      ) {
+        const body = (await res.json()) as { items: Array<Record<string, unknown>> };
+        body.items = [
+          {
+            id: '99999999-9999-4999-8999-999999999991',
+            spaceId: SPACE_READONLY_ID,
+            sessionId: SESSION_READONLY_ID,
+            operation: 'QNA',
+            status: 'SUCCEEDED',
+            knowledgeBaseIds: [],
+            input: { question: '无依据测试问题' },
+            result: {
+              summary: 'No grounded claims found for the query.',
+              statusDetail: 'INSUFFICIENT',
+              unansweredItems: [],
+              references: [],
+              toolTraces: [],
+            },
+            error: null,
+            createdAt: '2026-12-22T01:00:00Z',
+            updatedAt: '2026-12-22T01:00:02Z',
+          },
+        ];
+        return Response.json(body);
+      }
+      return res;
+    };
+
+    renderNotebook(`/spaces/${SPACE_READONLY_ID}/sessions/${SESSION_READONLY_ID}`, {
+      persona: 'carol',
+      store,
+      customFetch,
+    });
+
+    const notice = await screen.findByTestId('insufficient-notice-99999999-9999-4999-8999-999999999991');
+    expect(notice).toHaveTextContent('所选知识库里找不到足够依据');
+    expect(within(notice).queryByRole('button', { name: '修改问题重试' })).not.toBeInTheDocument();
+    expect(within(notice).queryByRole('button', { name: '调整知识库范围' })).not.toBeInTheDocument();
+  });
+
   it('hands a complete Markdown file to the browser when exporting an answer note', async () => {
     renderNotebook(`/spaces/${SPACE_TEAM_ID}/sessions/${SESSION_TEAM_ID}`);
     await userEvent.click(await screen.findByTestId(`save-note-btn-${TASK_SUCCEEDED_ID}`));

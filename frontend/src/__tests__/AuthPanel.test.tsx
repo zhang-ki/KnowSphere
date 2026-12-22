@@ -103,4 +103,17 @@ describe('Live mode AuthPanel (QQ email registration & login)', () => {
       fetchSpy.mockRestore();
     }
   });
+
+  it('redirects /login to the workspace home instead of 404 once authenticated', async () => {
+    render(
+      <MemoryRouter initialEntries={['/login']}>
+        <AppProvider initialMode="mock">
+          <AppRoutes />
+        </AppProvider>
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByTestId('dashboard-new-session-btn')).toBeInTheDocument();
+    expect(screen.queryByText(/404|页面不存在/)).not.toBeInTheDocument();
+  });
 });

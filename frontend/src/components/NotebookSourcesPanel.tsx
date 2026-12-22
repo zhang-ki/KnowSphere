@@ -871,7 +871,7 @@ export function NotebookSourcesPanel({
           </div>
 
           {addTab === 'file' ? (
-            <>
+            <React.Fragment key="add-tab-file">
               <div className={pageStyles.field}>
                 <label htmlFor="notebook-add-file-input" className={pageStyles.label}>
                   选择文件（支持 {ALLOWED_UPLOAD_EXTENSIONS.join(' / ')}）
@@ -903,9 +903,9 @@ export function NotebookSourcesPanel({
                   onChange={(e) => setFileDisplayName(e.target.value)}
                 />
               </div>
-            </>
+            </React.Fragment>
           ) : addTab === 'web' ? (
-            <>
+            <React.Fragment key="add-tab-web">
               <div className={pageStyles.field}>
                 <label htmlFor="notebook-add-web-url" className={pageStyles.label}>
                   网页地址（自动抓取正文并建立索引）
@@ -938,9 +938,9 @@ export function NotebookSourcesPanel({
                   onChange={(e) => setWebDisplayName(e.target.value)}
                 />
               </div>
-            </>
+            </React.Fragment>
           ) : (
-            <>
+            <React.Fragment key="add-tab-git">
               <div className={pageStyles.field}>
                 <label htmlFor="notebook-add-repo-url" className={pageStyles.label}>
                   公开 Git 仓库地址
@@ -996,7 +996,7 @@ export function NotebookSourcesPanel({
                   onChange={(e) => setRepoRefName(e.target.value)}
                 />
               </div>
-            </>
+            </React.Fragment>
           )}
 
           {addValidation ? (

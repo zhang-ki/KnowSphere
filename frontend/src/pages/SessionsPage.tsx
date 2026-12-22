@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Link, useParams, useSearchParams } from 'react-router';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import {
   generateIdempotencyKey,
   isAbortError,
@@ -32,6 +32,7 @@ interface SessionsQueryState {
 
 export function SessionsPage(): React.ReactElement {
   const { spaceId = '' } = useParams<{ spaceId: string }>();
+  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const { api, persona, selectSpace } = useAppContext();
 
@@ -211,8 +212,8 @@ export function SessionsPage(): React.ReactElement {
   const scopedNotice = actionNotice && actionNotice.key === spaceKey ? actionNotice : null;
 
   const handleCreateSession = useCallback(
-    async (e: React.FormEvent<HTMLFormElement>) => {
-      e.preventDefault();
+    async (e?: React.FormEvent<HTMLFormElement>) => {
+      e?.preventDefault();
       if (creatingRef.current || creating) {
         return;
       }
@@ -229,12 +230,16 @@ export function SessionsPage(): React.ReactElement {
         const created = await api.createSession(
           {
             spaceId,
-            title: title.trim(),
+            title: e ? title.trim() : '新对话',
           },
           trimmedIdem || undefined,
           controller.signal
         );
         if (controller.signal.aborted || currentSpaceKeyRef.current !== keySnapshot) {
+          return;
+        }
+        if (!e) {
+          navigate(`/spaces/${spaceId}/sessions/${created.id}${kbQuery}`);
           return;
         }
         setActionNotice({
@@ -260,7 +265,7 @@ export function SessionsPage(): React.ReactElement {
         }
       }
     },
-    [api, spaceId, spaceKey, title, idempotencyKey, creating]
+    [api, spaceId, spaceKey, title, idempotencyKey, creating, kbQuery, navigate]
   );
 
   const handleRenameSession = useCallback(
@@ -393,12 +398,22 @@ export function SessionsPage(): React.ReactElement {
           role={explicitKbParams.invalidParamError ? 'alert' : 'status'}
           data-testid="sessions-preselected-kb-banner"
         >
+          {canCreate && !explicitKbParams.invalidParamError && (
+            <button
+              type="button"
+              className={styles.btnPrimary}
+              disabled={creating}
+              onClick={() => void handleCreateSession()}
+            >
+              直接开始提问
+            </button>
+          )}
           <span>
             {explicitKbParams.invalidParamError
               ? explicitKbParams.invalidParamError
               : explicitKbParams.kbIds.length > 1
                 ? `已预设来自链接的 ${explicitKbParams.kbIds.length} 个知识库，进入任意会话或新建会话后将默认选中。`
-                : '已预设来源知识库，进入任意会话或新建会话后将默认选中该知识库。'}
+                : '已选好来源知识库，也可以继续下方的会话。'}
           </span>
           {' '}
           <button

@@ -81,7 +81,7 @@ export function TaskLaunchForm({
     [knowledgeBases]
   );
 
-  const initialSelectedKey = (initialSelectedKbIds ?? []).join(',');
+  const initialSelectedKey = controlledManualIds === undefined ? (initialSelectedKbIds ?? []).join(',') : '';
   const [operation, setOperation] = useState<TaskOperation>('QNA');
   const [selectedSessionId, setSelectedSessionId] = useState<string>(fixedSessionId ?? '');
   const [internalManualIds, setInternalManualIds] = useState<string[] | null>(null);
@@ -128,7 +128,7 @@ export function TaskLaunchForm({
     setIdempotencyKey(generateIdempotencyKey());
     setFormError(null);
     setValidationNotice(null);
-  }, [scopeKey, fixedSessionId, initialSelectedKey, explicitScopeError, compactScope]);
+  }, [scopeKey, fixedSessionId, initialSelectedKey, compactScope]);
 
   useEffect(() => {
     if (openScopeSignal > 0) {

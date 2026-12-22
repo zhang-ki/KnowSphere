@@ -236,10 +236,15 @@ export function NotebookStudioPanel({
 
   // Reader PDF page jump
   const [readerPdfPage, setReaderPdfPage] = useState('1');
+  const readerUrlParams = useMemo(
+    () => new URLSearchParams(readerPreview?.jumpUrl.split('?')[1]),
+    [readerPreview?.jumpUrl]
+  );
+  const readerCurrentPage = Number.parseInt(readerUrlParams.get('page') ?? '', 10);
+  const readerCitedPage = Number.parseInt(readerUrlParams.get('citedPage') ?? '', 10);
   useEffect(() => {
-    const query = readerPreview?.jumpUrl.split('?')[1];
-    setReaderPdfPage(new URLSearchParams(query).get('page') ?? '1');
-  }, [readerPreview?.key, readerPreview?.jumpUrl]);
+    setReaderPdfPage(readerUrlParams.get('page') ?? '1');
+  }, [readerPreview?.key, readerUrlParams]);
 
   // Cleanup SSE streams on session change or unmount
   useEffect(() => {
@@ -1164,6 +1169,32 @@ export function NotebookStudioPanel({
                   >
                     查看
                   </button>
+                  {Number.isFinite(readerCitedPage) &&
+                  readerCitedPage > 0 &&
+                  readerCitedPage !== readerCurrentPage ? (
+                    <button
+                      type="button"
+                      className={pageStyles.btnGhost}
+                      style={{ padding: '3px 6px', fontSize: '0.73rem' }}
+                      disabled={readerPreview.loading}
+                      onClick={() => {
+                        setReaderPdfPage(String(readerCitedPage));
+                        onReadReaderPassage(
+                          {
+                            mode: 'range',
+                            path: readerPreview.relativePath ?? null,
+                            revisionId: readerPreview.revisionId ?? null,
+                            pageStart: readerCitedPage,
+                            pageEnd: readerCitedPage,
+                            maxChars: 6000,
+                          },
+                          `第 ${readerCitedPage} 页`
+                        );
+                      }}
+                    >
+                      回到引用页（第 {readerCitedPage} 页）
+                    </button>
+                  ) : null}
                 </form>
               ) : null}
 

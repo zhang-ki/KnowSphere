@@ -94,7 +94,7 @@ export function AuthPanel({ onAuthenticated }: AuthPanelProps): React.ReactEleme
     <section className={styles.wrapper} data-testid="auth-panel" aria-label="账号登录与注册">
       <h1 className={styles.title}>登录 KnowSphere</h1>
       <p className={styles.subtitle}>
-        支持 QQ 邮箱验证码注册与登录，密码经 BCrypt 加密存储，会话通过 HttpOnly Cookie 安全托管。
+        使用邮箱和密码登录，也可以用邮箱验证码登录。首次使用请选择「邮箱注册」。
       </p>
 
       <div className={styles.tabs} role="tablist">

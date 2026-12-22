@@ -1,5 +1,5 @@
 import React, { lazy, Suspense } from 'react';
-import { BrowserRouter, Route, Routes } from 'react-router';
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router';
 import { AppShell } from './components/AppShell';
 import { LoadingSkeleton } from './components/StatusFeedback';
 import { AppProvider, type AppProviderProps } from './context/AppContext';
@@ -57,6 +57,7 @@ export function AppRoutes({ browserLocation }: { browserLocation?: Pick<Location
     <Routes>
       <Route element={<AppShell browserLocation={browserLocation} />}>
         <Route index element={withRouteSuspense(<DashboardPage />)} />
+        <Route path="login" element={<Navigate to="/" replace />} />
         <Route path="organizations" element={withRouteSuspense(<OrganizationsPage />)} />
         <Route
           path="organizations/:organizationId"
