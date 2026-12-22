@@ -11,6 +11,10 @@ import com.knowsphere.resource.ResourceVersionRepository;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Collection;
+import java.util.Map;
+import java.util.Objects;
+import java.util.stream.Collectors;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -87,7 +91,7 @@ class TaskResultStore {
         List<ResultReferenceDraft> refDrafts = draft.references() == null ? List.of() : draft.references();
         int ordinal = 0;
         for (ResultReferenceDraft refDraft : refDrafts) {
-            validateReferenceInSpace(task.getSpaceId(), refDraft);
+            ResourceEntity resource = validateReferenceInSpace(task.getSpaceId(), refDraft);
             UUID refId = refDraft.id() != null ? refDraft.id() : UUID.randomUUID();
             ResultReferenceEntity refEntity = new ResultReferenceEntity(
                     refId,
@@ -110,7 +114,7 @@ class TaskResultStore {
                     resultTime
             );
             resultReferenceRepository.saveAndFlush(refEntity);
-            refItems.add(ResultReferenceItem.from(refEntity));
+            refItems.add(referenceItem(refEntity, resource));
         }
 
         return new TaskResultProjection(
@@ -127,7 +131,7 @@ class TaskResultStore {
         );
     }
 
-    private void validateReferenceInSpace(UUID spaceId, ResultReferenceDraft refDraft) {
+    private ResourceEntity validateReferenceInSpace(UUID spaceId, ResultReferenceDraft refDraft) {
         if (refDraft.knowledgeBaseId() != null) {
             knowledgeBaseRepository.findByIdAndSpaceId(refDraft.knowledgeBaseId(), spaceId)
                     .orElseThrow(() -> new IllegalArgumentException(
@@ -150,13 +154,44 @@ class TaskResultStore {
                     throw new IllegalArgumentException("Result reference resourceVersionId does not belong to resourceId");
                 }
             }
+            return res;
         } else if (refDraft.resourceVersionId() != null) {
             throw new IllegalArgumentException("resourceVersionId cannot be set without resourceId");
         }
+        return null;
+    }
+
+    // Resolve once per result page. Never rewrite the persisted evidence or its version.
+    Map<UUID, ResourceEntity> referenceResources(Collection<ResultReferenceEntity> refs) {
+        var ids = refs.stream().map(ResultReferenceEntity::getResourceId)
+                .filter(Objects::nonNull).collect(Collectors.toSet());
+        if (ids.isEmpty()) return Map.of();
+        return resourceRepository.findAllById(ids).stream()
+                .collect(Collectors.toMap(ResourceEntity::getId, resource -> resource));
+    }
+
+    ResultReferenceItem referenceItem(ResultReferenceEntity ref, Map<UUID, ResourceEntity> resources) {
+        return referenceItem(ref, ref.getResourceId() == null ? null : resources.get(ref.getResourceId()));
+    }
+
+    private ResultReferenceItem referenceItem(ResultReferenceEntity ref, ResourceEntity resource) {
+        if (resource == null || !resource.getSpaceId().equals(ref.getSpaceId())
+                || !resource.getKnowledgeBaseId().equals(ref.getKnowledgeBaseId())) {
+            return ResultReferenceItem.from(ref);
+        }
+        Boolean historical = ref.getIsHistorical();
+        if (ref.getResourceVersionId() != null && resource.getLatestVersionId() != null
+                && !ref.getResourceVersionId().equals(resource.getLatestVersionId())) {
+            historical = true;
+        }
+        String label = ref.getLocatorHint() != null && ref.getLocatorHint().startsWith("document.md#")
+                ? resource.getDisplayName() : ref.getDisplayLabel();
+        return ResultReferenceItem.from(ref, historical, label);
     }
 
     @Transactional(readOnly = true)
-    public TaskResultProjection loadResultProjection(TaskResultEntity resultEntity, List<ResultReferenceEntity> refs) {
+    TaskResultProjection loadResultProjection(TaskResultEntity resultEntity, List<ResultReferenceEntity> refs,
+                                              Map<UUID, ResourceEntity> resources) {
         if (resultEntity == null) {
             return null;
         }
@@ -168,7 +203,7 @@ class TaskResultStore {
         }
         List<ResultReferenceItem> items = refs == null
                 ? List.of()
-                : refs.stream().map(ResultReferenceItem::from).toList();
+                : refs.stream().map(ref -> referenceItem(ref, resources)).toList();
         List<ToolTraceItem> toolTraces = deserializeToolTraces(resultEntity.getToolTracesJson());
         return new TaskResultProjection(
                 resultEntity.getId(),

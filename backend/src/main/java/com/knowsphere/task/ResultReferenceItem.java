@@ -51,18 +51,22 @@ public record ResultReferenceItem(
     }
 
     public static ResultReferenceItem from(ResultReferenceEntity entity) {
+        return from(entity, entity.getIsHistorical(), entity.getDisplayLabel());
+    }
+
+    static ResultReferenceItem from(ResultReferenceEntity entity, Boolean historical, String label) {
         return new ResultReferenceItem(
                 entity.getId(),
                 entity.getReferenceType(),
                 entity.getKnowledgeBaseId(),
                 entity.getResourceId(),
                 entity.getResourceVersionId(),
-                entity.getDisplayLabel(),
+                label,
                 entity.getExcerptSummary(),
                 entity.getLocatorHint(),
                 entity.getOpaqueRef(),
                 entity.isAuthorizationRequired(),
-                entity.getIsHistorical(),
+                historical,
                 entity.getSourceRevisionId(),
                 entity.getCommitSha()
         );

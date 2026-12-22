@@ -1,6 +1,7 @@
 package com.knowsphere.task;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.knowsphere.resource.ResourceEntity;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.knowsphere.shared.PageResponse;
@@ -96,7 +97,7 @@ public class TaskQueryRepository {
         List<ResultReferenceEntity> refs = resultEntity == null
                 ? List.of()
                 : resultReferenceRepository.findByTaskIdOrderByOrdinalAsc(task.getId());
-        return buildTaskResponse(task, resultEntity, refs);
+        return buildTaskResponse(task, resultEntity, refs, resultStore.referenceResources(refs));
     }
 
     private List<TaskResponse> mapToResponses(List<TaskEntity> entities) {
@@ -109,7 +110,9 @@ public class TaskQueryRepository {
             resultsByTask.put(r.getTaskId(), r);
         }
         Map<UUID, List<ResultReferenceEntity>> refsByTask = new HashMap<>();
-        for (ResultReferenceEntity ref : resultReferenceRepository.findByTaskIdInOrderByTaskIdAscOrdinalAsc(taskIds)) {
+        var refs = resultReferenceRepository.findByTaskIdInOrderByTaskIdAscOrdinalAsc(taskIds);
+        var resources = resultStore.referenceResources(refs);
+        for (ResultReferenceEntity ref : refs) {
             refsByTask.computeIfAbsent(ref.getTaskId(), k -> new ArrayList<>()).add(ref);
         }
 
@@ -118,7 +121,7 @@ public class TaskQueryRepository {
             responses.add(buildTaskResponse(
                     task,
                     resultsByTask.get(task.getId()),
-                    refsByTask.getOrDefault(task.getId(), List.of())
+                    refsByTask.getOrDefault(task.getId(), List.of()), resources
             ));
         }
         return responses;
@@ -127,7 +130,8 @@ public class TaskQueryRepository {
     private TaskResponse buildTaskResponse(
             TaskEntity task,
             TaskResultEntity resultEntity,
-            List<ResultReferenceEntity> refs
+            List<ResultReferenceEntity> refs,
+            Map<UUID, ResourceEntity> resources
     ) {
         List<UUID> kbIds = readUuidList(task.getKnowledgeBaseIdsJson());
         List<String> focusHints = readStringList(task.getInputFocusHintsJson());
@@ -135,7 +139,7 @@ public class TaskQueryRepository {
                 task.getInputQuestion(),
                 focusHints.isEmpty() ? null : focusHints
         );
-        TaskResultProjection resultProjection = resultStore.loadResultProjection(resultEntity, refs);
+        TaskResultProjection resultProjection = resultStore.loadResultProjection(resultEntity, refs, resources);
         TaskErrorSummary errorSummary = task.getErrorCode() == null
                 ? null
                 : new TaskErrorSummary(

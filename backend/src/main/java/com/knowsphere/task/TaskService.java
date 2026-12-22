@@ -263,7 +263,7 @@ public class TaskService {
                 throw ApiException.notFound("结果引用不存在或当前不可见");
             }
         }
-        TaskResultProjection projection = resultStore.loadResultProjection(resultEntity, refs);
+        TaskResultProjection projection = resultStore.loadResultProjection(resultEntity, refs, resultStore.referenceResources(refs));
         return TaskResultResponse.from(projection, taskId, resultEntity);
     }
 
@@ -273,7 +273,7 @@ public class TaskService {
         ResultReferenceEntity ref = resultReferenceRepository.findById(referenceId)
                 .filter(r -> r.getTaskId().equals(taskId) && r.getSpaceId().equals(task.getSpaceId()))
                 .orElseThrow(() -> ApiException.notFound("请求的结果引用不存在或当前不可见"));
-        return ResultReferenceItem.from(ref);
+        return resultStore.referenceItem(ref, resultStore.referenceResources(List.of(ref)));
     }
 
     @Transactional(readOnly = true)

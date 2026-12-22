@@ -279,6 +279,20 @@ class B05ApiContractAndFlowIntegrationTest {
                 .andExpect(jsonPath("$.contractStatus").value("NONE/TBD"))
                 .andExpect(jsonPath("$.agentContractVersion").value("NONE/TBD"));
 
+        // A later upload changes the badge, never the original evidence target.
+        assertThat(ref0.path("isHistorical").asBoolean()).isFalse();
+        mockMvc.perform(multipart("/api/v1/knowledge-bases/" + kbId + "/resources/upload")
+                        .file(new MockMultipartFile("file", "market-v3.pdf", "application/pdf",
+                                "%PDF-1.7\nv3 content\n%%EOF\n".getBytes(StandardCharsets.UTF_8)))
+                        .param("resourceId", fileResourceId.toString())
+                        .header("X-Dev-User-Subject", aliceSub))
+                .andExpect(status().isCreated());
+        mockMvc.perform(get("/api/v1/tasks/" + task1Id).header("X-Dev-User-Subject", aliceSub))
+                .andExpect(jsonPath("$.result.references[0].isHistorical").value(true))
+                .andExpect(jsonPath("$.result.references[0].resourceVersionId").value(fileVersionV2Id.toString()));
+        mockMvc.perform(get("/api/v1/tasks/" + task1Id + "/result").header("X-Dev-User-Subject", aliceSub))
+                .andExpect(jsonPath("$.references[0].isHistorical").value(true));
+
         // 6. Create Task 2 (INVESTIGATION) via space alias POST /api/v1/spaces/{spaceId}/tasks and simulate FAILED
         String createTask2Body = objectMapper.writeValueAsString(Map.of(
                 "operation", "INVESTIGATION",
