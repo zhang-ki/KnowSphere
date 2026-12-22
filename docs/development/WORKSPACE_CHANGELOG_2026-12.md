@@ -1,7 +1,7 @@
 # KnowSphere + KnowledgeWeaver 近期改动与三栏知识工作台演进记录
 
-> - **记录日期**：`2026-12-21`（里程碑正式封版）
-> - **覆盖范围**：上一轮两阶段改动（`2026-12-14` 去 AI 化改版与审计收口、`2026-12-18 ～ 2026-12-20` 架构优化与全量验收）+ 借鉴 Gemini Notebook 的三栏知识工作台升级（明确排除音频/播客功能）+ `2026-12-21` 全量实机重测收口与正式封版
+> - **记录日期**：`2026-12-22`（稳定维护正式封版）
+> - **覆盖范围**：上一轮两阶段改动（`2026-12-14` 去 AI 化改版与审计收口、`2026-12-18 ～ 2026-12-20` 架构优化与全量验收）+ 借鉴 Gemini Notebook 的三栏知识工作台升级（明确排除音频/播客功能）+ `2026-12-21` 全量实机重测收口 + `2026-12-22` 首次使用交互体验打磨与稳定维护封版
 > - **涉及仓库**：KnowSphere（`integration`）与 KnowledgeWeaver（`task/b08-product`）
 
 ---
@@ -153,3 +153,31 @@
 | KW Ruff / 严格 MyPy / 离线 Pytest | ✅ **Ruff & MyPy（108 源文件）0 错，Pytest 599 通过**（1 项 Windows 符号链接跳过，9 项外部标记排除） |
 | 双仓自动化总计 | ✅ **800 项通过** |
 | 全系统实机与浏览器验收（ST-01 ～ ST-56） | ✅ **56/56 PASS（0 失败、0 阻塞）**；60/60 真实 KW 任务无跨库引用，ST-49 导出 `.md` 真实落盘核验通过；6 容器健康、RabbitMQ 3 业务队列各 1 消费者 / 0 积压 / 0 DLQ，存量 9 条 `SYNC_PENDING_CONTRACT` 原状保留 |
+
+---
+
+## 五、2026-12-22 首次使用交互体验打磨与稳定维护正式封版
+
+> [!IMPORTANT]
+> **当前阶段：已正式封版并进入稳定维护阶段（停止新增业务模块）。**
+
+### 5.1 新用户实机走查发现与联合收口提交（无新增业务模块）
+
+基于首次使用视角对引用可信度、选库状态、PDF 翻页、只读权限与启动就绪流程开展两轮双账号内置浏览器实机核验，完成以下 3 笔职责清晰的代码收口提交（KW 源码零改动）：
+
+| 仓库 | Commit | 核心改动 | 涉及主要文件 |
+|---|---|---|---|
+| KS | `f0d4297` | **动态判定历史版本引用与真实 Markdown 文件名**：查询任务与单条引用时按资源最新 `latestVersionId` 动态计算 `isHistorical`（不改写底层持久化证据），并对 `document.md#` 定位展示真实资源名称。 | `TaskResultStore.java`、`TaskQueryRepository.java`、`TaskService.java`、`ResultReferenceItem.java`、`B05ApiContractAndFlowIntegrationTest.java` |
+| KS | `e10ac17` | **前端引用阅读器、选库持久化、新手引导、只读门控与 `/login` 跳转收口**：<br>1. 手动切库后清除 URL `?kbId=` 预设并保留草稿、刷新与返回不回退，清空选库后刷新保持空状态；<br>2. PDF 同屏预览与完整页双向同步 `page` 与 `citedPage`，同屏预览和完整页均支持「回到引用页（第 X 页）」；<br>3. 切走旧预览库自动关闭越界原文预览，但停留在「笔记」页时不强切回 Studio、不打断草稿；<br>4. 知识库进入提问支持免填标题「直接开始提问」，移除拒答英文 `No grounded claims found for the query.` 与登录页 `BCrypt`/`HttpOnly` 工程术语，成员页增加「组织管理」邮箱邀请指引；<br>5. 统一会话页与独立任务详情页的只读（`VIEWER`）失败/拒答重试隐藏门控；为添加来源弹窗三标签页补充独立 `key` 消除 React 受控/非受控告警；补齐 `/login` 登录后自动重定向 `/` 修复 404。 | `App.tsx`、`AuthPanel.tsx`、`NotebookSourcesPanel.tsx`、`NotebookStudioPanel.tsx`、`TaskLaunchForm.tsx`、`ResourceDetailPage.tsx`、`SessionDetailPage.tsx`、`SessionsPage.tsx`、`SpaceMembersPage.tsx`、`TaskDetailPage.tsx`、`citations.ts`、`kbScope.ts` 及 3 个测试文件 |
+| KS | `070f67f` | **启动脚本等待 KW 真正可问答就绪**：新增 `wait-kw-ready.ps1` 与 `test-kw-ready.ps1`，严格等待 `/readyz` 返回 `status=ready` 且 `can_answer=true`，超时告警并以非零退出码返回。 | `scripts/start-all.ps1`、`scripts/wait-kw-ready.ps1`、`scripts/test-kw-ready.ps1` |
+
+### 5.2 稳定维护封版最终基线（2026-12-22）
+
+| 检查项 | 封版结果 |
+|---|---|
+| KS 后端 Maven 全量测试 | ✅ **89/89 通过** |
+| KS 前端 Vitest / OpenAPI / TypeScript / Vite 构建 | ✅ **15 个文件、120/120 通过**（含 `NotebookWorkspace.test.tsx` 18 项、`ProductRedesignUx.test.tsx` 12 项、`AuthPanel.test.tsx` 2 项；React 受控/非受控告警 `0` 条；`openapi:check`、`tsc --noEmit`、`vite build` 全过） |
+| PowerShell 启动就绪自检（`test-kw-ready.ps1`） | ✅ 通过 |
+| KW Ruff / 严格 MyPy / 离线 Pytest（`4459084`，本轮未改源码） | ✅ **Ruff & MyPy（108 源文件）0 错，Pytest 599 通过**（1 项 Windows 符号链接跳过，9 项外部标记排除） |
+| 双仓自动化总计 | ✅ **808 项通过** |
+| 双账号内置浏览器最终复验（`OWNER` + `VIEWER`） | ✅ `/login` 自动跳首页、历史/当前版本标识、Markdown 真名、同屏与完整页 PDF `citedPage` 回引用页、笔记页切库保草稿、三标签零控制台报错、会话页与任务详情页只读门控及跨空间 `404` 均已实机通过 |

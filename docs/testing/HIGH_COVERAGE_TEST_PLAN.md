@@ -1,6 +1,6 @@
 # KnowSphere + KnowledgeWeaver 高覆盖率全链路测试方案
 
-> - **文档版本**：`2026-12-21（里程碑封版基线同步，统一测试基线以 [FULL_SYSTEM_TEST_PLAN_2026-12.md](FULL_SYSTEM_TEST_PLAN_2026-12.md) 为准）`
+> - **文档版本**：`2026-12-22（稳定维护封版基线同步，统一测试基线以 [FULL_SYSTEM_TEST_PLAN_2026-12.md](FULL_SYSTEM_TEST_PLAN_2026-12.md) 为准）`
 > - **覆盖对象**：KnowSphere（Spring Boot 3.4 / Java 21 / React 19 / TypeScript / Nginx / PostgreSQL / RabbitMQ）+ KnowledgeWeaver（FastAPI / Python 3.11 / MQ Bridge / Streamlit / PostgreSQL / Qdrant / 本地向量服务 + 云端原生 Function Calling）
 > - **测试目标**：实现从单元/契约、集成/权限、端到端真实业务链路、多轮上下文防泄漏，到故障注入、并发竞态与优雅停机恢复的高覆盖率验证闭环。
 
@@ -14,7 +14,7 @@
 flowchart TB
     L3["L3 真实联机与内置浏览器 E2E 验收（43 项核心用例 · 真实 PG/Qdrant/RMQ/Cloud LLM）"]
     L2["L2 隔离环境故障注入与并发压测（独立 RMQ vhost / 可控 HTTP 网页 / DB 故障注入）"]
-    L1["L1 双仓自动化回归底座（KS 后端 89 项 + 前端 112 项 + OpenAPI 契约 + KW Ruff/mypy/Pytest 离线 599 项通过）"]
+    L1["L1 双仓自动化回归底座（KS 后端 89 项 + 前端 120 项 + OpenAPI 契约 + KW Ruff/mypy/Pytest 离线 599 项通过）"]
     L1 --> L2 --> L3
 ```
 
@@ -211,7 +211,7 @@ docker exec knowsphere-rabbitmq rabbitmqctl list_queues name messages messages_u
 cd D:\agent\KnowSphere\backend
 mvn -B test
 
-# 2. KnowSphere 前端契约、类型、单测与生产构建（当前 112 项）
+# 2. KnowSphere 前端契约、类型、单测与生产构建（当前 120 项）
 cd D:\agent\KnowSphere\frontend
 pnpm run openapi:check
 pnpm exec tsc --noEmit
@@ -236,7 +236,7 @@ git -C D:\codex\1190\KnowledgeWeaver diff --check
 - **P1 严重级（发布前修复或明确签署豁免）**：状态展示不准确、失败恢复流程断裂、历史版本对比/探索工具缺项、窄屏核心按钮不可点击。
 - **P2 一般级（可纳入下迭代）**：文案细节、次要视觉微调、非关键性能告警。
 - **准出门槛**：
-  1. 双仓自动化回归 **100% 通过**（KS 后端 89/89、KS 前端 112/112 + `openapi:check` + `vite build`、KW 静态检查与离线 599 项通过）；
+  1. 双仓自动化回归 **100% 通过**（KS 后端 89/89、KS 前端 120/120 + `openapi:check` + `vite build`、KW 静态检查与离线 599 项通过）；
   2. 模块 A–G 所有 **P0 用例 100% 实机或隔离通过**；
   3. 压测与测试收尾后，RabbitMQ 三条业务队列消费者数均为 `1`、积压为 `0`、**DLQ 为 `0`**，且测试脏数据清理完毕。
 

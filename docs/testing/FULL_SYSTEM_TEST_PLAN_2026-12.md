@@ -1,6 +1,6 @@
 # KnowSphere + KnowledgeWeaver 全系统综合测试方案（2026-12 完整版）
 
-> - **文档版本**：`2026-12-21（里程碑封版基线）`（全新完整版，整合原有平台/引擎全链路功能与近期新增的去 AI 化工作台、检索范围收口及三栏笔记本工作台能力，取代旧版增量补丁文档 [HIGH_COVERAGE_TEST_PLAN.md](HIGH_COVERAGE_TEST_PLAN.md) 作为当前统一测试基线）
+> - **文档版本**：`2026-12-22（稳定维护封版基线）`（全新完整版，整合原有平台/引擎全链路功能与近期新增的去 AI 化工作台、检索范围收口及三栏笔记本工作台能力，取代旧版增量补丁文档 [HIGH_COVERAGE_TEST_PLAN.md](HIGH_COVERAGE_TEST_PLAN.md) 作为当前统一测试基线）
 > - **覆盖系统**：
 >   - **KnowSphere（KS）**：Spring Boot 3.4 / Java 21 / Flyway V10 / React 19 / TypeScript / Vite / Nginx / PostgreSQL / RabbitMQ
 >   - **KnowledgeWeaver（KW）**：FastAPI / Python 3.11 / Alembic 0001–0003 / MQ Bridge / Streamlit / PostgreSQL / Qdrant / 本地向量服务 + 云端 13 工具原生 Function Calling
@@ -14,7 +14,7 @@
 flowchart TB
     L3["L3 真实全栈与浏览器 E2E 验收（56 项系统用例 ST-01 ~ ST-56 · 真实 PG/Qdrant/RMQ/Cloud LLM/桌面+移动端）"]
     L2["L2 隔离故障注入与并发压测（独立 RMQ vhost 优雅停机 / 范围查询熔断 / 网页 503 降级 / 8 预取混跑）"]
-    L1["L1 双仓自动化回归底座（KS 后端 24 类 89 项 + KS 前端 15 文件 112 项 + OpenAPI 契约 + KW Ruff/MyPy/离线 Pytest 599 项）"]
+    L1["L1 双仓自动化回归底座（KS 后端 24 类 89 项 + KS 前端 15 文件 120 项 + OpenAPI 契约 + KW Ruff/MyPy/离线 Pytest 599 项）"]
     L1 --> L2 --> L3
 ```
 
@@ -244,7 +244,7 @@ docker exec knowsphere-rabbitmq rabbitmqctl list_queues name messages messages_r
 | 仓库 / 套件 | 文件 / 类数量 | 当前基线用例数 | 覆盖重点 |
 |---|---:|---:|---|
 | **KS 后端 Maven (`backend/src/test/java`)** | 24 个测试类 | **89 通过** | 认证与虚拟 SMTP（`EmailAuthAndOrganizationIntegrationTest`、`SmtpEmailRegistrationEndToEndTest`）、空间与幂等（`SpaceAuthorizationAndIdempotencyTest`）、知识库/上传/限流/补偿（`B03*`、`PublicWebPageFetcherTest`）、会话/任务/SSE/多轮上下文/Outbox（`B05*`、`SessionContextLoaderTest`、`B07MessagingReliabilitySeamTest`、`RabbitMqAdapterTest`）、KW 同步与演化（`KnowledgeWeaverGitOutboxModeTest`、`KnowledgeWeaverEvolutionIntegrationTest`、`HttpKnowledgeWeaverClientTest`）、安全与迁移（`SecurityHardeningTest`、`SecurityProdProfileTest`、`FlywayMigrationIntegrationTest`、`B09*`） |
-| **KS 前端 Vitest (`frontend/src`)** | 15 个测试文件 | **112 通过** | 三栏笔记本工作台（`NotebookWorkspace.test.tsx` 15 项）、审计与选库边界（`FrontendAuditRegressions.test.tsx` 22 项）、会话/任务/SSE（`SessionsAndTasks.test.tsx` 10 项）、空间与角色权限（`SpacesAndMembers.test.tsx` 10 项）、产品体验与就绪度（`ProductRedesignUx.test.tsx` 8 项）、知识库与资料（`KnowledgeBasesAndResources.test.tsx` 12 项）、演化与调查过程（`KwEvolutionAndTraces.test.tsx` 7 项）、切空间竞态（`SpaceSwitchRace.test.tsx` 4 项）、壳层/认证/组织/可访问性/契约（`AppShell`、`AuthPanel`、`Organizations`、`AccessibilityAndStates`、`B09LiveBackendContract`、`fixtures.contract`、`mockServer`） |
+| **KS 前端 Vitest (`frontend/src`)** | 15 个测试文件 | **120 通过** | 三栏笔记本工作台（`NotebookWorkspace.test.tsx` 18 项）、审计与选库边界（`FrontendAuditRegressions.test.tsx` 22 项）、产品体验与就绪度（`ProductRedesignUx.test.tsx` 12 项）、会话/任务/SSE（`SessionsAndTasks.test.tsx` 10 项）、空间与角色权限（`SpacesAndMembers.test.tsx` 10 项）、知识库与资料（`KnowledgeBasesAndResources.test.tsx` 12 项）、演化与调查过程（`KwEvolutionAndTraces.test.tsx` 7 项）、切空间竞态（`SpaceSwitchRace.test.tsx` 4 项）、壳层/认证/组织/可访问性/契约（`AppShell`、`AuthPanel` 2 项、`Organizations`、`AccessibilityAndStates`、`B09LiveBackendContract`、`fixtures.contract`、`mockServer`） |
 | **KW 离线 Pytest (`tests/`)** | 47 个测试模块 | **599 通过**（1 项 Windows 符号链接跳过，9 项外部标记排除） | 配置与向量提供方（`b00/`）、解析切块与路径清单（`b01/`）、图谱抽取与索引删除闭环（`b02/`、`b03/`）、多路检索与图谱检索（`b04/`、`b05/`）、Agent 冲突检测/证据筛选/稳定性（`b06/`）、评测协议（`b07/`）、13 工具/演化/MQ Bridge 活跃范围/老仓补索引/安全加固（`b08/`）、公共契约与垂直切片（`contracts/`、`vertical_slice/`） |
 
 ### 5.2 一键自动化回归命令集（Windows PowerShell 5.1）
@@ -255,7 +255,7 @@ Set-Location D:\agent\KnowSphere\backend
 mvn -B test
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-# 2. KnowSphere 前端 OpenAPI 契约、TypeScript、Vitest（112 项）与 Vite 生产构建
+# 2. KnowSphere 前端 OpenAPI 契约、TypeScript、Vitest（120 项）与 Vite 生产构建
 Set-Location D:\agent\KnowSphere\frontend
 pnpm run openapi:check
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -291,7 +291,7 @@ git -C D:\codex\1190\KnowledgeWeaver diff --check
 - **P1 严重级（发布前修复或书面说明）**：状态展示失真、失败恢复断裂、思维导图/Studio 卡片/笔记持久化或入库异常、窄屏核心交互遮挡或横向溢出。
 - **P2 一般级**：文案细节、次要视觉排版、非关键告警。
 - **准出条件**：
-  1. 双仓自动化回归 **100% 通过**（KS 后端 `89/89`、KS 前端 `112/112` + `openapi:check` + `tsc` + `vite build`、KW Ruff / MyPy 严格检查 / 离线 Pytest `599` 通过）；
+  1. 双仓自动化回归 **100% 通过**（KS 后端 `89/89`、KS 前端 `120/120` + `openapi:check` + `tsc` + `vite build`、KW Ruff / MyPy 严格检查 / 离线 Pytest `599` 通过）；
   2. 56 项系统用例中所有 **P0 用例 100% 实机或隔离验证通过**，任何外部受阻项必须如实标注为「受阻」而不得记为通过；
   3. 测试收尾后 RabbitMQ 三条业务队列消费者均为 `1`、积压 `0`、**DLQ 为 `0`**，且全部存量 `SYNC_PENDING_CONTRACT` 数据保持原状。原计划预期 9 份活跃资料。如与现场不一致，先记录偏差，按执行前后状态、数量和更新时间分别核验，不得创建、删除或恢复资料凑数。
 
@@ -299,7 +299,7 @@ git -C D:\codex\1190\KnowledgeWeaver diff --check
 
 | 验收项 | 覆盖范围 | 验证方式（实机 / 隔离 / 自动化 / 受阻） | 结果 | 证据链接 / 备注 |
 |---|---|---|---|---|
-| 自动化基线 | KS 后端 89 + 前端 112 + KW 599 | 自动化 | 待填 | 附命令日志 |
+| 自动化基线 | KS 后端 89 + 前端 120 + KW 599 | 自动化 | 待填 | 附命令日志 |
 | 模块 1–5（原有核心与范围收口） | ST-01 ～ ST-37 | 实机 + 隔离 | 待填 | 区分真实 Docker 与隔离故障注入 |
 | 模块 6–8（三栏工作台与无音频 Studio） | ST-38 ～ ST-50 | 实机浏览器 + 自动化 | 待填 | 含 `1280×800` 与 `430×844` 截图 |
 | 模块 9–10（体验、竞态、安全与契约） | ST-51 ～ ST-56 | 实机浏览器 + 自动化 | 待填 | 含 `openapi:check` 与键盘核验 |
