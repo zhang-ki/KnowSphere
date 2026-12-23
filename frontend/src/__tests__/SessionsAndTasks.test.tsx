@@ -94,34 +94,10 @@ describe('B06 Sessions, Tasks, SSE Timeline & Controlled ResultReferences UI', (
     expect(await screen.findByRole('link', { name: '2026 供应链专题会话' })).toBeInTheDocument();
   });
 
-  it('launches QNA/INVESTIGATION task from SessionDetailPage with inline KB scope, locks duplicate submit, and streams SSE to SUCCEEDED', async () => {
-    const store = new MockPlatformStore();
-    const baseFetch = store.createFetch({ getPersona: () => 'alice' });
-    let releaseTaskPost: (() => void) | null = null;
-    let postTaskCount = 0;
-
-    const controlledFetch: typeof globalThis.fetch = async (input, init) => {
-      const req = input instanceof Request ? input : new Request(input, init);
-      const url = new URL(req.url, 'http://localhost');
-      if (req.method === 'POST' && url.pathname === '/api/v1/tasks') {
-        postTaskCount += 1;
-        const res = await baseFetch(req);
-        await new Promise<void>((resolve) => {
-          releaseTaskPost = resolve;
-        });
-        return res;
-      }
-      return baseFetch(req);
-    };
-
+  it('shows selected scope and toggles disabled archived KBs', async () => {
     const user = userEvent.setup();
-    renderB06(`/spaces/${SPACE_TEAM_ID}/sessions/${SESSION_TEAM_ID}`, {
-      store,
-      customFetch: controlledFetch,
-    });
-
-    expect(await screen.findByTestId(`session-detail-${SESSION_TEAM_ID}`)).toBeInTheDocument();
-
+    renderB06(`/spaces/${SPACE_TEAM_ID}/sessions/${SESSION_TEAM_ID}`);
+    await screen.findByTestId(`session-detail-${SESSION_TEAM_ID}`);
     // Compact scope pill opens the KB scope panel on demand, showing active KBs pre-selected and hiding archived KBs by default
     const scopeTrigger = screen.getByTestId('kb-scope-trigger');
     expect(scopeTrigger).toHaveTextContent('市场与行业研究库');
@@ -145,14 +121,47 @@ describe('B06 Sessions, Tasks, SSE Timeline & Controlled ResultReferences UI', (
       .closest('label')
       ?.querySelector('input[type="checkbox"]') as HTMLInputElement;
     expect(activeKbCheckbox).toBeChecked();
+  });
+
+  it('launches QNA/INVESTIGATION task from SessionDetailPage with inline KB scope, locks duplicate submit, and streams SSE to SUCCEEDED', async () => {
+    const store = new MockPlatformStore();
+    const baseFetch = store.createFetch({ getPersona: () => 'alice' });
+    let releaseTaskPost!: () => void;
+    const holdPost = new Promise<void>((resolve) => {
+      releaseTaskPost = resolve;
+    });
+    let submitted: unknown;
+    let streamRequests = 0;
+    let postTaskCount = 0;
+
+    const controlledFetch: typeof globalThis.fetch = async (input, init) => {
+      const req = input instanceof Request ? input : new Request(input, init);
+      const url = new URL(req.url, 'http://localhost');
+      if (req.method === 'POST' && url.pathname === '/api/v1/tasks') {
+        postTaskCount += 1;
+        submitted = await req.clone().json();
+        const res = await baseFetch(req);
+        await holdPost;
+        return res;
+      }
+      if (url.pathname.endsWith('/events')) streamRequests += 1;
+      return baseFetch(req);
+    };
+
+    const user = userEvent.setup();
+    renderB06(`/spaces/${SPACE_TEAM_ID}/sessions/${SESSION_TEAM_ID}`, {
+      store,
+      customFetch: controlledFetch,
+    });
+
+    expect(await screen.findByTestId(`session-detail-${SESSION_TEAM_ID}`)).toBeInTheDocument();
 
     // Choose INVESTIGATION mode
     await user.click(screen.getByRole('button', { name: '深度调查' }));
 
-    await user.type(
-      screen.getByLabelText('输入你的问题'),
-      '请对比多份材料中 2026 年细分赛道增长预期'
-    );
+    fireEvent.change(screen.getByLabelText('输入你的问题'), {
+      target: { value: '请对比多份材料中 2026 年细分赛道增长预期' },
+    });
 
     const launchBtn = screen.getByRole('button', { name: '发送提问' });
     await user.click(launchBtn);
@@ -163,7 +172,7 @@ describe('B06 Sessions, Tasks, SSE Timeline & Controlled ResultReferences UI', (
     expect(postTaskCount).toBe(1);
 
     await act(async () => {
-      releaseTaskPost?.();
+      releaseTaskPost();
     });
 
     // Inline session stream shows the new turn and streams live SSE to completion
@@ -171,6 +180,11 @@ describe('B06 Sessions, Tasks, SSE Timeline & Controlled ResultReferences UI', (
       await screen.findByText('请对比多份材料中 2026 年细分赛道增长预期')
     ).toBeInTheDocument();
 
+    await waitFor(() => expect(streamRequests).toBeGreaterThan(0));
+    expect(submitted).toMatchObject({
+      operation: 'INVESTIGATION',
+      knowledgeBaseIds: [KB_RESEARCH_ID],
+    });
     // Open full task detail for the newly created turn
     const turnEl = screen
       .getByText('请对比多份材料中 2026 年细分赛道增长预期')
