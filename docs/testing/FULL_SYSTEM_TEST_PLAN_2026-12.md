@@ -1,9 +1,9 @@
 # KnowSphere + KnowledgeWeaver 全系统综合测试方案（2026-12 完整版）
 
-> - **文档版本**：`2026-12-22（稳定维护封版基线）`（全新完整版，整合原有平台/引擎全链路功能与近期新增的去 AI 化工作台、检索范围收口及三栏笔记本工作台能力，取代旧版增量补丁文档 [HIGH_COVERAGE_TEST_PLAN.md](HIGH_COVERAGE_TEST_PLAN.md) 作为当前统一测试基线）
+> - **文档版本**：`2026-12-23（显式意图识别与动态路由升级版）`（整合原有平台/引擎全链路功能、三栏笔记本工作台以及显式意图识别、动态预算路由与 `intentTrace` 可观测轨迹，作为当前统一测试基线）
 > - **覆盖系统**：
->   - **KnowSphere（KS）**：Spring Boot 3.4 / Java 21 / Flyway V10 / React 19 / TypeScript / Vite / Nginx / PostgreSQL / RabbitMQ
->   - **KnowledgeWeaver（KW）**：FastAPI / Python 3.11 / Alembic 0001–0003 / MQ Bridge / Streamlit / PostgreSQL / Qdrant / 本地向量服务 + 云端 13 工具原生 Function Calling
+>   - **KnowSphere（KS）**：Spring Boot 3.4 / Java 21 / Flyway V11 / React 19 / TypeScript / Vite / Nginx / PostgreSQL / RabbitMQ
+>   - **KnowledgeWeaver（KW）**：FastAPI / Python 3.11 / Alembic 0001–0003 / MQ Bridge / Streamlit / PostgreSQL / Qdrant / 本地向量服务 + 显式意图识别与动态路由 + 云端 13 工具原生 Function Calling
 > - **测试目标**：建立覆盖「自动化回归底座 → 隔离故障注入与并发压测 → 真实全栈与浏览器端到端验收」的三层验证体系，确保原有核心闭环与新增三栏笔记本工作台（来源清单、同屏引用预览、保存笔记、无音频 Studio 思维导图与资料工坊）均达到可发布、可审计质量标准。
 
 ---
@@ -12,9 +12,9 @@
 
 ```mermaid
 flowchart TB
-    L3["L3 真实全栈与浏览器 E2E 验收（56 项系统用例 ST-01 ~ ST-56 · 真实 PG/Qdrant/RMQ/Cloud LLM/桌面+移动端）"]
-    L2["L2 隔离故障注入与并发压测（独立 RMQ vhost 优雅停机 / 范围查询熔断 / 网页 503 降级 / 8 预取混跑）"]
-    L1["L1 双仓自动化回归底座（KS 后端 24 类 89 项 + KS 前端 15 文件 120 项 + OpenAPI 契约 + KW Ruff/MyPy/离线 Pytest 599 项）"]
+    L3["L3 真实全栈与浏览器 E2E 验收（56 项系统用例 ST-01 ~ ST-56 + 25 项意图路由场景 INT-01 ~ INT-25 · 真实 PG/Qdrant/RMQ/Cloud LLM）"]
+    L2["L2 隔离故障注入、意图独立评测与 A/B 评测（150 题 dev/test 评测集 / 5 类降级故障注入 / 改造前后 A/B / RMQ 停机）"]
+    L1["L1 双仓自动化回归底座（KS 后端 24 类 90 项 + KS 前端 15 文件 121 项 + OpenAPI 契约 + KW Ruff/MyPy/离线 Pytest 639 项 = 850 项）"]
     L1 --> L2 --> L3
 ```
 
@@ -96,7 +96,7 @@ docker exec knowsphere-rabbitmq rabbitmqctl list_queues name messages messages_r
 | **ST-03** | `[原有]` | P0 | 服务重启恢复与数据持久化 | 重启 `knowsphere-backend` 与 KW 服务，刷新页面核对历史任务、PDF SHA-256、来源映射表并继续提问 | KS 约 10 秒内恢复健康；空间/库/资料/映射/任务及文件哈希零丢失；重启后问答仍准确引用第 2 页 | `B09ObservabilityAndRecoveryTest` + 实机 |
 | **ST-04** | `[原有]` | P0 | 双队列隔离与排队阶段展示 | 同空间连续提交长入库/仓库刷新任务，同时发起 `QNA` 问答 | 资料变更走 `kw.commands.mutations`，问答走 `kw.commands` 且秒级进入 `RUNNING` 不被阻塞；界面准确区分「等待处理（`QUEUED`）」与「正在索引（`INDEXING`）」并自动轮询至「可以提问」 | `test_mq_bridge.py` + `KwEvolutionAndTraces.test.tsx` |
 | **ST-05** | `[原有]` | P0 | MQ Bridge 优雅停机与无误报续跑 | 在隔离 RabbitMQ vhost 验证断线重连后可继续消费，再注入慢任务轮询，在 `_poll_job` 执行中发送优雅停机信号再重启 Bridge | 轮询在 `< 1s` 内唤醒退出无死锁；日志零 `client has been closed`、零 `nack -> DLQ` 误报；消息重入队后重启 100% 消费完成且 DLQ 为 `0` | `test_mq_bridge.py` + 隔离 RMQ 停机脚本 |
-| **ST-06** | `[原有]` | P1 | 数据库迁移一致性与可观测性 | 核查 KS Flyway 迁移（V1–V10）与 KW Alembic（0001–0003）在隔离空库完整升降级 | 迁移表结构与索引约束完整无残留，`alembic upgrade -> downgrade -> upgrade` 零报错 | `FlywayMigrationIntegrationTest` + `test_schema_constraints.py` |
+| **ST-06** | `[近轮增强]` | P1 | 数据库迁移一致性与可观测性 | 核查 KS Flyway 迁移（V1–V11，含 `intent_trace_json`）与 KW Alembic（0001–0003）在隔离空库完整升降级 | 迁移表结构与索引约束完整无残留，`alembic upgrade -> downgrade -> upgrade` 零报错 | `FlywayMigrationIntegrationTest` + `test_schema_constraints.py` |
 
 ### 模块 2：身份认证、组织协作、空间生命周期与 RBAC 治理（7 项）
 
@@ -237,25 +237,39 @@ docker exec knowsphere-rabbitmq rabbitmqctl list_queues name messages messages_r
 
 ---
 
+## 4.5 显式意图识别与动态路由专项验收（INT-01 ～ INT-25）
+
+| 编号范围 | 覆盖要点 | 验证方式 |
+|---|---|---|
+| `INT-01` ～ `INT-04` | 单意图、多意图、中英混合问题、代码符号大小写精确保留 | `test_intent_eval_and_int25.py` + 100 题真实模型测试集 |
+| `INT-05` ～ `INT-06` | 纯数字/版本号/业务编号（`404`/`2025`/`v2.0`/`PORT-762`）放行；无意义噪声（`???`/`aaaaaa`/`00000000`）拦截且不挂载历史 | `test_intent_routing.py` + `eval_intent_ab.py` |
+| `INT-07` ～ `INT-10` | 指代消解、滚动摘要回溯、独立问题记忆剥离、跨知识库隔离（`scope_changed`） | `test_intent_eval_and_int25.py` + 实机联调 |
+| `INT-11` ～ `INT-14` | 超时/非法 JSON/空响应/非法枚举降级、幻觉工具名清洗、多意图候选工具聚合 | `evaluate_fallback_suite_async`（5/5）+ 专项单测 |
+| `INT-15` ～ `INT-17` | `LIGHT`(3)/`STANDARD`(6)/`DEEP`(12) 差异化预算与调用方/系统总 Token 硬上限 | `test_intent_routing.py` + 实机 `QNA`/`INVESTIGATION` 对比 |
+| `INT-18` ～ `INT-22` | 空库拒答、冲突检测（`CONFLICTED`）、双版本引用、归档资源隔离与 Prompt Injection 防护 | `test_intent_eval_and_int25.py` + 实机联调 |
+| `INT-23` ～ `INT-25` | SSE 状态流转与 `intentTrace` 持久化/前端自然语言展示、旧版消息兼容、意图服务不可用平滑降级 | `KnowledgeWeaverEvolutionIntegrationTest` + `KwEvolutionAndTraces.test.tsx` + 实机 |
+
+---
+
 ## 5. 双仓自动化测试资产与一键回归命令
 
 ### 5.1 自动化测试资产总览
 
 | 仓库 / 套件 | 文件 / 类数量 | 当前基线用例数 | 覆盖重点 |
 |---|---:|---:|---|
-| **KS 后端 Maven (`backend/src/test/java`)** | 24 个测试类 | **89 通过** | 认证与虚拟 SMTP（`EmailAuthAndOrganizationIntegrationTest`、`SmtpEmailRegistrationEndToEndTest`）、空间与幂等（`SpaceAuthorizationAndIdempotencyTest`）、知识库/上传/限流/补偿（`B03*`、`PublicWebPageFetcherTest`）、会话/任务/SSE/多轮上下文/Outbox（`B05*`、`SessionContextLoaderTest`、`B07MessagingReliabilitySeamTest`、`RabbitMqAdapterTest`）、KW 同步与演化（`KnowledgeWeaverGitOutboxModeTest`、`KnowledgeWeaverEvolutionIntegrationTest`、`HttpKnowledgeWeaverClientTest`）、安全与迁移（`SecurityHardeningTest`、`SecurityProdProfileTest`、`FlywayMigrationIntegrationTest`、`B09*`） |
-| **KS 前端 Vitest (`frontend/src`)** | 15 个测试文件 | **120 通过** | 三栏笔记本工作台（`NotebookWorkspace.test.tsx` 18 项）、审计与选库边界（`FrontendAuditRegressions.test.tsx` 22 项）、产品体验与就绪度（`ProductRedesignUx.test.tsx` 12 项）、会话/任务/SSE（`SessionsAndTasks.test.tsx` 10 项）、空间与角色权限（`SpacesAndMembers.test.tsx` 10 项）、知识库与资料（`KnowledgeBasesAndResources.test.tsx` 12 项）、演化与调查过程（`KwEvolutionAndTraces.test.tsx` 7 项）、切空间竞态（`SpaceSwitchRace.test.tsx` 4 项）、壳层/认证/组织/可访问性/契约（`AppShell`、`AuthPanel` 2 项、`Organizations`、`AccessibilityAndStates`、`B09LiveBackendContract`、`fixtures.contract`、`mockServer`） |
-| **KW 离线 Pytest (`tests/`)** | 47 个测试模块 | **599 通过**（1 项 Windows 符号链接跳过，9 项外部标记排除） | 配置与向量提供方（`b00/`）、解析切块与路径清单（`b01/`）、图谱抽取与索引删除闭环（`b02/`、`b03/`）、多路检索与图谱检索（`b04/`、`b05/`）、Agent 冲突检测/证据筛选/稳定性（`b06/`）、评测协议（`b07/`）、13 工具/演化/MQ Bridge 活跃范围/老仓补索引/安全加固（`b08/`）、公共契约与垂直切片（`contracts/`、`vertical_slice/`） |
+| **KS 后端 Maven (`backend/src/test/java`)** | 24 个测试类 | **90 通过** | 认证与虚拟 SMTP（`EmailAuthAndOrganizationIntegrationTest`、`SmtpEmailRegistrationEndToEndTest`）、空间与幂等（`SpaceAuthorizationAndIdempotencyTest`）、知识库/上传/限流/补偿（`B03*`、`PublicWebPageFetcherTest`）、会话/任务/SSE/多轮上下文/Outbox `operation` 透传（`B05*`、`SessionContextLoaderTest`、`B07MessagingReliabilitySeamTest`、`RabbitMqAdapterTest`）、KW 同步/演化/`intentTrace` 持久化（`KnowledgeWeaverGitOutboxModeTest`、`KnowledgeWeaverEvolutionIntegrationTest`、`HttpKnowledgeWeaverClientTest`）、安全与 Flyway V1–V11 迁移（`SecurityHardeningTest`、`SecurityProdProfileTest`、`FlywayMigrationIntegrationTest`、`B09*`） |
+| **KS 前端 Vitest (`frontend/src`)** | 15 个测试文件 | **121 通过** | 三栏笔记本工作台（`NotebookWorkspace.test.tsx` 18 项）、审计与选库边界（`FrontendAuditRegressions.test.tsx` 22 项）、产品体验与就绪度（`ProductRedesignUx.test.tsx` 12 项）、会话/任务/SSE（`SessionsAndTasks.test.tsx` 10 项）、空间与角色权限（`SpacesAndMembers.test.tsx` 10 项）、知识库与资料（`KnowledgeBasesAndResources.test.tsx` 12 项）、演化与调查过程含意图自然语言步骤（`KwEvolutionAndTraces.test.tsx` 8 项）、切空间竞态（`SpaceSwitchRace.test.tsx` 4 项）、壳层/认证/组织/可访问性/契约 |
+| **KW 离线 Pytest (`tests/`)** | 49 个测试模块 | **639 通过**（1 项 Windows 符号链接跳过，9 项外部标记排除） | 原有 B00–B08 全部 599 项 + 显式意图识别/预处理/动态路由/模式预算/降级/150 题防泄漏校验与 `INT-01～INT-25`（`test_intent_routing.py`、`test_intent_eval_and_int25.py` 共新增 40 项） |
 
 ### 5.2 一键自动化回归命令集（Windows PowerShell 5.1）
 
 ```powershell
-# 1. KnowSphere 后端全量集成测试（89 项）
+# 1. KnowSphere 后端全量集成测试（90 项）
 Set-Location D:\agent\KnowSphere\backend
 mvn -B test
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-# 2. KnowSphere 前端 OpenAPI 契约、TypeScript、Vitest（120 项）与 Vite 生产构建
+# 2. KnowSphere 前端 OpenAPI 契约、TypeScript、Vitest（121 项）与 Vite 生产构建
 Set-Location D:\agent\KnowSphere\frontend
 pnpm run openapi:check
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -266,17 +280,21 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 pnpm run build
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-# 3. KnowledgeWeaver 静态检查、严格类型检查（108 文件）与离线全量回归（599 通过）
+# 3. KnowledgeWeaver 静态检查、严格类型检查（116 文件）与离线全量回归（639 通过）
 Set-Location D:\codex\1190\KnowledgeWeaver
 $env:PYTHONPATH = "D:\codex\1190\KnowledgeWeaver\src"
-& D:\agent\KnowledgeWeaver\.venv\Scripts\ruff.exe check src tests
+& D:\agent\KnowledgeWeaver\.venv\Scripts\ruff.exe check src tests scripts\eval_intent_ab.py
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 & D:\agent\KnowledgeWeaver\.venv\Scripts\mypy.exe --strict src
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 & D:\agent\KnowledgeWeaver\.venv\Scripts\python.exe -m pytest -q -m "not service and not live_model and not e2e"
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-# 4. 双仓空白与格式检查
+# 4. 真实云端模型 T11 独立测试集（100 题）+ T13 改造前后 A/B 评测
+& D:\agent\KnowledgeWeaver\.venv\Scripts\python.exe scripts\eval_intent_ab.py
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+# 5. 双仓空白与格式检查
 git -C D:\agent\KnowSphere diff --check
 git -C D:\codex\1190\KnowledgeWeaver diff --check
 ```
@@ -291,7 +309,7 @@ git -C D:\codex\1190\KnowledgeWeaver diff --check
 - **P1 严重级（发布前修复或书面说明）**：状态展示失真、失败恢复断裂、思维导图/Studio 卡片/笔记持久化或入库异常、窄屏核心交互遮挡或横向溢出。
 - **P2 一般级**：文案细节、次要视觉排版、非关键告警。
 - **准出条件**：
-  1. 双仓自动化回归 **100% 通过**（KS 后端 `89/89`、KS 前端 `120/120` + `openapi:check` + `tsc` + `vite build`、KW Ruff / MyPy 严格检查 / 离线 Pytest `599` 通过）；
+  1. 双仓自动化回归 **100% 通过**（KS 后端 `90/90`、KS 前端 `121/121` + `openapi:check` + `tsc` + `vite build`、KW Ruff / MyPy 严格检查 / 离线 Pytest `639` 通过，合计 `850` 项）；
   2. 56 项系统用例中所有 **P0 用例 100% 实机或隔离验证通过**，任何外部受阻项必须如实标注为「受阻」而不得记为通过；
   3. 测试收尾后 RabbitMQ 三条业务队列消费者均为 `1`、积压 `0`、**DLQ 为 `0`**，且全部存量 `SYNC_PENDING_CONTRACT` 数据保持原状。原计划预期 9 份活跃资料。如与现场不一致，先记录偏差，按执行前后状态、数量和更新时间分别核验，不得创建、删除或恢复资料凑数。
 
