@@ -38,6 +38,7 @@ import com.knowsphere.task.ResultStatusDetail;
 import com.knowsphere.task.ResultType;
 import com.knowsphere.task.TaskLifecycleService;
 import com.knowsphere.task.TaskResultDraft;
+import com.knowsphere.task.IntentTraceItem;
 import com.knowsphere.task.ToolTraceItem;
 import java.nio.file.Path;
 import java.time.Instant;
@@ -613,19 +614,47 @@ class KnowledgeWeaverEvolutionIntegrationTest {
                         new ToolTraceItem(2, 1, "list_source_revisions", Map.of("source_id", syncedKwSourceId), 2, List.of(), 0, 35L, null, null),
                         new ToolTraceItem(3, 2, "diff_versions", Map.of("source_id", syncedKwSourceId, "detail_level", "full"), 3, List.of("ev-hist", "ev-curr"), 2, 160L, null, null),
                         new ToolTraceItem(4, 2, "trace_call_graph", Map.of("symbol", "verify_token", "direction", "both"), 2, List.of("ev-call"), 1, 75L, null, null)
+                ),
+                new IntentTraceItem(
+                        "VERSION_EVOLUTION",
+                        List.of("RELATION_ANALYSIS"),
+                        List.of("verify_token"),
+                        "对比最近两个版本的变化并分析调用影响",
+                        "对比 verify_token 最近两个版本的变化并分析调用影响",
+                        false,
+                        true,
+                        "HIGH",
+                        "DEEP",
+                        "INVESTIGATION",
+                        false,
+                        false,
+                        List.of("list_source_revisions", "diff_versions", "trace_call_graph"),
+                        List.of("list_sources", "list_source_revisions", "diff_versions", "trace_call_graph"),
+                        false,
+                        null,
+                        145L,
+                        260,
+                        88,
+                        "qwen-plus",
+                        new IntentTraceItem.IntentBudgetItem(12, 12, 16, 96000)
                 )
         );
         assertThat(agentEventConsumer.onMessage(new InboundAgentMessage(
                 "kw-done-" + taskId, taskId, InboundAgentMessage.Kind.COMPLETED, "trc-1", draft, null, null, false, Instant.now()
         ), 1)).isEqualTo(InboundDisposition.PROCESSED);
 
-        // Verify GET /api/v1/tasks/{taskId} and /result return persisted toolTraces & dual-version citations
+        // Verify GET /api/v1/tasks/{taskId} and /result return persisted toolTraces, intentTrace & dual-version citations
         mockMvc.perform(get("/api/v1/tasks/" + taskId).header("X-Dev-User-Subject", ownerSub))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("SUCCEEDED"))
                 .andExpect(jsonPath("$.result.toolTraces.length()").value(4))
                 .andExpect(jsonPath("$.result.toolTraces[2].toolName").value("diff_versions"))
                 .andExpect(jsonPath("$.result.toolTraces[3].toolName").value("trace_call_graph"))
+                .andExpect(jsonPath("$.result.intentTrace.primaryIntent").value("VERSION_EVOLUTION"))
+                .andExpect(jsonPath("$.result.intentTrace.secondaryIntents[0]").value("RELATION_ANALYSIS"))
+                .andExpect(jsonPath("$.result.intentTrace.executionTier").value("DEEP"))
+                .andExpect(jsonPath("$.result.intentTrace.taskMode").value("INVESTIGATION"))
+                .andExpect(jsonPath("$.result.intentTrace.budget.maxToolCalls").value(12))
                 .andExpect(jsonPath("$.result.references[0].isHistorical").value(true))
                 .andExpect(jsonPath("$.result.references[0].sourceRevisionId").value("rev-v1"))
                 .andExpect(jsonPath("$.result.references[0].commitSha").value(syncedSha))
@@ -635,6 +664,8 @@ class KnowledgeWeaverEvolutionIntegrationTest {
         mockMvc.perform(get("/api/v1/tasks/" + taskId + "/result").header("X-Dev-User-Subject", ownerSub))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.toolTraces.length()").value(4))
+                .andExpect(jsonPath("$.intentTrace.primaryIntent").value("VERSION_EVOLUTION"))
+                .andExpect(jsonPath("$.intentTrace.actualTools[2]").value("diff_versions"))
                 .andExpect(jsonPath("$.references[0].isHistorical").value(true))
                 .andExpect(jsonPath("$.contractStatus").value("CONFIRMED_BOTH"))
                 .andExpect(jsonPath("$.agentContractVersion").value("kw-external-v1"));
@@ -681,7 +712,8 @@ class KnowledgeWeaverEvolutionIntegrationTest {
                 .andExpect(jsonPath("$.statusDetail").value("ANSWERED"))
                 .andExpect(jsonPath("$.storageRef").value(org.hamcrest.Matchers.nullValue()))
                 .andExpect(jsonPath("$.references").isEmpty())
-                .andExpect(jsonPath("$.toolTraces[0].toolName").value("list_sources"));
+                .andExpect(jsonPath("$.toolTraces[0].toolName").value("list_sources"))
+                .andExpect(jsonPath("$.intentTrace").doesNotExist());
     }
 
     @Test

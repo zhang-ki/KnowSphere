@@ -59,6 +59,9 @@ public class TaskResultEntity {
     @Column(name = "tool_traces_json", length = 65536, updatable = false)
     private String toolTracesJson;
 
+    @Column(name = "intent_trace_json", length = 16384, updatable = false)
+    private String intentTraceJson;
+
     protected TaskResultEntity() {
     }
 
@@ -91,6 +94,7 @@ public class TaskResultEntity {
                 isMockResult,
                 agentContractVersion,
                 createdAt,
+                null,
                 null
         );
     }
@@ -111,6 +115,42 @@ public class TaskResultEntity {
             Instant createdAt,
             String toolTracesJson
     ) {
+        this(
+                id,
+                taskId,
+                spaceId,
+                resultType,
+                title,
+                summary,
+                statusDetail,
+                unansweredItemsJson,
+                storageRef,
+                executionMode,
+                isMockResult,
+                agentContractVersion,
+                createdAt,
+                toolTracesJson,
+                null
+        );
+    }
+
+    public TaskResultEntity(
+            UUID id,
+            UUID taskId,
+            UUID spaceId,
+            ResultType resultType,
+            String title,
+            String summary,
+            ResultStatusDetail statusDetail,
+            String unansweredItemsJson,
+            String storageRef,
+            ExecutionMode executionMode,
+            boolean isMockResult,
+            String agentContractVersion,
+            Instant createdAt,
+            String toolTracesJson,
+            String intentTraceJson
+    ) {
         this.id = id;
         this.taskId = taskId;
         this.spaceId = spaceId;
@@ -125,6 +165,7 @@ public class TaskResultEntity {
         this.agentContractVersion = agentContractVersion;
         this.createdAt = createdAt;
         this.toolTracesJson = toolTracesJson;
+        this.intentTraceJson = intentTraceJson;
     }
 
     public UUID getId() {
@@ -181,5 +222,9 @@ public class TaskResultEntity {
 
     public String getToolTracesJson() {
         return toolTracesJson;
+    }
+
+    public String getIntentTraceJson() {
+        return intentTraceJson;
     }
 }

@@ -238,6 +238,9 @@ public class RabbitMqOutboxTransport implements OutboxTransportPort {
         if (task.getInputQuestion() != null && !task.getInputQuestion().isBlank()) {
             payload.put("question", task.getInputQuestion());
         }
+        if (task.getOperation() != null) {
+            payload.put("operation", task.getOperation().name());
+        }
         Set<UUID> currentActiveResourceIds = null;
         if (task.getKnowledgeBaseIdsJson() != null && !task.getKnowledgeBaseIdsJson().isBlank()) {
             payload.put("knowledgeBaseIdsJson", task.getKnowledgeBaseIdsJson());

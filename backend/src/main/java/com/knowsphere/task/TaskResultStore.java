@@ -25,6 +25,7 @@ class TaskResultStore {
     private static final TypeReference<List<String>> STRING_LIST_TYPE = new TypeReference<>() {};
     private static final TypeReference<List<ToolTraceItem>> TOOL_TRACE_LIST_TYPE = new TypeReference<>() {};
     private static final int MAX_TOOL_TRACES_JSON_LENGTH = 60_000;
+    private static final int MAX_INTENT_TRACE_JSON_LENGTH = 15_000;
     private final TaskResultRepository taskResultRepository;
     private final ResultReferenceRepository resultReferenceRepository;
     private final KnowledgeBaseRepository knowledgeBaseRepository;
@@ -60,6 +61,8 @@ class TaskResultStore {
         String unansweredJson = TaskJson.write(objectMapper, unanswered);
         List<ToolTraceItem> toolTraces = draft.toolTraces() == null ? null : List.copyOf(draft.toolTraces());
         String toolTracesJson = serializeToolTracesSafely(toolTraces);
+        IntentTraceItem intentTrace = sanitizeIntentTrace(draft.intentTrace());
+        String intentTraceJson = serializeIntentTraceSafely(intentTrace);
         ExecutionMode effectiveExecutionMode = draft.executionMode() != null
                 ? draft.executionMode()
                 : task.getExecutionMode();
@@ -83,7 +86,8 @@ class TaskResultStore {
                 draft.isMockResult(),
                 draft.agentContractVersion() != null ? draft.agentContractVersion() : "NONE/TBD",
                 resultTime,
-                toolTracesJson
+                toolTracesJson,
+                intentTraceJson
         );
         taskResultRepository.saveAndFlush(resultEntity);
 
@@ -127,7 +131,8 @@ class TaskResultStore {
                 refItems,
                 resultEntity.getStorageRef(),
                 resultEntity.getCreatedAt(),
-                toolTraces
+                toolTraces,
+                intentTrace
         );
     }
 
@@ -205,6 +210,7 @@ class TaskResultStore {
                 ? List.of()
                 : refs.stream().map(ref -> referenceItem(ref, resources)).toList();
         List<ToolTraceItem> toolTraces = deserializeToolTraces(resultEntity.getToolTracesJson());
+        IntentTraceItem intentTrace = deserializeIntentTrace(resultEntity.getIntentTraceJson());
         return new TaskResultProjection(
                 resultEntity.getId(),
                 resultEntity.getResultType(),
@@ -215,7 +221,8 @@ class TaskResultStore {
                 items,
                 resultEntity.getStorageRef(),
                 resultEntity.getCreatedAt(),
-                toolTraces
+                toolTraces,
+                intentTrace
         );
     }
 
@@ -255,6 +262,93 @@ class TaskResultStore {
         } catch (JsonProcessingException ex) {
             return List.of();
         }
+    }
+
+    private IntentTraceItem sanitizeIntentTrace(IntentTraceItem item) {
+        if (item == null || item.primaryIntent() == null || item.primaryIntent().isBlank()) {
+            return null;
+        }
+        return new IntentTraceItem(
+                truncateOptional(item.primaryIntent(), 64),
+                truncateList(item.secondaryIntents(), 3, 64),
+                truncateList(item.entities(), 12, 120),
+                truncateOptional(item.originalQuery(), 500),
+                truncateOptional(item.rewrittenQuery(), 500),
+                item.requiresContext(),
+                item.requiresRetrieval(),
+                truncateOptional(item.complexity(), 32),
+                truncateOptional(item.executionTier(), 32),
+                truncateOptional(item.taskMode(), 32),
+                item.bypassRetrieval(),
+                item.useConversationMemory(),
+                truncateList(item.suggestedTools(), 6, 64),
+                truncateList(item.actualTools(), 13, 64),
+                item.fallbackTriggered(),
+                truncateOptional(item.fallbackReason(), 120),
+                item.elapsedMs(),
+                item.inputTokens(),
+                item.outputTokens(),
+                truncateOptional(item.model(), 120),
+                item.budget()
+        );
+    }
+
+    private String serializeIntentTraceSafely(IntentTraceItem intentTrace) {
+        if (intentTrace == null) {
+            return null;
+        }
+        String serialized = TaskJson.write(objectMapper, intentTrace);
+        if (serialized.length() <= MAX_INTENT_TRACE_JSON_LENGTH) {
+            return serialized;
+        }
+        IntentTraceItem compact = new IntentTraceItem(
+                intentTrace.primaryIntent(),
+                intentTrace.secondaryIntents(),
+                intentTrace.entities(),
+                truncateOptional(intentTrace.originalQuery(), 160),
+                truncateOptional(intentTrace.rewrittenQuery(), 160),
+                intentTrace.requiresContext(),
+                intentTrace.requiresRetrieval(),
+                intentTrace.complexity(),
+                intentTrace.executionTier(),
+                intentTrace.taskMode(),
+                intentTrace.bypassRetrieval(),
+                intentTrace.useConversationMemory(),
+                intentTrace.suggestedTools(),
+                intentTrace.actualTools(),
+                intentTrace.fallbackTriggered(),
+                intentTrace.fallbackReason(),
+                intentTrace.elapsedMs(),
+                intentTrace.inputTokens(),
+                intentTrace.outputTokens(),
+                intentTrace.model(),
+                intentTrace.budget()
+        );
+        String compactJson = TaskJson.write(objectMapper, compact);
+        return compactJson.length() <= MAX_INTENT_TRACE_JSON_LENGTH ? compactJson : null;
+    }
+
+    private IntentTraceItem deserializeIntentTrace(String json) {
+        if (json == null || json.isBlank()) {
+            return null;
+        }
+        try {
+            return objectMapper.readValue(json, IntentTraceItem.class);
+        } catch (JsonProcessingException ex) {
+            return null;
+        }
+    }
+
+    private static List<String> truncateList(List<String> items, int maxItems, int maxLen) {
+        if (items == null) {
+            return List.of();
+        }
+        return items.stream()
+                .filter(s -> s != null && !s.isBlank())
+                .map(s -> truncateOptional(s, maxLen))
+                .filter(Objects::nonNull)
+                .limit(maxItems)
+                .toList();
     }
 
     private static String truncateOptional(String value, int maxLen) {

@@ -26,9 +26,15 @@ class FlywayMigrationIntegrationTest {
     private JdbcTemplate jdbcTemplate;
 
     @Test
-    void flywayAppliesV1ThroughV10AndCreatesOnlyKnowSpherePlatformTables() {
+    void flywayAppliesV1ThroughV11AndCreatesOnlyKnowSpherePlatformTables() {
         assertThat(flyway.info().current()).isNotNull();
-        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("10");
+        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("11");
+
+        List<String> taskResultColumns = jdbcTemplate.queryForList(
+                "SELECT LOWER(column_name) FROM information_schema.columns WHERE LOWER(table_schema) = 'public' AND LOWER(table_name) = 'task_results'",
+                String.class
+        );
+        assertThat(taskResultColumns).contains("tool_traces_json", "intent_trace_json");
 
         List<String> tables = jdbcTemplate.queryForList(
                 "SELECT LOWER(table_name) FROM information_schema.tables WHERE LOWER(table_schema) = 'public'",

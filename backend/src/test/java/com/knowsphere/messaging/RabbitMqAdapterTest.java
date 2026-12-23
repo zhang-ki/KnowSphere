@@ -935,4 +935,56 @@ class RabbitMqAdapterTest {
         assertEquals(1, wirePayload.path("activeResourceIds").size());
         assertEquals(remainingActiveId.toString(), wirePayload.path("activeResourceIds").get(0).asText());
     }
+
+    @Test
+    void rabbitMqOutboxTransportStampsTaskOperationOnWirePayload() throws Exception {
+        KnowSphereMessagingProperties props = new KnowSphereMessagingProperties();
+        props.setEnabled(true);
+        props.setTransport("amqp");
+        props.setExchange("knowsphere.agent.exchange");
+        props.setRoutingKey("kw.command.task.dispatch");
+
+        UUID spaceId = UUID.randomUUID();
+        UUID taskId = UUID.randomUUID();
+        com.knowsphere.task.TaskEntity task = mock(com.knowsphere.task.TaskEntity.class);
+        when(task.getId()).thenReturn(taskId);
+        when(task.getSpaceId()).thenReturn(spaceId);
+        when(task.getInputQuestion()).thenReturn("对比最近三个版本的变化");
+        when(task.getOperation()).thenReturn(com.knowsphere.task.TaskOperation.INVESTIGATION);
+
+        com.knowsphere.task.TaskRepository taskRepo = mock(com.knowsphere.task.TaskRepository.class);
+        com.knowsphere.task.TaskResultRepository resultRepo = mock(com.knowsphere.task.TaskResultRepository.class);
+        when(taskRepo.findById(taskId)).thenReturn(java.util.Optional.of(task));
+
+        RabbitTemplate template = mock(RabbitTemplate.class);
+        org.mockito.ArgumentCaptor<Message> messageCaptor = org.mockito.ArgumentCaptor.forClass(Message.class);
+        org.mockito.Mockito.doAnswer(inv -> {
+            CorrelationData cd = inv.getArgument(3);
+            cd.getFuture().complete(new CorrelationData.Confirm(true, null));
+            return null;
+        }).when(template).send(eq("knowsphere.agent.exchange"), eq("kw.command.task.dispatch"), messageCaptor.capture(), any(CorrelationData.class));
+
+        RabbitMqOutboxTransport transport = new RabbitMqOutboxTransport(props, template, objectMapper, taskRepo, resultRepo);
+        PlatformMessageEnvelope env = new PlatformMessageEnvelope(
+                "ks-platform-msg-v1",
+                PlatformMessageEnvelope.CONTRACT_STATUS,
+                "outbox:op-investigation",
+                UUID.randomUUID(),
+                taskId,
+                spaceId,
+                "PLATFORM_TASK_SUBMITTED",
+                "trace-op-inv",
+                UUID.randomUUID(),
+                "/api/v1/tasks/" + taskId,
+                "{}",
+                Instant.now()
+        );
+
+        assertEquals(PublishResult.Outcome.ACK, transport.publish(env).outcome());
+        var opaque = objectMapper.readTree(
+                objectMapper.readTree(messageCaptor.getValue().getBody()).path("opaquePayloadJson").asText()
+        );
+        assertEquals("INVESTIGATION", opaque.path("operation").asText());
+        assertEquals("对比最近三个版本的变化", opaque.path("question").asText());
+    }
 }

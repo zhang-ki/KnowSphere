@@ -19,7 +19,8 @@ public record TaskResultDraft(
         boolean isMockResult,
         String agentContractVersion,
         Instant createdAt,
-        List<ToolTraceItem> toolTraces
+        List<ToolTraceItem> toolTraces,
+        IntentTraceItem intentTrace
 ) {
     public TaskResultDraft(
             UUID id,
@@ -48,6 +49,40 @@ public record TaskResultDraft(
                 isMockResult,
                 agentContractVersion,
                 createdAt,
+                null,
+                null
+        );
+    }
+
+    public TaskResultDraft(
+            UUID id,
+            ResultType resultType,
+            String title,
+            String summary,
+            ResultStatusDetail statusDetail,
+            List<String> unansweredItems,
+            List<ResultReferenceDraft> references,
+            String storageRef,
+            ExecutionMode executionMode,
+            boolean isMockResult,
+            String agentContractVersion,
+            Instant createdAt,
+            List<ToolTraceItem> toolTraces
+    ) {
+        this(
+                id,
+                resultType,
+                title,
+                summary,
+                statusDetail,
+                unansweredItems,
+                references,
+                storageRef,
+                executionMode,
+                isMockResult,
+                agentContractVersion,
+                createdAt,
+                toolTraces,
                 null
         );
     }

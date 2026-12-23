@@ -21,7 +21,9 @@ public record TaskResultResponse(
         String agentContractVersion,
         Instant createdAt,
         @JsonInclude(JsonInclude.Include.NON_NULL)
-        List<ToolTraceItem> toolTraces
+        List<ToolTraceItem> toolTraces,
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        IntentTraceItem intentTrace
 ) {
     public static TaskResultResponse from(TaskResultProjection projection, UUID taskId, TaskResultEntity entity) {
         return new TaskResultResponse(
@@ -39,7 +41,8 @@ public record TaskResultResponse(
                 resolveContractStatus(entity),
                 entity.getAgentContractVersion(),
                 projection.createdAt(),
-                projection.toolTraces()
+                projection.toolTraces(),
+                projection.intentTrace()
         );
     }
 
