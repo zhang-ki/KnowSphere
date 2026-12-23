@@ -65,6 +65,12 @@
   border-color: #ddd6fe;
 }
 
+.catIntent {
+  background: #ecfdf5;
+  color: #047857;
+  border-color: #a7f3d0;
+}
+
 .errorPill {
   background: var(--color-danger-bg);
   color: var(--color-danger);
@@ -99,6 +105,10 @@
 
 .traceStepEvolution {
   border-left-color: #7c3aed;
+}
+
+.traceStepIntent {
+  border-left-color: #059669;
 }
 
 .traceStepError {

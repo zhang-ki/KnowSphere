@@ -560,4 +560,247 @@ describe('KW Sync: GitHub Registration/Refresh, Revisions & 5-Layer Diff, 13-Too
       })
     );
   });
+
+  it('renders explicit intent step in natural Chinese, hides raw enums/budgets in technical details, and handles CHITCHAT & fallback traces', async () => {
+    const store = new MockPlatformStore();
+    const intentTaskId = '99999999-9999-4999-8999-999999999991';
+    const chitchatTaskId = '99999999-9999-4999-8999-999999999992';
+    const fallbackTaskId = '99999999-9999-4999-8999-999999999993';
+
+    store.seedTask({
+      id: intentTaskId,
+      spaceId: SPACE_TEAM_ID,
+      sessionId: SESSION_TEAM_ID,
+      submittedBy: '11111111-1111-4111-8111-111111111101',
+      operation: 'INVESTIGATION',
+      knowledgeBaseIds: [KB_RESEARCH_ID],
+      input: { question: '对比 Conv2d 最近三个版本的变化并分析调用影响' },
+      status: 'SUCCEEDED',
+      executionMode: 'KNOWLEDGEWEAVER',
+      correlationId: 'cccccccc-cccc-4ccc-8ccc-cccccccccc91',
+      links: {
+        self: `/api/v1/tasks/${intentTaskId}`,
+        events: `/api/v1/tasks/${intentTaskId}/events`,
+      },
+      result: {
+        id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa91',
+        resultType: 'INVESTIGATION_REPORT',
+        title: 'Conv2d 跨版本调查',
+        summary: '已完成最近三个版本变化与调用方分析。',
+        statusDetail: 'ANSWERED',
+        unansweredItems: [],
+        references: [],
+        storageRef: null,
+        createdAt: '2026-12-23T10:00:00Z',
+        toolTraces: [ALL_13_TOOL_TRACES[4]!, ALL_13_TOOL_TRACES[5]!, ALL_13_TOOL_TRACES[6]!],
+        intentTrace: {
+          primaryIntent: 'VERSION_EVOLUTION',
+          secondaryIntents: ['RELATION_ANALYSIS'],
+          entities: ['Conv2d'],
+          originalQuery: '对比它最近三个版本的变化并分析调用影响',
+          rewrittenQuery: '对比 Conv2d 最近三个版本的变化并分析调用影响',
+          requiresContext: true,
+          requiresRetrieval: true,
+          complexity: 'HIGH',
+          executionTier: 'DEEP',
+          taskMode: 'INVESTIGATION',
+          bypassRetrieval: false,
+          useConversationMemory: true,
+          suggestedTools: ['list_source_revisions', 'diff_versions', 'trace_call_graph'],
+          actualTools: ['list_source_revisions', 'diff_versions', 'trace_call_graph'],
+          fallbackTriggered: false,
+          fallbackReason: null,
+          elapsedMs: 185,
+          inputTokens: 310,
+          outputTokens: 95,
+          model: 'qwen-plus',
+          budget: {
+            maxSteps: 12,
+            maxToolCalls: 12,
+            maxLlmCalls: 16,
+            maxTotalTokens: 96000,
+          },
+        },
+      },
+      error: null,
+      createdAt: '2026-12-23T09:59:50Z',
+      updatedAt: '2026-12-23T10:00:00Z',
+      finishedAt: '2026-12-23T10:00:00Z',
+    });
+
+    store.seedTask({
+      id: chitchatTaskId,
+      spaceId: SPACE_TEAM_ID,
+      sessionId: null,
+      submittedBy: '11111111-1111-4111-8111-111111111101',
+      operation: 'QNA',
+      knowledgeBaseIds: [KB_RESEARCH_ID],
+      input: { question: '你好' },
+      status: 'SUCCEEDED',
+      executionMode: 'KNOWLEDGEWEAVER',
+      correlationId: 'cccccccc-cccc-4ccc-8ccc-cccccccccc92',
+      links: {
+        self: `/api/v1/tasks/${chitchatTaskId}`,
+        events: `/api/v1/tasks/${chitchatTaskId}/events`,
+      },
+      result: {
+        id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa92',
+        resultType: 'ANSWER_SUMMARY',
+        title: 'KnowledgeWeaver Investigation',
+        summary: '你好！我是 KnowledgeWeaver 知识助手，可以帮你检索知识库中的文档和代码。',
+        statusDetail: 'ANSWERED',
+        unansweredItems: [],
+        references: [],
+        storageRef: null,
+        createdAt: '2026-12-23T10:01:00Z',
+        toolTraces: [],
+        intentTrace: {
+          primaryIntent: 'CHITCHAT',
+          secondaryIntents: [],
+          entities: [],
+          originalQuery: '你好',
+          rewrittenQuery: '你好',
+          requiresContext: false,
+          requiresRetrieval: false,
+          complexity: 'LOW',
+          executionTier: 'NON_KNOWLEDGE',
+          taskMode: 'QNA',
+          bypassRetrieval: true,
+          useConversationMemory: false,
+          suggestedTools: [],
+          actualTools: [],
+          fallbackTriggered: false,
+          fallbackReason: null,
+          elapsedMs: 110,
+          inputTokens: 120,
+          outputTokens: 32,
+          model: 'qwen-plus',
+          budget: {
+            maxSteps: 0,
+            maxToolCalls: 0,
+            maxLlmCalls: 2,
+            maxTotalTokens: 4000,
+          },
+        },
+      },
+      error: null,
+      createdAt: '2026-12-23T10:00:59Z',
+      updatedAt: '2026-12-23T10:01:00Z',
+      finishedAt: '2026-12-23T10:01:00Z',
+    });
+
+    store.seedTask({
+      id: fallbackTaskId,
+      spaceId: SPACE_TEAM_ID,
+      sessionId: null,
+      submittedBy: '11111111-1111-4111-8111-111111111101',
+      operation: 'QNA',
+      knowledgeBaseIds: [KB_RESEARCH_ID],
+      input: { question: 'TCP 三次握手是什么' },
+      status: 'SUCCEEDED',
+      executionMode: 'KNOWLEDGEWEAVER',
+      correlationId: 'cccccccc-cccc-4ccc-8ccc-cccccccccc93',
+      links: {
+        self: `/api/v1/tasks/${fallbackTaskId}`,
+        events: `/api/v1/tasks/${fallbackTaskId}/events`,
+      },
+      result: {
+        id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa93',
+        resultType: 'ANSWER_SUMMARY',
+        title: 'KnowledgeWeaver Investigation',
+        summary: 'TCP 三次握手包含 SYN、SYN-ACK 与 ACK。',
+        statusDetail: 'ANSWERED',
+        unansweredItems: [],
+        references: [],
+        storageRef: null,
+        createdAt: '2026-12-23T10:02:00Z',
+        toolTraces: [ALL_13_TOOL_TRACES[7]!],
+        intentTrace: {
+          primaryIntent: 'UNKNOWN',
+          secondaryIntents: [],
+          entities: [],
+          originalQuery: 'TCP 三次握手是什么',
+          rewrittenQuery: 'TCP 三次握手是什么',
+          requiresContext: false,
+          requiresRetrieval: true,
+          complexity: 'MEDIUM',
+          executionTier: 'STANDARD',
+          taskMode: 'QNA',
+          bypassRetrieval: false,
+          useConversationMemory: false,
+          suggestedTools: [],
+          actualTools: ['bm25'],
+          fallbackTriggered: true,
+          fallbackReason: 'timeout',
+          elapsedMs: 8000,
+          inputTokens: 0,
+          outputTokens: 0,
+          model: null,
+          budget: {
+            maxSteps: 6,
+            maxToolCalls: 6,
+            maxLlmCalls: 10,
+            maxTotalTokens: 48000,
+          },
+        },
+      },
+      error: null,
+      createdAt: '2026-12-23T10:01:50Z',
+      updatedAt: '2026-12-23T10:02:00Z',
+      finishedAt: '2026-12-23T10:02:00Z',
+    });
+
+    // 1. Multi-intent DEEP investigation: collapsed by default, natural Chinese step at top, raw details nested
+    const view1 = renderApp(`/spaces/${SPACE_TEAM_ID}/tasks/${intentTaskId}`, { store });
+    expect(await screen.findByTestId(`task-detail-${intentTaskId}`)).toBeInTheDocument();
+
+    const detailsEl = screen.getByTestId('investigation-tool-traces-details');
+    expect(detailsEl).not.toHaveAttribute('open');
+
+    const intentStep = screen.getByTestId('intent-trace-step');
+    expect(intentStep).toHaveTextContent('理解问题');
+    expect(intentStep).toHaveTextContent('识别为版本对比与调用关系分析（关注：Conv2d）');
+    expect(intentStep).toHaveTextContent('深度调查策略');
+    // Raw enums must NOT leak into the human-facing step
+    expect(intentStep).not.toHaveTextContent('VERSION_EVOLUTION');
+    expect(intentStep).not.toHaveTextContent('RELATION_ANALYSIS');
+
+    const rawDetails = screen.getByTestId('investigation-tool-traces-raw-details');
+    expect(rawDetails).not.toHaveAttribute('open');
+    expect(rawDetails).toHaveTextContent('intent=VERSION_EVOLUTION + [RELATION_ANALYSIS]');
+    expect(rawDetails).toHaveTextContent('tier=DEEP');
+    expect(rawDetails).toHaveTextContent('budget: steps=12 · tools=12 · llm=16 · tokens=96000');
+    expect(rawDetails).toHaveTextContent('tokens=310in/95out');
+    view1.unmount();
+
+    // 2. Pure CHITCHAT with 0 tool traces still shows trace summary & friendly empty-citation notice
+    const view2 = renderApp(`/spaces/${SPACE_TEAM_ID}/tasks/${chitchatTaskId}`, { store });
+    expect(await screen.findByTestId(`task-detail-${chitchatTaskId}`)).toBeInTheDocument();
+    expect(screen.getByTestId('task-result-projection')).toHaveTextContent(
+      '本次为日常交流，无需检索知识库原文。'
+    );
+    expect(screen.getByTestId('investigation-tool-traces-details')).toHaveTextContent(
+      '查看调查过程（理解问题 · 直接回复'
+    );
+    expect(screen.getByTestId('intent-trace-step')).toHaveTextContent(
+      '识别为日常交流，无需检索知识库原文'
+    );
+    view2.unmount();
+
+    // 3. Fallback trace renders plain Chinese without exposing internal timeout code in main step
+    const view3 = renderApp(`/spaces/${SPACE_TEAM_ID}/tasks/${fallbackTaskId}`, { store });
+    expect(await screen.findByTestId(`task-detail-${fallbackTaskId}`)).toBeInTheDocument();
+    const fbStep = screen.getByTestId('intent-trace-step');
+    expect(fbStep).toHaveTextContent('采用通用检索与规划策略');
+    expect(fbStep).not.toHaveTextContent('timeout');
+    expect(screen.getByTestId('investigation-tool-traces-raw-details')).toHaveTextContent(
+      'fallback=timeout'
+    );
+    view3.unmount();
+
+    // 4. SessionDetailPage (3-column workspace) renders intent step cleanly inline
+    renderApp(`/spaces/${SPACE_TEAM_ID}/sessions/${SESSION_TEAM_ID}`, { store });
+    const sessionRow = await screen.findByTestId(`task-row-${intentTaskId}`);
+    expect(sessionRow).toHaveTextContent('识别为版本对比与调用关系分析（关注：Conv2d）');
+  });
 });

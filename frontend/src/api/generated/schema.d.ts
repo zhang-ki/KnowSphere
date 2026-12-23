@@ -1104,6 +1104,38 @@ export interface components {
             errorCode?: string | null;
             stopReason?: string | null;
         };
+        /** @description 意图动态路由最终生效的预算上限（只限缩不突破调用方和系统上限）。 */
+        IntentBudgetItem: {
+            maxSteps?: number | null;
+            maxToolCalls?: number | null;
+            maxLlmCalls?: number | null;
+            maxTotalTokens?: number | null;
+        };
+        /** @description KnowledgeWeaver 显式意图识别与动态路由的结构化执行轨迹（不含隐藏推理过程或敏感配置）。 */
+        IntentTraceItem: {
+            primaryIntent: string;
+            secondaryIntents?: string[] | null;
+            entities?: string[] | null;
+            originalQuery?: string | null;
+            rewrittenQuery?: string | null;
+            requiresContext?: boolean | null;
+            requiresRetrieval?: boolean | null;
+            complexity?: string | null;
+            executionTier?: string | null;
+            taskMode?: string | null;
+            bypassRetrieval?: boolean | null;
+            useConversationMemory?: boolean | null;
+            suggestedTools?: string[] | null;
+            actualTools?: string[] | null;
+            fallbackTriggered?: boolean | null;
+            fallbackReason?: string | null;
+            /** Format: int64 */
+            elapsedMs?: number | null;
+            inputTokens?: number | null;
+            outputTokens?: number | null;
+            model?: string | null;
+            budget?: components["schemas"]["IntentBudgetItem"] | null;
+        };
         /** @description 平台保存的最小结果展示投影、13 工具调查轨迹与受控引用；在 Mock 模式下由 FakeAgentPort 填充占位投影。 */
         TaskResultProjection: {
             /** Format: uuid */
@@ -1121,6 +1153,7 @@ export interface components {
             /** Format: date-time */
             createdAt: string;
             toolTraces?: components["schemas"]["ToolTraceItem"][] | null;
+            intentTrace?: components["schemas"]["IntentTraceItem"] | null;
         };
         TaskErrorSummary: {
             code: string;
@@ -1617,6 +1650,7 @@ export interface components {
             /** Format: date-time */
             createdAt: string;
             toolTraces?: components["schemas"]["ToolTraceItem"][] | null;
+            intentTrace?: components["schemas"]["IntentTraceItem"] | null;
         };
         TaskCancelResponse: {
             /** Format: uuid */

@@ -145,6 +145,34 @@
         "stopReason": null
       }
     ],
+    "intentTrace": {
+      "primaryIntent": "VERSION_EVOLUTION",
+      "secondaryIntents": ["RELATION_ANALYSIS"],
+      "entities": ["Conv2d"],
+      "originalQuery": "对比它最近三个版本的变化并分析调用影响",
+      "rewrittenQuery": "对比 Conv2d 最近三个版本的变化并分析调用影响",
+      "requiresContext": true,
+      "requiresRetrieval": true,
+      "complexity": "HIGH",
+      "executionTier": "DEEP",
+      "taskMode": "INVESTIGATION",
+      "bypassRetrieval": false,
+      "useConversationMemory": true,
+      "suggestedTools": ["list_source_revisions", "diff_versions", "trace_call_graph"],
+      "actualTools": ["list_source_revisions", "diff_versions", "trace_call_graph"],
+      "fallbackTriggered": false,
+      "fallbackReason": null,
+      "elapsedMs": 185,
+      "inputTokens": 310,
+      "outputTokens": 92,
+      "model": "qwen-plus",
+      "budget": {
+        "maxSteps": 12,
+        "maxToolCalls": 12,
+        "maxLlmCalls": 16,
+        "maxTotalTokens": 96000
+      }
+    },
     "storageRef": null,
     "executionMode": "KNOWLEDGEWEAVER",
     "isMockResult": false,
@@ -161,6 +189,7 @@
 - **Catalog-only answers** (e.g., `list_sources` or `list_source_revisions`): `statusDetail = "ANSWERED"`, `summary = <answer text>`, `references = []`.
 - **Dual-version & historical citations**: `resourceVersionId` MUST remain strictly a KnowSphere `resource_versions.id` UUID (or `null` for `GIT_REPOSITORY` / historical KW revisions). Historical metadata is carried in optional `isHistorical`, `sourceRevisionId`, and `commitSha`.
 - **13-Tool Trace**: `toolTraces` covers all 13 native Function Calling tools (`bm25`, `dense`, `symbol`, `entity`, `graph`, `hybrid`, `list_sources`, `get_document_outline`, `read_context`, `grep_text`, `list_source_revisions`, `diff_versions`, `trace_call_graph`).
+- **Optional Explicit Intent Trace (`intentTrace`)**: Backward-compatible optional field emitted when KnowledgeWeaver explicit intent recognition runs. Records `primaryIntent`, `secondaryIntents`, `entities`, `originalQuery`/`rewrittenQuery`, `complexity`, `executionTier` (`NON_KNOWLEDGE | LIGHT | STANDARD | DEEP`), `taskMode` (`QNA | INVESTIGATION`), `suggestedTools` vs `actualTools`, `fallbackTriggered`/`fallbackReason`, latency/token usage, and effective `budget`. Pure `CHITCHAT` responses (`bypassRetrieval: true`) return `statusDetail: "ANSWERED"`, `references: []`, `toolTraces: []`. Legacy messages/results omitting `intentTrace` remain fully supported.
 
 ### 4.2 Resource Sync Events (`kw.event.resource.synced`)
 

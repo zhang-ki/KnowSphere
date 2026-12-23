@@ -3203,6 +3203,103 @@ components:
           type: string
           nullable: true
 
+    IntentBudgetItem:
+      type: object
+      additionalProperties: false
+      description: 意图动态路由最终生效的预算上限（只限缩不突破调用方和系统上限）。
+      properties:
+        maxSteps:
+          type: integer
+          nullable: true
+        maxToolCalls:
+          type: integer
+          nullable: true
+        maxLlmCalls:
+          type: integer
+          nullable: true
+        maxTotalTokens:
+          type: integer
+          nullable: true
+
+    IntentTraceItem:
+      type: object
+      additionalProperties: false
+      required: [primaryIntent]
+      description: KnowledgeWeaver 显式意图识别与动态路由的结构化执行轨迹（不含隐藏推理过程或敏感配置）。
+      properties:
+        primaryIntent:
+          type: string
+        secondaryIntents:
+          type: array
+          items:
+            type: string
+          nullable: true
+        entities:
+          type: array
+          items:
+            type: string
+          nullable: true
+        originalQuery:
+          type: string
+          nullable: true
+        rewrittenQuery:
+          type: string
+          nullable: true
+        requiresContext:
+          type: boolean
+          nullable: true
+        requiresRetrieval:
+          type: boolean
+          nullable: true
+        complexity:
+          type: string
+          nullable: true
+        executionTier:
+          type: string
+          nullable: true
+        taskMode:
+          type: string
+          nullable: true
+        bypassRetrieval:
+          type: boolean
+          nullable: true
+        useConversationMemory:
+          type: boolean
+          nullable: true
+        suggestedTools:
+          type: array
+          items:
+            type: string
+          nullable: true
+        actualTools:
+          type: array
+          items:
+            type: string
+          nullable: true
+        fallbackTriggered:
+          type: boolean
+          nullable: true
+        fallbackReason:
+          type: string
+          nullable: true
+        elapsedMs:
+          type: integer
+          format: int64
+          nullable: true
+        inputTokens:
+          type: integer
+          nullable: true
+        outputTokens:
+          type: integer
+          nullable: true
+        model:
+          type: string
+          nullable: true
+        budget:
+          allOf:
+            - $ref: "#/components/schemas/IntentBudgetItem"
+          nullable: true
+
     TaskResultProjection:
       type: object
       additionalProperties: false
@@ -3243,6 +3340,10 @@ components:
           nullable: true
           items:
             $ref: "#/components/schemas/ToolTraceItem"
+        intentTrace:
+          allOf:
+            - $ref: "#/components/schemas/IntentTraceItem"
+          nullable: true
 
     TaskErrorSummary:
       type: object
@@ -4537,6 +4638,10 @@ components:
           nullable: true
           items:
             $ref: "#/components/schemas/ToolTraceItem"
+        intentTrace:
+          allOf:
+            - $ref: "#/components/schemas/IntentTraceItem"
+          nullable: true
 
     TaskCancelResponse:
       type: object

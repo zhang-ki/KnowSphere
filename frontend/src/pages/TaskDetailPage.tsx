@@ -573,9 +573,11 @@ export function TaskDetailPage(): React.ReactElement {
 
             {activeView.result.references.length === 0 ? (
               <p className={styles.hint}>
-                {activeView.result.statusDetail === 'ANSWERED'
-                  ? '本次回答基于资料目录或元信息汇总，无需附带正文切片来源。'
-                  : '本次回答未附带可定位的原文出处。'}
+                {activeView.result.intentTrace?.bypassRetrieval
+                  ? '本次为日常交流，无需检索知识库原文。'
+                  : activeView.result.statusDetail === 'ANSWERED'
+                    ? '本次回答基于资料目录或元信息汇总，无需附带正文切片来源。'
+                    : '本次回答未附带可定位的原文出处。'}
               </p>
             ) : (
               <CitationSourceList
@@ -586,8 +588,12 @@ export function TaskDetailPage(): React.ReactElement {
             )}
           </div>
 
-          {activeView.result.toolTraces && activeView.result.toolTraces.length > 0 ? (
-            <InvestigationTracePanel toolTraces={activeView.result.toolTraces} />
+          {(activeView.result.toolTraces && activeView.result.toolTraces.length > 0) ||
+          activeView.result.intentTrace ? (
+            <InvestigationTracePanel
+              toolTraces={activeView.result.toolTraces}
+              intentTrace={activeView.result.intentTrace}
+            />
           ) : null}
         </section>
       ) : null}

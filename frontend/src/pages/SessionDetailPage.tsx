@@ -1687,9 +1687,11 @@ function SessionWorkspace({ spaceId, sessionId }: { spaceId: string; sessionId: 
                                     </div>
                                   ) : null}
 
-                                  {result.toolTraces && result.toolTraces.length > 0 ? (
+                                  {(result.toolTraces && result.toolTraces.length > 0) ||
+                                  result.intentTrace ? (
                                     <InvestigationTracePanel
                                       toolTraces={result.toolTraces}
+                                      intentTrace={result.intentTrace}
                                       testId={`chat-traces-${task.id}`}
                                     />
                                   ) : null}
