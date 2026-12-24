@@ -28,6 +28,7 @@ import { TechnicalDetails } from '../components/TechnicalDetails';
 import { canWriteSpaceContent, useAppContext } from '../context/AppContext';
 import { buildCitationJumpUrl } from '../utils/citations';
 import { formatFriendlyTime } from '../utils/format';
+import { formatTaskErrorMessage } from '../utils/taskError';
 import styles from './Pages.module.css';
 
 interface TaskHeadState {
@@ -484,24 +485,39 @@ export function TaskDetailPage(): React.ReactElement {
       ) : null}
 
       {/* First Screen: Failure Card */}
-      {activeView.status === 'FAILED' ? (
-        <section className={styles.card} role="alert" data-testid="task-failed-summary">
-          <h2 className={styles.cardTitle}>本次提问未能完成</h2>
-          <p className={styles.noticeWarning}>
-            {activeView.error?.message ?? '后台执行异常，请调整问题或稍后重试。'}
-          </p>
-          {canRetryTask ? (
-            <div className={styles.rowActions}>
-              <Link to={retryWithQuestionUrl} className={styles.btnPrimary}>
-                修改问题重试
-              </Link>
-              <Link to={`${retryWithQuestionUrl}&adjustScope=1`} className={styles.btnSecondary}>
-                调整知识库范围
-              </Link>
-            </div>
-          ) : null}
-        </section>
-      ) : null}
+      {activeView.status === 'FAILED' ? (() => {
+        const friendlyError = formatTaskErrorMessage(activeView.error);
+        return (
+          <section className={styles.card} role="alert" data-testid="task-failed-summary">
+            <h2 className={styles.cardTitle}>本次提问未能完成</h2>
+            <p className={styles.noticeWarning} data-testid="task-error-friendly-message">
+              {friendlyError.summary}
+            </p>
+            {friendlyError.technicalDetail ? (
+              <details
+                className={styles.hint}
+                style={{ marginTop: 6 }}
+                data-testid="task-error-technical-details"
+              >
+                <summary style={{ cursor: 'pointer' }}>技术详情</summary>
+                <div style={{ marginTop: 4, wordBreak: 'break-word' }}>
+                  {friendlyError.technicalDetail}
+                </div>
+              </details>
+            ) : null}
+            {canRetryTask ? (
+              <div className={styles.rowActions} style={{ marginTop: 10 }}>
+                <Link to={retryWithQuestionUrl} className={styles.btnPrimary}>
+                  修改问题重试
+                </Link>
+                <Link to={`${retryWithQuestionUrl}&adjustScope=1`} className={styles.btnSecondary}>
+                  调整知识库范围
+                </Link>
+              </div>
+            ) : null}
+          </section>
+        );
+      })() : null}
 
       {/* First Screen: Editorial Answer + Direct Citations */}
       {activeView.result ? (

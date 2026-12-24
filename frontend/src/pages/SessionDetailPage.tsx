@@ -56,6 +56,7 @@ import { TechnicalDetails } from '../components/TechnicalDetails';
 import { canWriteSpaceContent, useAppContext } from '../context/AppContext';
 import { buildCitationJumpUrl, parseCitationLocation } from '../utils/citations';
 import { formatFriendlyTime } from '../utils/format';
+import { formatTaskErrorMessage } from '../utils/taskError';
 import {
   buildSessionScopeStorageKey,
   MAX_TASK_KNOWLEDGE_BASES,
@@ -1696,23 +1697,39 @@ function SessionWorkspace({ spaceId, sessionId }: { spaceId: string; sessionId: 
                                     />
                                   ) : null}
                                 </>
-                              ) : view.status === 'FAILED' ? (
-                                <div className={styles.noticeWarning}>
-                                  <strong>本次回答未能完成</strong>：
-                                  {view.error?.message ?? '服务处理异常，请稍后重试。'}
-                                  {canManageSession && !isArchivedSession ? (
-                                    <div className={styles.rowActions} style={{ marginTop: 8 }}>
-                                      <button
-                                        type="button"
-                                        className={styles.btnSecondary}
-                                        onClick={() => handleFocusQuestion(task.input.question)}
-                                      >
-                                        重新提问
-                                      </button>
+                              ) : view.status === 'FAILED' ? (() => {
+                                const friendlyError = formatTaskErrorMessage(view.error);
+                                return (
+                                  <div className={styles.noticeWarning}>
+                                    <div data-testid="task-error-friendly-message">
+                                      <strong>本次回答未能完成</strong>：{friendlyError.summary}
                                     </div>
-                                  ) : null}
-                                </div>
-                              ) : (
+                                    {friendlyError.technicalDetail ? (
+                                      <details
+                                        className={styles.hint}
+                                        style={{ marginTop: 6 }}
+                                        data-testid="task-error-technical-details"
+                                      >
+                                        <summary style={{ cursor: 'pointer' }}>技术详情</summary>
+                                        <div style={{ marginTop: 4, wordBreak: 'break-word' }}>
+                                          {friendlyError.technicalDetail}
+                                        </div>
+                                      </details>
+                                    ) : null}
+                                    {canManageSession && !isArchivedSession ? (
+                                      <div className={styles.rowActions} style={{ marginTop: 8 }}>
+                                        <button
+                                          type="button"
+                                          className={styles.btnSecondary}
+                                          onClick={() => handleFocusQuestion(task.input.question)}
+                                        >
+                                          重新提问
+                                        </button>
+                                      </div>
+                                    ) : null}
+                                  </div>
+                                );
+                              })() : (
                                 <div
                                   className={styles.liveProgressBox}
                                   role="status"

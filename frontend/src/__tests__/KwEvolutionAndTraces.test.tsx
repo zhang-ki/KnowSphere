@@ -803,4 +803,79 @@ describe('KW Sync: GitHub Registration/Refresh, Revisions & 5-Layer Diff, 13-Too
     const sessionRow = await screen.findByTestId(`task-row-${intentTaskId}`);
     expect(sessionRow).toHaveTextContent('识别为版本对比与调用关系分析（关注：Conv2d）');
   });
+
+  it('sanitizes raw English schema errors into friendly Chinese on TaskDetailPage and SessionDetailPage', async () => {
+    const store = new MockPlatformStore();
+    const failedTaskId = 'cccccccc-cccc-4ccc-8ccc-cccccccccc99';
+    store.seedTask({
+      id: failedTaskId,
+      spaceId: SPACE_TEAM_ID,
+      sessionId: SESSION_TEAM_ID,
+      submittedBy: '11111111-1111-4111-8111-111111111101',
+      operation: 'QNA',
+      status: 'FAILED',
+      executionMode: 'KNOWLEDGEWEAVER',
+      correlationId: 'cccccccc-cccc-4ccc-8ccc-cccccccccc99',
+      links: {
+        self: `/api/v1/tasks/${failedTaskId}`,
+        events: `/api/v1/tasks/${failedTaskId}/events`,
+      },
+      knowledgeBaseIds: [KB_RESEARCH_ID],
+      input: { question: '它的反向传播怎么实现？' },
+      result: null,
+      error: {
+        code: 'SCHEMA_INVALID',
+        message:
+          "tool 'grep_text' argument validation failed at <root>: Additional properties are not allowed ('top_k' was unexpected)",
+        retryable: true,
+        occurredAt: '2026-12-24T10:00:05Z',
+      },
+      createdAt: '2026-12-24T10:00:00Z',
+      updatedAt: '2026-12-24T10:00:05Z',
+      finishedAt: '2026-12-24T10:00:05Z',
+    });
+
+    // 1. TaskDetailPage hides raw English schema error from main alert and shows friendly Chinese
+    const v1 = renderApp(`/spaces/${SPACE_TEAM_ID}/tasks/${failedTaskId}`, { store });
+    const failedCard = await screen.findByTestId('task-failed-summary');
+    expect(failedCard).toHaveTextContent('智能检索参数校验未通过');
+    const visibleAlert = within(failedCard).getByTestId('task-error-friendly-message');
+    expect(visibleAlert).not.toHaveTextContent('Additional properties are not allowed');
+    expect(within(failedCard).getByTestId('task-error-technical-details')).toHaveTextContent(
+      'SCHEMA_INVALID'
+    );
+    v1.unmount();
+
+    // 2. SessionDetailPage also renders friendly Chinese error without raw English schema message in main text
+    const v2 = renderApp(`/spaces/${SPACE_TEAM_ID}/sessions/${SESSION_TEAM_ID}`, { store });
+    const failedRow = await screen.findByTestId(`task-row-${failedTaskId}`);
+    expect(within(failedRow).getByTestId('task-error-friendly-message')).toHaveTextContent(
+      '智能检索参数校验未通过'
+    );
+    expect(within(failedRow).getByTestId('task-error-friendly-message')).not.toHaveTextContent(
+      'Additional properties are not allowed'
+    );
+    v2.unmount();
+  });
+
+  it('truncates long filenames with title tooltip and fixed table layout in KnowledgeBaseDetailPage', async () => {
+    const store = new MockPlatformStore();
+    const user = userEvent.setup();
+    const longFileName = `${'long_windows_budget_test_'.repeat(6)}spec.pdf`;
+    renderApp(`/spaces/${SPACE_TEAM_ID}/knowledge-bases/${KB_RESEARCH_ID}`, { store });
+    await screen.findByTestId(`kb-detail-${KB_RESEARCH_ID}`);
+    await user.click(screen.getByTestId('open-upload-file-modal-btn'));
+    const uploadModal = await screen.findByTestId('upload-file-modal');
+    const longFile = new File(['%PDF-1.7 long filename spec'], longFileName, {
+      type: 'application/pdf',
+    });
+    const fileInput = within(uploadModal).getByLabelText('选择文件');
+    fireEvent.change(fileInput, { target: { files: [longFile] } });
+    fireEvent.submit(
+      within(uploadModal).getByRole('button', { name: '开始上传' }).closest('form') as HTMLFormElement
+    );
+    const longLink = await screen.findByRole('link', { name: longFileName });
+    expect(longLink).toHaveAttribute('title', longFileName);
+    expect(longLink.closest('table')?.className).toMatch(/resourceTable/);
+  });
 });

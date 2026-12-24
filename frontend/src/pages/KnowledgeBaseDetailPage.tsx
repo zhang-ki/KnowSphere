@@ -1107,13 +1107,13 @@ export function KnowledgeBaseDetailPage(): React.ReactElement {
         ) : effectiveResources.data ? (
           <>
             <div className={styles.tableWrap}>
-              <table className={styles.table} aria-label="知识库资料列表">
+              <table className={`${styles.table} ${styles.resourceTable}`} aria-label="知识库资料列表">
                 <thead>
                   <tr>
                     <th scope="col">资料名称</th>
-                    <th scope="col">状态</th>
-                    <th scope="col">版本</th>
-                    <th scope="col">更新时间</th>
+                    <th scope="col" style={{ width: 170 }}>状态</th>
+                    <th scope="col" style={{ width: 72 }}>版本</th>
+                    <th scope="col" style={{ width: 132 }}>更新时间</th>
                     <th scope="col" style={{ width: 48 }}>
                       <span className="sr-only">操作</span>
                     </th>
@@ -1122,10 +1122,14 @@ export function KnowledgeBaseDetailPage(): React.ReactElement {
                 <tbody>
                   {uploading && uploadingFileName ? (
                     <tr className={styles.uploadingRow} data-testid="uploading-resource-row">
-                      <td>
-                        <div className={styles.itemTitleRow}>
-                          <IconFile size={15} />
-                          <strong>{uploadingFileName}</strong>
+                      <td className={styles.resourceNameCell}>
+                        <div className={styles.resourceTitleRow}>
+                          <span className={styles.resourceTitleIcon}>
+                            <IconFile size={15} />
+                          </span>
+                          <strong className={styles.resourceTitleLink} title={uploadingFileName}>
+                            {uploadingFileName}
+                          </strong>
                         </div>
                       </td>
                       <td>
@@ -1218,9 +1222,9 @@ export function KnowledgeBaseDetailPage(): React.ReactElement {
 
                     return (
                       <tr key={res.id} data-testid={`resource-row-${res.id}`}>
-                        <td>
-                          <div className={styles.itemTitleRow} style={{ gap: 7 }}>
-                            <span style={{ color: 'var(--color-text-muted)', display: 'inline-flex' }}>
+                        <td className={styles.resourceNameCell}>
+                          <div className={styles.resourceTitleRow}>
+                            <span className={styles.resourceTitleIcon}>
                               {res.type === 'GIT_REPOSITORY' ? (
                                 <IconGitBranch size={15} />
                               ) : res.type === 'WEB_PAGE' ? (
@@ -1231,24 +1235,34 @@ export function KnowledgeBaseDetailPage(): React.ReactElement {
                             </span>
                             <Link
                               to={`/spaces/${space.id}/knowledge-bases/${kb.id}/resources/${res.id}`}
-                              style={{ color: 'var(--color-text)', fontWeight: 550 }}
+                              className={styles.resourceTitleLink}
+                              title={res.displayName}
                             >
                               {res.displayName}
                             </Link>
                           </div>
                           {res.latestVersion ? (
-                            <div className={styles.hint} style={{ paddingLeft: 22 }}>
+                            <div
+                              className={`${styles.hint} ${styles.resourceSubHint}`}
+                              title={res.latestVersion.fileName ?? undefined}
+                            >
                               {res.latestVersion.fileName ?? ''}
                               {res.latestVersion.sizeBytes
                                 ? ` · ${formatBytes(res.latestVersion.sizeBytes)}`
                                 : ''}
                             </div>
                           ) : res.sourceMetadata?.repositoryUrl ? (
-                            <div className={styles.hint} style={{ paddingLeft: 22 }}>
+                            <div
+                              className={`${styles.hint} ${styles.resourceSubHint}`}
+                              title={res.sourceMetadata.repositoryUrl}
+                            >
                               {res.sourceMetadata.repositoryUrl}
                             </div>
                           ) : res.sourceMetadata?.url ? (
-                            <div className={styles.hint} style={{ paddingLeft: 22 }}>
+                            <div
+                              className={`${styles.hint} ${styles.resourceSubHint}`}
+                              title={res.sourceMetadata.url}
+                            >
                               {res.sourceMetadata.url}
                             </div>
                           ) : null}

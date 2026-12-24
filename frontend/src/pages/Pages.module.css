@@ -390,6 +390,44 @@
   min-width: 600px;
 }
 
+.resourceTable {
+  table-layout: fixed;
+}
+
+.resourceNameCell {
+  min-width: 0;
+}
+
+.resourceTitleRow {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.resourceTitleIcon {
+  flex-shrink: 0;
+  color: var(--color-text-muted);
+  display: inline-flex;
+}
+
+.resourceTitleLink {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-text);
+  font-weight: 550;
+}
+
+.resourceSubHint {
+  padding-left: 22px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .table th,
 .table td {
   text-align: left;
