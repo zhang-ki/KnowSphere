@@ -65,4 +65,5 @@ D:\agent\KnowSphere\scripts\stop-all.ps1
 | [KnowledgeWeaver 集成契约](contracts/knowledgeweaver/README.md) | `kw-external-v1` 契约索引与边界说明 |
 | [KnowledgeWeaver 接口对齐矩阵](docs/integration/KNOWLEDGEWEAVER_CONTRACT_ALIGNMENT.md) | 12 域对齐事实、最新闭环状态与历史基线记录 |
 | [真实用户使用指南](docs/user/REAL_USER_USAGE_GUIDE.md) | 覆盖注册登录、多来源知识库、问答引用、版本对比与团队协作的全流程指南 |
+| [全流程测试与验收指南](docs/testing/README.md) | 新一轮验收入口，含 130 条用例、分支执行表、样本生成和覆盖率校验 |
 | [全系统综合测试方案（2026-12）](docs/testing/FULL_SYSTEM_TEST_PLAN_2026-12.md) | 56 项系统用例（ST-01～ST-56）、25 项意图路由回归（INT-01～INT-25）与双仓 850 项自动化回归命令 |
