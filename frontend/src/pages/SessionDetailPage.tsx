@@ -73,11 +73,11 @@ import {
   readNotebookNotes,
   readStudioArtifacts,
   toNoteCitations,
-  writeNotebookNotes,
-  writeStudioArtifacts,
+  replaceNote,
   type NotebookNote,
   type StudioArtifact,
 } from '../utils/notebookNotes';
+import { useLocalCollection } from '../utils/useLocalCollection';
 import styles from './Pages.module.css';
 
 interface SessionHeadState {
@@ -141,7 +141,7 @@ export function SessionDetailPage(): React.ReactElement {
 
 function SessionWorkspace({ spaceId, sessionId }: { spaceId: string; sessionId: string }) {
   const [searchParams, setSearchParams] = useSearchParams();
-  const { api, mode, storageIdentity, selectSpace } = useAppContext();
+  const { api, mode, storageIdentity, selectSpace, refreshActor } = useAppContext();
   const navigate = useNavigate();
 
   const [headReloadTick, setHeadReloadTick] = useState(0);
@@ -188,6 +188,12 @@ function SessionWorkspace({ spaceId, sessionId }: { spaceId: string; sessionId: 
   const [resourcesByKb, setResourcesByKb] = useState<Record<string, Resource[]>>({});
   const [loadingKbIds, setLoadingKbIds] = useState<Record<string, boolean>>({});
   const [incompleteKbIds, setIncompleteKbIds] = useState<Record<string, boolean>>({});
+  const [pollTick, setPollTick] = useState(0);
+  const [pollFailureCount, setPollFailureCount] = useState(0);
+  const [pollPausedError, setPollPausedError] = useState<PlatformApiError | null>(null);
+  const [blockedPollResourceIds, setBlockedPollResourceIds] = useState<ReadonlySet<string>>(
+    () => new Set()
+  );
   const resourceAbortByKbRef = useRef<Map<string, AbortController>>(new Map());
 
   // Notes, Studio Artifacts & Inline Reader state
@@ -195,10 +201,12 @@ function SessionWorkspace({ spaceId, sessionId }: { spaceId: string; sessionId: 
   const studioStorageKey = buildStudioArtifactsKey(storageIdentity, spaceId, sessionId);
   const sessionScopeStorageKey = buildSessionScopeStorageKey(storageIdentity, spaceId, sessionId);
 
-  const [notes, setNotes] = useState<NotebookNote[]>(() => readNotebookNotes(notesStorageKey));
-  const [artifacts, setArtifacts] = useState<StudioArtifact[]>(() =>
-    readStudioArtifacts(studioStorageKey)
-  );
+  const notesCollection = useLocalCollection(notesStorageKey, readNotebookNotes);
+  const artifactsCollection = useLocalCollection(studioStorageKey, readStudioArtifacts);
+  const notes = notesCollection.items;
+  const mutateNotes = notesCollection.mutate;
+  const artifacts = artifactsCollection.items;
+  const mutateArtifacts = artifactsCollection.mutate;
   const [readerPreview, setReaderPreview] = useState<ReaderPreviewState | null>(null);
 
   const refCheckAbortRef = useRef<AbortController | null>(null);
@@ -293,6 +301,10 @@ function SessionWorkspace({ spaceId, sessionId }: { spaceId: string; sessionId: 
     setResourcesByKb({});
     setLoadingKbIds({});
     setIncompleteKbIds({});
+    setPollTick(0);
+    setPollFailureCount(0);
+    setPollPausedError(null);
+    setBlockedPollResourceIds(new Set());
     const abortMap = resourceAbortByKbRef.current;
     return () => {
       for (const ctrl of abortMap.values()) {
@@ -370,18 +382,224 @@ function SessionWorkspace({ spaceId, sessionId }: { spaceId: string; sessionId: 
     [api, loadingKbIds, resourcesByKb]
   );
 
-  // Only poll loaded, pending sources. Slow requests must finish before another refresh.
+  const pendingResources = useMemo(
+    () =>
+      Object.entries(resourcesByKb).flatMap(([kbId, items]) =>
+        loadingKbIds[kbId]
+          ? []
+          : items.filter(
+              (r) =>
+                r.status !== 'DELETED' &&
+                r.status !== 'ARCHIVED' &&
+                r.agentSyncStatus === 'SYNC_PENDING' &&
+                !blockedPollResourceIds.has(r.id)
+            )
+      ),
+    [resourcesByKb, loadingKbIds, blockedPollResourceIds]
+  );
+
+  const pendingSignature = useMemo(
+    () => pendingResources.map((r) => `${r.knowledgeBaseId}:${r.id}`).sort().join(','),
+    [pendingResources]
+  );
+
+  const handleRetryResourcePoll = useCallback(() => {
+    setPollFailureCount(0);
+    setPollPausedError(null);
+    setPollTick((t) => t + 1);
+  }, []);
+
+  // Refresh individual active pending resources with bounded backoff, 403 stop+revalidate,
+  // and external delete/archive convergence (F01-F04).
   useEffect(() => {
-    const pending = Object.keys(resourcesByKb).filter((id) =>
-      !loadingKbIds[id] && resourcesByKb[id]?.some((r) => r.agentSyncStatus === 'SYNC_PENDING')
-    );
-    if (!pending.length) return;
-    const timer = window.setTimeout(() => {
-      for (const id of pending) handleRequestLoadKbResources(id, true);
-      setHeadRefreshTick((tick) => tick + 1);
-    }, 2500);
-    return () => window.clearTimeout(timer);
-  }, [resourcesByKb, loadingKbIds, handleRequestLoadKbResources]);
+    if (!pendingResources.length || pollPausedError) return;
+    const MAX_POLL_CONSECUTIVE_FAILURES = 3;
+    const delayMs =
+      pollFailureCount === 0 ? 2500 : Math.min(2500 * 2 ** pollFailureCount, 20000);
+    const controller = new AbortController();
+    const { signal } = controller;
+    const keySnapshot = headKey;
+
+    const poll = async () => {
+      const changed = new Map<string, Resource>();
+      const removedIds = new Set<string>();
+      const invalidPreviewIds = new Set<string>();
+      const counts = new Map<string, KnowledgeBase>();
+      const kbsToRefreshCounts = new Set<string>();
+      const stale = new Set<string>();
+      const forbiddenIds = new Set<string>();
+      let sawForbidden = false;
+      let anySucceeded = false;
+      let transientError: PlatformApiError | null = null;
+
+      for (let i = 0; i < pendingResources.length && !signal.aborted; i += 4) {
+        await Promise.all(
+          pendingResources.slice(i, i + 4).map(async (r) => {
+            try {
+              const fresh = await api.getResource(r.id, signal);
+              if (signal.aborted) return;
+              anySucceeded = true;
+              if (fresh.id === r.id && fresh.knowledgeBaseId === r.knowledgeBaseId) {
+                if (fresh.status === 'DELETED') {
+                  removedIds.add(r.id);
+                  invalidPreviewIds.add(r.id);
+                  kbsToRefreshCounts.add(r.knowledgeBaseId);
+                } else if (fresh.status === 'ARCHIVED') {
+                  changed.set(r.id, fresh);
+                  invalidPreviewIds.add(r.id);
+                  kbsToRefreshCounts.add(r.knowledgeBaseId);
+                } else {
+                  changed.set(r.id, fresh);
+                  if (fresh.agentSyncStatus !== 'SYNC_PENDING') {
+                    kbsToRefreshCounts.add(r.knowledgeBaseId);
+                  }
+                }
+              }
+            } catch (e) {
+              if (signal.aborted || isAbortError(e)) return;
+              const apiErr = toPlatformApiError(e);
+              if (apiErr.status === 404) {
+                anySucceeded = true;
+                removedIds.add(r.id);
+                invalidPreviewIds.add(r.id);
+                stale.add(r.knowledgeBaseId);
+                kbsToRefreshCounts.add(r.knowledgeBaseId);
+              } else if (apiErr.status === 403) {
+                sawForbidden = true;
+                forbiddenIds.add(r.id);
+                invalidPreviewIds.add(r.id);
+              } else {
+                transientError = transientError ?? apiErr;
+              }
+            }
+          })
+        );
+      }
+
+      if (signal.aborted || currentHeadKeyRef.current !== keySnapshot) return;
+
+      for (const id of kbsToRefreshCounts) {
+        if (signal.aborted || currentHeadKeyRef.current !== keySnapshot) return;
+        try {
+          const kb = await api.getKnowledgeBase(id, signal);
+          if (signal.aborted || currentHeadKeyRef.current !== keySnapshot) return;
+          if (kb.id === id && kb.spaceId === spaceId && kb.status === 'ACTIVE') {
+            counts.set(id, kb);
+          } else {
+            stale.add(id);
+          }
+        } catch (e) {
+          if (signal.aborted || isAbortError(e)) return;
+          const apiErr = toPlatformApiError(e);
+          if (apiErr.status === 403) {
+            sawForbidden = true;
+          } else {
+            stale.add(id);
+          }
+        }
+      }
+
+      if (signal.aborted || currentHeadKeyRef.current !== keySnapshot) return;
+
+      if (counts.size) {
+        setHeadState((prev) =>
+          prev.key !== keySnapshot
+            ? prev
+            : {
+                ...prev,
+                knowledgeBases: prev.knowledgeBases.map((kb) => counts.get(kb.id) ?? kb),
+              }
+        );
+      }
+
+      if (changed.size || removedIds.size) {
+        setResourcesByKb((prev) => {
+          const next = { ...prev };
+          for (const id of new Set(pendingResources.map((r) => r.knowledgeBaseId))) {
+            if (!next[id]) continue;
+            next[id] = next[id]
+              .filter((r) => !removedIds.has(r.id))
+              .map((r) => changed.get(r.id) ?? r);
+          }
+          return next;
+        });
+      }
+
+      if (invalidPreviewIds.size) {
+        setReaderPreview((prev) => {
+          if (prev && invalidPreviewIds.has(prev.resourceId)) {
+            setStudioTab((curr) => (curr === 'reader' ? 'studio' : curr));
+            return null;
+          }
+          return prev;
+        });
+      }
+
+      if (sawForbidden) {
+        if (forbiddenIds.size) {
+          setBlockedPollResourceIds((prev) => {
+            const next = new Set(prev);
+            for (const id of forbiddenIds) next.add(id);
+            return next;
+          });
+        }
+        setHeadReloadTick((t) => t + 1);
+        void refreshActor();
+        return;
+      }
+
+      if (stale.size) {
+        for (const id of stale) handleRequestLoadKbResources(id, true);
+        setHeadRefreshTick((tick) => tick + 1);
+      }
+
+      const stillPending = pendingResources.some((r) => {
+        if (removedIds.has(r.id) || forbiddenIds.has(r.id)) return false;
+        const fresh = changed.get(r.id);
+        if (!fresh) return true;
+        return (
+          fresh.status !== 'DELETED' &&
+          fresh.status !== 'ARCHIVED' &&
+          fresh.agentSyncStatus === 'SYNC_PENDING'
+        );
+      });
+
+      if (!anySucceeded && transientError) {
+        const nextFails = pollFailureCount + 1;
+        setPollFailureCount(nextFails);
+        if (nextFails >= MAX_POLL_CONSECUTIVE_FAILURES) {
+          setPollPausedError(transientError);
+        } else if (stillPending) {
+          setPollTick((t) => t + 1);
+        }
+        return;
+      }
+
+      if (pollFailureCount !== 0) {
+        setPollFailureCount(0);
+      }
+      if (stillPending) {
+        setPollTick((t) => t + 1);
+      }
+    };
+
+    const timer = window.setTimeout(() => void poll(), delayMs);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    api,
+    spaceId,
+    headKey,
+    pendingSignature,
+    pollTick,
+    pollFailureCount,
+    pollPausedError,
+    handleRequestLoadKbResources,
+    refreshActor,
+  ]);
 
   // Notes CRUD helpers
   const handleCreateNote = useCallback(
@@ -405,74 +623,46 @@ function SessionWorkspace({ spaceId, sessionId }: { spaceId: string; sessionId: 
         createdAt: now,
         updatedAt: now,
       };
-      setNotes((prev) => {
-        const next = [newNote, ...prev];
-        writeNotebookNotes(notesStorageKey, next);
-        return next;
-      });
+      return mutateNotes((items) =>
+        newNote.sourceType === 'ANSWER' && newNote.sourceTaskId &&
+          items.some(n => n.sourceTaskId === newNote.sourceTaskId) ? items : [newNote, ...items]
+      );
     },
-    [notesStorageKey]
+    [mutateNotes]
   );
 
   const handleUpdateNote = useCallback(
-    (noteId: string, patch: { title: string; content: string }) => {
-      const now = new Date().toISOString();
-      setNotes((prev) => {
-        const next = prev.map((n) =>
-          n.id === noteId ? { ...n, title: patch.title, content: patch.content, updatedAt: now } : n
-        );
-        writeNotebookNotes(notesStorageKey, next);
-        return next;
-      });
-    },
-    [notesStorageKey]
+    (expected: NotebookNote, patch: { title: string; content: string }) =>
+      mutateNotes(items => replaceNote(items, expected, {
+        ...expected, ...patch, updatedAt: new Date().toISOString()
+      })), [mutateNotes]
   );
 
   const handleDeleteNote = useCallback(
-    (noteId: string) => {
-      setNotes((prev) => {
-        const next = prev.filter((n) => n.id !== noteId);
-        writeNotebookNotes(notesStorageKey, next);
-        return next;
-      });
-    },
-    [notesStorageKey]
+    (note: NotebookNote) => mutateNotes(items => replaceNote(items, note)), [mutateNotes]
   );
 
   const handleUpsertArtifact = useCallback(
-    (artifact: StudioArtifact) => {
-      setArtifacts((prev) => {
-        const exists = prev.some((a) => a.id === artifact.id);
-        const next = exists
-          ? prev.map((a) => (a.id === artifact.id ? artifact : a))
-          : [artifact, ...prev];
-        writeStudioArtifacts(studioStorageKey, next);
-        return next;
-      });
-    },
-    [studioStorageKey]
+    (artifact: StudioArtifact) => mutateArtifacts(items =>
+      items.some(a => a.id === artifact.id)
+        ? items.map(a => a.id === artifact.id ? artifact : a)
+        : [artifact, ...items]
+    ), [mutateArtifacts]
   );
 
   const handleDeleteArtifact = useCallback(
-    (artifactId: string) => {
-      setArtifacts((prev) => {
-        const next = prev.filter((a) => a.id !== artifactId);
-        writeStudioArtifacts(studioStorageKey, next);
-        return next;
-      });
-    },
-    [studioStorageKey]
+    (id: string) => mutateArtifacts(items => items.filter(a => a.id !== id)), [mutateArtifacts]
   );
 
   const handleSaveTurnAsNote = useCallback(
-    (task: Task, summary: string, references: readonly ResultReferenceItem[]) => {
+    async (task: Task, summary: string, references: readonly ResultReferenceItem[]) => {
       const alreadySaved = notes.some((n) => n.sourceTaskId === task.id);
       if (!alreadySaved) {
         const title =
           task.input.question.trim().length > 48
             ? `${task.input.question.trim().slice(0, 48)}…`
             : task.input.question.trim() || '问答笔记';
-        handleCreateNote({
+        await handleCreateNote({
           title,
           content: summary,
           sourceType: 'ANSWER',
@@ -1548,6 +1738,8 @@ function SessionWorkspace({ spaceId, sessionId }: { spaceId: string; sessionId: 
             onRequestLoadKbResources={handleRequestLoadKbResources}
             onInspectResource={handleInspectResource}
             onSourcesMutated={handleSourcesMutated}
+            pollPausedError={pollPausedError}
+            onRetryResourcePoll={handleRetryResourcePoll}
             className={mobilePane !== 'sources' ? nbStyles.mobileHidden : undefined}
           />
         ) : null}
@@ -1678,6 +1870,7 @@ function SessionWorkspace({ spaceId, sessionId }: { spaceId: string; sessionId: 
                                         checkingRefId={checkingRefId}
                                         previewingRefId={previewingRefId}
                                         activePreviewRefId={readerPreview?.referenceId ?? null}
+                                        knowledgeBaseNames={kbNameMap}
                                         onOpenReference={(ref) =>
                                           void handleAuthorizedReferenceOpen(ref)
                                         }
@@ -1691,6 +1884,7 @@ function SessionWorkspace({ spaceId, sessionId }: { spaceId: string; sessionId: 
                                   {(result.toolTraces && result.toolTraces.length > 0) ||
                                   result.intentTrace ? (
                                     <InvestigationTracePanel
+                                      references={result.references}
                                       toolTraces={result.toolTraces}
                                       intentTrace={result.intentTrace}
                                       testId={`chat-traces-${task.id}`}
@@ -1769,7 +1963,7 @@ function SessionWorkspace({ spaceId, sessionId }: { spaceId: string; sessionId: 
                                         }`}
                                         data-testid={`save-note-btn-${task.id}`}
                                         onClick={() =>
-                                          handleSaveTurnAsNote(
+                                          void handleSaveTurnAsNote(
                                             task,
                                             result.summary,
                                             result.references
@@ -1902,6 +2096,7 @@ function SessionWorkspace({ spaceId, sessionId }: { spaceId: string; sessionId: 
             space={space}
             sessionId={session.id}
             sessionTitle={session.title}
+            storageIdentity={storageIdentity}
             isArchivedSession={isArchivedSession}
             knowledgeBases={knowledgeBases}
             selectedKbIds={resolvedScope.ids}
@@ -1910,10 +2105,19 @@ function SessionWorkspace({ spaceId, sessionId }: { spaceId: string; sessionId: 
             activeTab={studioTab}
             onTabChange={setStudioTab}
             notes={notes}
+            noteStorageError={notesCollection.writeError || notesCollection.readError}
+            noteConflictError={notesCollection.conflictError}
+            onClearNoteStorageError={notesCollection.clearErrors}
+            onReloadNotes={notesCollection.reload}
             onCreateNote={handleCreateNote}
             onUpdateNote={handleUpdateNote}
             onDeleteNote={handleDeleteNote}
             artifacts={artifacts}
+            studioStorageError={
+              artifactsCollection.writeError || artifactsCollection.readError
+            }
+            onClearStudioStorageError={artifactsCollection.clearErrors}
+            onReloadStudio={artifactsCollection.reload}
             onUpsertArtifact={handleUpsertArtifact}
             onDeleteArtifact={handleDeleteArtifact}
             readerPreview={readerPreview}

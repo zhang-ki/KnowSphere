@@ -60,7 +60,6 @@ describe('Three-Column Notebook Workspace (Sources, Conversation + Notes, Ground
     const store = new MockPlatformStore();
     const baseFetch = store.createFetch({ getPersona: () => 'alice' });
     const route = `/spaces/${SPACE_TEAM_ID}/sessions/${SESSION_TEAM_ID}`;
-    const user = userEvent.setup();
     let actor = 'user-a';
     // Keep membership and the shared conversation identical, changing only the live identity.
     const fetchAsActor: typeof globalThis.fetch = async (input, init) => {
@@ -75,25 +74,26 @@ describe('Three-Column Notebook Workspace (Sources, Conversation + Notes, Ground
     try {
       const first = renderNotebook(route, { mode: 'live', store });
       const product = `source-kb-checkbox-${KB_PRODUCT_ID}`;
-      await user.click(await screen.findByTestId(product));
-      await user.click(screen.getByTestId('studio-tab-notes'));
-      await user.click(screen.getByTestId('notebook-new-note-btn'));
-      await user.type(screen.getByLabelText('笔记标题'), 'Private note A');
-      await user.type(screen.getByLabelText('笔记内容'), 'Account A only');
-      await user.click(screen.getByRole('button', { name: '保存笔记' }));
+      fireEvent.click(await screen.findByTestId(product));
+      fireEvent.click(screen.getByTestId('studio-tab-notes'));
+      fireEvent.click(screen.getByTestId('notebook-new-note-btn'));
+      const note = within(screen.getByTestId('notebook-new-note-form'));
+      fireEvent.change(note.getByLabelText('笔记标题'), { target: { value: 'Private note A' } });
+      fireEvent.change(note.getByLabelText('笔记内容'), { target: { value: 'Account A only' } });
+      fireEvent.click(note.getByRole('button', { name: '保存笔记' }));
       expect(await screen.findByText('Private note A')).toBeInTheDocument();
       first.unmount();
 
       actor = 'user-b';
       const second = renderNotebook(route, { mode: 'live', store });
-      await user.click(await screen.findByTestId('studio-tab-notes'));
+      fireEvent.click(await screen.findByTestId('studio-tab-notes'));
       expect(screen.queryByText('Private note A')).not.toBeInTheDocument();
       expect(screen.getByTestId(product)).not.toBeChecked();
       second.unmount();
 
       actor = 'user-a';
       renderNotebook(route, { mode: 'live', store });
-      await user.click(await screen.findByTestId('studio-tab-notes'));
+      fireEvent.click(await screen.findByTestId('studio-tab-notes'));
       expect(await screen.findByText('Private note A')).toBeInTheDocument();
       expect(screen.getByTestId(product)).toBeChecked();
     } finally {
@@ -689,4 +689,159 @@ describe('Three-Column Notebook Workspace (Sources, Conversation + Notes, Ground
     expect(exported).toContain('## 检索层');
     expect(exported).toContain('  - BM25 词法');
   });
+  it('retains manual drafts on quota failure and permits a successful retry', async () => {
+    const user = userEvent.setup();
+    renderNotebook(`/spaces/${SPACE_TEAM_ID}/sessions/${SESSION_TEAM_ID}`);
+    await user.click(await screen.findByTestId('studio-tab-notes'));
+    await user.click(screen.getByTestId('notebook-new-note-btn'));
+    const field = screen.getByLabelText('笔记内容');
+    await user.type(field, 'keep my draft');
+    const write = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('quota', 'QuotaExceededError');
+    });
+    try {
+      await user.click(screen.getByRole('button', { name: '保存笔记' }));
+      expect(await screen.findByText(/未能保存到本机/)).toBeVisible();
+      expect(field).toHaveValue('keep my draft');
+      expect(screen.queryByText('已保存新笔记。')).toBeNull();
+    } finally {
+      write.mockRestore();
+    }
+    await user.click(screen.getByRole('button', { name: '保存笔记' }));
+    expect(await screen.findByText('已保存新笔记。')).toBeVisible();
+  });
+
+  it('N02: renders styled storage alert inside Notes tab, clears stale success notice on delete conflict, and clears error on edit cancel', async () => {
+    const user = userEvent.setup();
+    renderNotebook(`/spaces/${SPACE_TEAM_ID}/sessions/${SESSION_TEAM_ID}`);
+    await user.click(await screen.findByTestId('studio-tab-notes'));
+    await user.click(screen.getByTestId('notebook-new-note-btn'));
+    await user.type(screen.getByLabelText('笔记标题'), '冲突校验笔记');
+    await user.type(screen.getByLabelText('笔记内容'), '初始正文');
+    await user.click(screen.getByRole('button', { name: '保存笔记' }));
+    expect(await screen.findByTestId('notes-panel-notice')).toHaveTextContent('已保存新笔记。');
+
+    // Simulate another tab updating the same note in localStorage before this tab tries to delete it
+    const notesKey = `ks:notebook-notes:alice:${SPACE_TEAM_ID}:${SESSION_TEAM_ID}`;
+    const stored = JSON.parse(window.localStorage.getItem(notesKey) ?? '[]') as Array<
+      Record<string, unknown>
+    >;
+    const noteId = String(stored[0]?.id ?? '');
+    window.localStorage.setItem(
+      notesKey,
+      JSON.stringify([{ ...stored[0], content: '另一标签页已修改', updatedAt: '2026-12-28T12:00:00Z' }])
+    );
+
+    await user.click(screen.getByTestId(`delete-note-${noteId}`));
+    const alertBox = await screen.findByTestId('notes-storage-alert');
+    expect(alertBox).toHaveAttribute('role', 'alert');
+    expect(alertBox).toHaveTextContent('其他页面已更改此笔记');
+    // Stale green success toast MUST be cleared when delete fails!
+    expect(screen.queryByTestId('notes-panel-notice')).not.toBeInTheDocument();
+
+    // Clicking 编辑 on the refreshed note clears the conflict alert, and clicking 取消 closes cleanly
+    await user.click(within(screen.getByTestId(`notebook-note-${noteId}`)).getByRole('button', { name: '编辑' }));
+    expect(screen.queryByTestId('notes-storage-alert')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '取消' }));
+    expect(screen.queryByLabelText('编辑笔记内容')).not.toBeInTheDocument();
+  });
+
+  it('N05: aborts Studio task creation BEFORE calling POST /api/v1/tasks when localStorage pre-flight fails with QuotaExceededError', async () => {
+    const store = new MockPlatformStore();
+    const baseFetch = store.createFetch({ getPersona: () => 'alice' });
+    let postTaskCalls = 0;
+    const trackingFetch: typeof globalThis.fetch = async (input, init) => {
+      const req = input instanceof Request ? input : new Request(input, init);
+      if (req.method === 'POST' && new URL(req.url, 'http://localhost').pathname === '/api/v1/tasks') {
+        postTaskCalls += 1;
+      }
+      return baseFetch(req);
+    };
+
+    const user = userEvent.setup();
+    renderNotebook(`/spaces/${SPACE_TEAM_ID}/sessions/${SESSION_TEAM_ID}`, {
+      store,
+      customFetch: trackingFetch,
+    });
+    const faqBtn = await screen.findByTestId('studio-tool-faq');
+
+    const setItemSpy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('quota exceeded', 'QuotaExceededError');
+    });
+    try {
+      await user.click(faqBtn);
+      const alertBox = await screen.findByTestId('studio-storage-alert');
+      expect(alertBox).toHaveTextContent('未能保存到本机');
+      expect(postTaskCalls).toBe(0);
+    } finally {
+      setItemSpy.mockRestore();
+    }
+  });
+
+  it('N06: keeps an in-memory tracking card with task link and local-only retry when second Studio write fails after task creation', async () => {
+    const store = new MockPlatformStore();
+    const baseFetch = store.createFetch({ getPersona: () => 'alice' });
+    let postTaskCalls = 0;
+    const trackingFetch: typeof globalThis.fetch = async (input, init) => {
+      const req = input instanceof Request ? input : new Request(input, init);
+      if (req.method === 'POST' && new URL(req.url, 'http://localhost').pathname === '/api/v1/tasks') {
+        postTaskCalls += 1;
+      }
+      return baseFetch(req);
+    };
+
+    const user = userEvent.setup();
+    renderNotebook(`/spaces/${SPACE_TEAM_ID}/sessions/${SESSION_TEAM_ID}`, {
+      store,
+      customFetch: trackingFetch,
+    });
+    const faqBtn = await screen.findByTestId('studio-tool-faq');
+
+    // Allow Phase 1 pre-flight placeholder write to succeed, then fail Phase 2 writes for studio key
+    const origSetItem = Storage.prototype.setItem;
+    let studioWriteCount = 0;
+    let failStudioWrites = true;
+    const setItemSpy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (
+      this: Storage,
+      key: string,
+      value: string
+    ) {
+      if (key.includes('ks:notebook-studio:')) {
+        studioWriteCount += 1;
+        if (studioWriteCount >= 2 && failStudioWrites) {
+          throw new DOMException('quota exceeded on second write', 'QuotaExceededError');
+        }
+      }
+      return origSetItem.call(this, key, value);
+    });
+
+    try {
+      await user.click(faqBtn);
+      const card = await screen.findByTestId('studio-artifact-faq');
+      expect(postTaskCalls).toBe(1);
+      expect(await within(card).findByText(/任务已创建，但尚未保存到本机/)).toBeVisible();
+      expect(within(card).getByRole('link', { name: /详情/ })).toHaveAttribute(
+        'href',
+        expect.stringMatching(/\/tasks\/[0-9a-f-]+/)
+      );
+
+      // Wait for SSE completion on the in-memory card, then free storage and click local-only retry!
+      await waitFor(() => expect(card).toHaveTextContent('存为笔记'), { timeout: 5000 });
+      failStudioWrites = false;
+      await user.click(within(card).getByRole('button', { name: '重试保存到本机' }));
+
+      await waitFor(() =>
+        expect(within(card).queryByText(/尚未保存到本机/)).not.toBeInTheDocument()
+      );
+      expect(postTaskCalls).toBe(1);
+      const studioKey = `ks:notebook-studio:alice:${SPACE_TEAM_ID}:${SESSION_TEAM_ID}`;
+      const persisted = JSON.parse(window.localStorage.getItem(studioKey) ?? '[]') as Array<{
+        kind: string;
+        taskId: string;
+      }>;
+      expect(persisted.some((a) => a.kind === 'faq' && Boolean(a.taskId))).toBe(true);
+    } finally {
+      setItemSpy.mockRestore();
+    }
+  }, 15000);
 });

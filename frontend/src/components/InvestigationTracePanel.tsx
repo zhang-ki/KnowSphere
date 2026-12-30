@@ -227,6 +227,7 @@ function formatIntentTechnicalSummary(intentTrace: IntentTraceItem): string[] {
 }
 
 export interface InvestigationTracePanelProps {
+  references?: readonly ResultReferenceItem[] | null;
   toolTraces?: readonly ToolTraceItem[] | null;
   intentTrace?: IntentTraceItem | null;
   compact?: boolean;
@@ -234,6 +235,7 @@ export interface InvestigationTracePanelProps {
 }
 
 export function InvestigationTracePanel({
+  references,
   toolTraces,
   intentTrace,
   testId = 'investigation-tool-traces',
@@ -401,6 +403,19 @@ export function InvestigationTracePanel({
                   {typeof trace.elapsedMs === 'number' ? ` (${trace.elapsedMs}ms)` : ''}
                   {trace.errorCode ? ` [error=${trace.errorCode}]` : ''}
                   {argsPreview ? ` — ${argsPreview}` : ''}
+                  {trace.retrievalCandidates?.map((hit) => {
+                    const ref = references?.find((item) => item.id === hit.referenceId);
+                    if (!ref) return null;
+                    const ranks = Object.entries(hit.channels)
+                      .map(([name, rank]) => `${name} #${rank}`).join(' · ');
+                    return (
+                      <div key={hit.referenceId}>
+                        {ref.displayLabel} · {hit.neighbor ? '邻近片段，锚点' : '命中'} #{hit.rank}
+                        {ranks && ` · ${ranks}`}
+                        {typeof hit.rerankScore === 'number' && ` · 精排分数 ${hit.rerankScore.toFixed(6)}`}
+                      </div>
+                    );
+                  })}
                 </div>
               );
             })}
@@ -454,7 +469,21 @@ export interface CitationSourceListProps {
   previewingRefId?: string | null;
   activePreviewRefId?: string | null;
   onPreviewReference?: (ref: ResultReferenceItem) => void;
+  knowledgeBaseNames?: ReadonlyMap<string, string> | Readonly<Record<string, string>>;
   testId?: string;
+}
+
+function resolveKnowledgeBaseName(
+  knowledgeBaseNames: CitationSourceListProps['knowledgeBaseNames'],
+  knowledgeBaseId: string | null | undefined
+): string | null {
+  if (!knowledgeBaseId || !knowledgeBaseNames) {
+    return null;
+  }
+  if (knowledgeBaseNames instanceof Map) {
+    return knowledgeBaseNames.get(knowledgeBaseId) ?? null;
+  }
+  return (knowledgeBaseNames as Readonly<Record<string, string>>)[knowledgeBaseId] ?? null;
 }
 
 export function CitationSourceList({
@@ -464,6 +493,7 @@ export function CitationSourceList({
   previewingRefId = null,
   activePreviewRefId = null,
   onPreviewReference,
+  knowledgeBaseNames,
   testId = 'citation-source-list',
 }: CitationSourceListProps): React.ReactElement | null {
   if (references.length === 0) {
@@ -478,6 +508,7 @@ export function CitationSourceList({
         const isChecking = checkingRefId === ref.id;
         const isPreviewing = previewingRefId === ref.id;
         const isActivePreview = activePreviewRefId === ref.id;
+        const kbName = resolveKnowledgeBaseName(knowledgeBaseNames, ref.knowledgeBaseId);
 
         return (
           <article
@@ -507,6 +538,15 @@ export function CitationSourceList({
               )}
 
               <div className={styles.citationRightMeta}>
+                {kbName ? (
+                  <span
+                    className={styles.kbPill}
+                    data-testid={`citation-kb-badge-${ref.id}`}
+                    title={`所属知识库：${kbName}`}
+                  >
+                    {kbName}
+                  </span>
+                ) : null}
                 <CitationRevisionBadges
                   isHistorical={ref.isHistorical}
                   sourceRevisionId={ref.sourceRevisionId}

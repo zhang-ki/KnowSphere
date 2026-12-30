@@ -4,6 +4,7 @@ import { MemoryRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { AppRoutes } from '../App';
 import { type MockPersonaId, MockPlatformStore } from '../api/mockServer';
+import { applyTaskFrame, createTaskViewState, type TaskViewState } from '../api/taskEvents';
 import { AppProvider } from '../context/AppContext';
 
 const SPACE_PERSONAL_ID = '33333333-3333-4333-8333-333333333301';
@@ -521,5 +522,92 @@ describe('B06 Sessions, Tasks, SSE Timeline & Controlled ResultReferences UI', (
     expect(refButtons.length).toBeGreaterThan(0);
     await user.click(refButtons[0]!);
     expect(await screen.findByTestId(/^resource-detail-/)).toBeInTheDocument();
+  });
+
+  it('resets stale out-of-range client cursor on authoritative task.snapshot without mutating terminal tasks (S04/S06)', async () => {
+    const store = new MockPlatformStore();
+    const aliceFetch = store.createFetch({ getPersona: () => 'alice' });
+
+    // Negative afterSeq returns 400 INVALID_ARGUMENT per OpenAPI contract
+    const negRes = await aliceFetch(
+      new Request(`http://localhost/api/v1/tasks/${TASK_RUNNING_ID}/events?afterSeq=-1`)
+    );
+    expect(negRes.status).toBe(400);
+
+    // Out-of-range afterSeq=9999 falls back to authoritative task.snapshot with valid cursor <= head
+    const oobRes = await aliceFetch(
+      new Request(`http://localhost/api/v1/tasks/${TASK_RUNNING_ID}/events?afterSeq=9999`)
+    );
+    expect(oobRes.status).toBe(200);
+    const reader = oobRes.body!.getReader();
+    const firstChunk = new TextDecoder().decode((await reader.read()).value);
+    await reader.cancel();
+    expect(firstChunk).toContain('event: task.snapshot');
+    expect(firstChunk).not.toContain('evt_9999');
+
+    // Client-side applyTaskFrame resets out-of-range cursor 9999 down to snapshot head 3 and accepts seq 4
+    const baseTask = await (
+      await aliceFetch(new Request(`http://localhost/api/v1/tasks/${TASK_RUNNING_ID}`))
+    ).json();
+    let state: TaskViewState = {
+      ...createTaskViewState(baseTask),
+      status: 'RUNNING',
+      lastEventSeq: 9999,
+      lastEventId: 'evt_9999',
+    };
+    state = applyTaskFrame(state, {
+      id: 'evt_0001',
+      event: 'task.snapshot',
+      data: {
+        taskId: TASK_RUNNING_ID,
+        status: 'RUNNING',
+        executionMode: 'FAKE_AGENT_MOCK',
+        latestEventId: 'evt_0003',
+        result: null,
+        error: null,
+        occurredAt: '2026-12-28T00:00:00Z',
+      },
+    } as never);
+    expect(state.lastEventSeq).toBe(3);
+    expect(state.lastEventId).toBe('evt_0003');
+
+    state = applyTaskFrame(state, {
+      id: 'evt_0004',
+      event: 'task.completed',
+      data: {
+        taskId: TASK_RUNNING_ID,
+        status: 'SUCCEEDED',
+        result: {
+          id: 'res-1',
+          resultType: 'ANSWER_SUMMARY',
+          title: 'Done',
+          summary: 'Recovered after reset',
+          statusDetail: 'ANSWERED',
+          unansweredItems: [],
+          references: [],
+          storageRef: 'mem://1',
+          createdAt: '2026-12-28T00:00:01Z',
+        },
+        occurredAt: '2026-12-28T00:00:01Z',
+      },
+    } as never);
+    expect(state.status).toBe('SUCCEEDED');
+    expect(state.lastEventSeq).toBe(4);
+
+    // Terminal state remains immutable even if an older or conflicting snapshot arrives later
+    const afterStaleSnapshot = applyTaskFrame(state, {
+      id: 'evt_0001',
+      event: 'task.snapshot',
+      data: {
+        taskId: TASK_RUNNING_ID,
+        status: 'RUNNING',
+        executionMode: 'FAKE_AGENT_MOCK',
+        latestEventId: 'evt_0002',
+        result: null,
+        error: null,
+        occurredAt: '2026-12-28T00:00:02Z',
+      },
+    } as never);
+    expect(afterStaleSnapshot).toBe(state);
   });
 });

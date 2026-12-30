@@ -242,6 +242,28 @@ describe('Spaces creation, member CRUD, role controls, and 403 rejection handlin
     expect(await screen.findByTestId('empty-state')).toHaveTextContent('没有符合条件的空间');
   });
 
+  it('links to archived teams even when several other spaces remain active', async () => {
+    const user = userEvent.setup();
+    const store = new MockPlatformStore();
+    const owner = store.createFetch({ getPersona: () => 'alice' });
+    const created = await owner(new Request('http://localhost/api/v1/spaces', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        type: 'TEAM', name: '保留的工作组', organizationId: '22222222-2222-4222-8222-222222222201',
+      }),
+    }));
+    expect(created.status).toBe(201);
+    renderSpaces('/spaces', 'alice', store);
+    const id = '33333333-3333-4333-8333-333333333302';
+    await user.click(await screen.findByTestId(`archive-space-${id}`));
+    const shortcut = await screen.findByRole('link', { name: /另有 1 个已归档空间/ });
+    expect((screen.getByLabelText('当前空间') as HTMLSelectElement).options.length).toBeGreaterThan(1);
+    await user.click(shortcut);
+    await user.click(await screen.findByTestId(`restore-space-${id}`));
+    await waitFor(() => expect(shortcut).not.toBeInTheDocument());
+  });
+
   it('archives and restores TEAM space, hides archived space from sidebar, and keeps it searchable under 已归档', async () => {
     const user = userEvent.setup();
     renderSpaces('/spaces', 'alice');

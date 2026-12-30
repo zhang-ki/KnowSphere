@@ -69,11 +69,10 @@ describe('B04 KnowledgeBase & Resource Management UI', () => {
     expect(await screen.findByTestId(`kb-card-${KB_RESEARCH_ID}`)).toBeInTheDocument();
 
     // Create a new KnowledgeBase
-    await user.type(screen.getByLabelText('知识库名称'), '2026 专利与政策法规库');
-    await user.type(
-      screen.getByLabelText('简介（可选）'),
-      '收录行业法规 PDF、政策解读网页与开源合规示例仓库'
-    );
+    await user.click(screen.getByLabelText('知识库名称'));
+    await user.paste('2026 专利与政策法规库');
+    await user.click(screen.getByLabelText('简介（可选）'));
+    await user.paste('收录行业法规 PDF、政策解读网页与开源合规示例仓库');
     await user.click(screen.getByRole('button', { name: '创建知识库' }));
 
     expect(await screen.findByText(/已创建知识库「2026 专利与政策法规库」/)).toBeInTheDocument();

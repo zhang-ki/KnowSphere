@@ -23,6 +23,7 @@ import type {
 } from '../api/types';
 import { canWriteSpaceContent, useAppContext } from '../context/AppContext';
 import pageStyles from '../pages/Pages.module.css';
+import { answerText } from '../utils/citations';
 import { formatFriendlyTime } from '../utils/format';
 import {
   buildOutlineMindMap,
@@ -33,6 +34,7 @@ import {
 import {
   buildNoteMarkdownExport,
   createClientItemId,
+  formatNoteCitationHint,
   sanitizeNoteFileName,
   toNoteCitations,
   type NotebookNote,
@@ -82,6 +84,7 @@ export interface NotebookStudioPanelProps {
   space: Space;
   sessionId: string;
   sessionTitle: string;
+  storageIdentity: string;
   isArchivedSession: boolean;
   knowledgeBases: KnowledgeBase[];
   selectedKbIds: string[];
@@ -90,6 +93,10 @@ export interface NotebookStudioPanelProps {
   activeTab: StudioTabId;
   onTabChange: (tab: StudioTabId) => void;
   notes: NotebookNote[];
+  noteStorageError: string;
+  noteConflictError: string;
+  onClearNoteStorageError: () => void;
+  onReloadNotes: () => void;
   onCreateNote: (note: {
     title: string;
     content: string;
@@ -97,12 +104,15 @@ export interface NotebookStudioPanelProps {
     sourceTaskId?: string | null;
     sourceQuestion?: string | null;
     citations?: NotebookNote['citations'];
-  }) => void;
-  onUpdateNote: (noteId: string, patch: { title: string; content: string }) => void;
-  onDeleteNote: (noteId: string) => void;
+  }) => Promise<boolean>;
+  onUpdateNote: (expected: NotebookNote, patch: { title: string; content: string }) => Promise<boolean>;
+  onDeleteNote: (note: NotebookNote) => Promise<boolean>;
   artifacts: StudioArtifact[];
-  onUpsertArtifact: (artifact: StudioArtifact) => void;
-  onDeleteArtifact: (artifactId: string) => void;
+  studioStorageError: string;
+  onClearStudioStorageError: () => void;
+  onReloadStudio: () => void;
+  onUpsertArtifact: (artifact: StudioArtifact) => Promise<boolean>;
+  onDeleteArtifact: (artifactId: string) => Promise<boolean>;
   readerPreview: ReaderPreviewState | null;
   onReadReaderPassage: (req: ResourceContextReadRequest, label: string) => void;
   onSelectMindMapSourceLink: (link: MindMapSourceLink) => void;
@@ -164,6 +174,7 @@ export function NotebookStudioPanel({
   space,
   sessionId,
   sessionTitle,
+  storageIdentity,
   isArchivedSession,
   knowledgeBases,
   selectedKbIds,
@@ -172,10 +183,17 @@ export function NotebookStudioPanel({
   activeTab,
   onTabChange,
   notes,
+  noteStorageError,
+  noteConflictError,
+  onClearNoteStorageError,
+  onReloadNotes,
   onCreateNote,
   onUpdateNote,
   onDeleteNote,
   artifacts,
+  studioStorageError,
+  onClearStudioStorageError,
+  onReloadStudio,
   onUpsertArtifact,
   onDeleteArtifact,
   readerPreview,
@@ -194,6 +212,13 @@ export function NotebookStudioPanel({
     () => knowledgeBases.filter((kb) => kb.status === 'ACTIVE'),
     [knowledgeBases]
   );
+  const kbNameMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const kb of knowledgeBases) {
+      map.set(kb.id, kb.name);
+    }
+    return map;
+  }, [knowledgeBases]);
   const selectedActiveKbs = useMemo(() => {
     const selectedSet = new Set(selectedKbIds);
     return activeKbs.filter((kb) => selectedSet.has(kb.id));
@@ -217,15 +242,34 @@ export function NotebookStudioPanel({
   const [studioError, setStudioError] = useState<PlatformApiError | null>(null);
   const [studioNotice, setStudioNotice] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [expandedArtifactRefs, setExpandedArtifactRefs] = useState<Record<string, boolean>>({});
+  const [ephemeralArtifacts, setEphemeralArtifacts] = useState<Record<string, StudioArtifact>>({});
   const streamControllersRef = useRef<Map<string, AbortController>>(new Map());
   const creatingTask = useRef<AbortController | null>(null);
   const freshTasks = useRef(new Map<string, Task>());
+
+  const displayedArtifacts = useMemo(() => {
+    const merged: StudioArtifact[] = [];
+    const seen = new Set<string>();
+    for (const eph of Object.values(ephemeralArtifacts)) {
+      merged.push(eph);
+      seen.add(eph.id);
+    }
+    for (const persisted of artifacts) {
+      if (!seen.has(persisted.id)) {
+        merged.push(persisted);
+        seen.add(persisted.id);
+      }
+    }
+    return merged;
+  }, [artifacts, ephemeralArtifacts]);
 
   // Notes editor / promote state
   const [creatingNote, setCreatingNote] = useState(false);
   const [newNoteTitle, setNewNoteTitle] = useState('');
   const [newNoteContent, setNewNoteContent] = useState('');
   const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
+  const [editingBase, setEditingBase] = useState<NotebookNote | null>(null);
   const [editNoteTitle, setEditNoteTitle] = useState('');
   const [editNoteContent, setEditNoteContent] = useState('');
   const [promotingNoteId, setPromotingNoteId] = useState<string | null>(null);
@@ -236,17 +280,23 @@ export function NotebookStudioPanel({
 
   // Reader PDF page jump
   const [readerPdfPage, setReaderPdfPage] = useState('1');
+  const [readerPdfPageError, setReaderPdfPageError] = useState<string | null>(null);
   const readerUrlParams = useMemo(
     () => new URLSearchParams(readerPreview?.jumpUrl.split('?')[1]),
     [readerPreview?.jumpUrl]
   );
   const readerCurrentPage = Number.parseInt(readerUrlParams.get('page') ?? '', 10);
   const readerCitedPage = Number.parseInt(readerUrlParams.get('citedPage') ?? '', 10);
+  const readerPdfTotalPages = useMemo(() => {
+    const doc = readerPreview?.outline?.documents?.find((d) => d.pageCount && d.pageCount > 0);
+    return doc?.pageCount ?? null;
+  }, [readerPreview?.outline]);
   useEffect(() => {
     setReaderPdfPage(readerUrlParams.get('page') ?? '1');
+    setReaderPdfPageError(null);
   }, [readerPreview?.key, readerUrlParams]);
 
-  // Cleanup SSE streams on session change or unmount
+  // Cleanup SSE streams on session or account change or unmount
   useEffect(() => {
     const controllers = streamControllersRef.current;
     return () => {
@@ -256,12 +306,12 @@ export function NotebookStudioPanel({
       }
       controllers.clear();
     };
-  }, [space.id, sessionId]);
+  }, [space.id, sessionId, storageIdentity]);
 
   // A collapsed panel or reloaded page has cached task IDs but no active streams.
   useEffect(() => {
     const controllers = streamControllersRef.current;
-    const pending = artifacts.filter((a) => !isTerminalStatus(a.status));
+    const pending = displayedArtifacts.filter((a) => Boolean(a.taskId) && !isTerminalStatus(a.status));
     for (const [id, controller] of controllers) {
       if (!pending.some((a) => a.id === id)) {
         controller.abort();
@@ -275,8 +325,9 @@ export function NotebookStudioPanel({
       const { signal } = controller;
       const update = (next: ReturnType<typeof createTaskViewState>) => {
         if (signal.aborted) return;
-        onUpsertArtifact({
+        const updatedArtifact: StudioArtifact = {
           ...artifact,
+          unsavedToLocal: false,
           status: next.status,
           statusDetail: next.result?.statusDetail ?? null,
           summary: next.result?.summary ?? '',
@@ -284,6 +335,22 @@ export function NotebookStudioPanel({
           references: next.result?.references ?? [],
           errorMessage: next.error?.message ?? null,
           updatedAt: new Date().toISOString(),
+        };
+        void onUpsertArtifact(updatedArtifact).then((ok) => {
+          if (signal.aborted) return;
+          if (ok) {
+            setEphemeralArtifacts((prev) => {
+              if (!prev[artifact.id]) return prev;
+              const nextMap = { ...prev };
+              delete nextMap[artifact.id];
+              return nextMap;
+            });
+          } else {
+            setEphemeralArtifacts((prev) => ({
+              ...prev,
+              [artifact.id]: { ...updatedArtifact, unsavedToLocal: true },
+            }));
+          }
         });
       };
       const resume = async (task: Task) => {
@@ -311,24 +378,27 @@ export function NotebookStudioPanel({
       };
       void connect();
     }
-  }, [api, artifacts, onUpsertArtifact, space.id]);
+  }, [api, displayedArtifacts, onUpsertArtifact, space.id]);
 
-  // Reset outline map when session changes
+  // Reset transient Studio/Notes editor state when session or identity changes
   useEffect(() => {
     setOutlineMapRoot(null);
     setOutlineMapError(null);
     setStudioError(null);
     setStudioNotice(null);
+    setExpandedArtifactRefs({});
+    setEphemeralArtifacts({});
     setCreatingNote(false);
     setEditingNoteId(null);
+    setEditingBase(null);
     setPromotingNoteId(null);
     setNoteActionNotice(null);
     setNoteActionError(null);
-  }, [space.id, sessionId]);
+  }, [space.id, sessionId, storageIdentity]);
 
   const latestAiMindMapArtifact = useMemo(
-    () => artifacts.find((a) => a.kind === 'mind-map') ?? null,
-    [artifacts]
+    () => displayedArtifacts.find((a) => a.kind === 'mind-map') ?? null,
+    [displayedArtifacts]
   );
 
   const aiMindMapRoot = useMemo(() => {
@@ -339,8 +409,8 @@ export function NotebookStudioPanel({
   }, [latestAiMindMapArtifact, sessionTitle]);
 
   const nonMindMapArtifacts = useMemo(
-    () => artifacts.filter((a) => a.kind !== 'mind-map'),
-    [artifacts]
+    () => displayedArtifacts.filter((a) => a.kind !== 'mind-map' && Boolean(a.taskId)),
+    [displayedArtifacts]
   );
 
   const handleBuildOutlineMindMap = useCallback(async () => {
@@ -430,6 +500,34 @@ export function NotebookStudioPanel({
         setMindMapMode('ai');
       }
 
+      const artifactId = createClientItemId(`studio-${options.kind}`);
+      const idempotencyKey = generateIdempotencyKey();
+      const now = new Date().toISOString();
+      const placeholderArtifact: StudioArtifact = {
+        id: artifactId,
+        kind: options.kind,
+        title: options.title,
+        taskId: '',
+        idempotencyKey,
+        operation: options.operation,
+        knowledgeBaseIds: [...selectedKbIds],
+        status: 'QUEUED',
+        statusDetail: null,
+        summary: '',
+        unansweredItems: [],
+        references: [],
+        errorMessage: null,
+        createdAt: now,
+        updatedAt: now,
+      };
+
+      // Phase 1: verify local persistence BEFORE creating a billable/durable backend task (N05).
+      const prePersisted = await onUpsertArtifact(placeholderArtifact);
+      if (!prePersisted || request.signal.aborted) {
+        setLaunchingKind(null);
+        return;
+      }
+
       try {
         const created = await api.createTask(
           {
@@ -439,19 +537,17 @@ export function NotebookStudioPanel({
             sessionId: null,
             input: { question: options.prompt },
           },
-          generateIdempotencyKey(),
+          idempotencyKey,
           request.signal
         );
-        if (request.signal.aborted) return;
+        if (request.signal.aborted) {
+          void onDeleteArtifact(artifactId);
+          return;
+        }
 
-        const artifactId = createClientItemId(`studio-${options.kind}`);
         const initialArtifact: StudioArtifact = {
-          id: artifactId,
-          kind: options.kind,
-          title: options.title,
+          ...placeholderArtifact,
           taskId: created.id,
-          operation: options.operation,
-          knowledgeBaseIds: [...selectedKbIds],
           status: created.status,
           statusDetail: created.result?.statusDetail ?? null,
           summary: created.result?.summary ?? '',
@@ -462,8 +558,18 @@ export function NotebookStudioPanel({
           updatedAt: created.updatedAt,
         };
         if (!isTerminalStatus(created.status)) freshTasks.current.set(artifactId, created);
-        onUpsertArtifact(initialArtifact);
+
+        // Phase 2: bind created taskId to local storage; if second write fails, keep an in-memory
+        // tracking card with task link & local-only retry without creating a second task (N06).
+        const saved = await onUpsertArtifact(initialArtifact);
+        if (!saved) {
+          setEphemeralArtifacts((prev) => ({
+            ...prev,
+            [artifactId]: { ...initialArtifact, unsavedToLocal: true },
+          }));
+        }
       } catch (err) {
+        void onDeleteArtifact(artifactId);
         if (!isAbortError(err)) {
           setStudioError(toPlatformApiError(err));
         }
@@ -471,7 +577,50 @@ export function NotebookStudioPanel({
         setLaunchingKind(null);
       }
     },
-    [api, canLaunchStudioTask, launchingKind, onUpsertArtifact, selectedKbIds, space.id]
+    [
+      api,
+      canLaunchStudioTask,
+      launchingKind,
+      onDeleteArtifact,
+      onUpsertArtifact,
+      selectedKbIds,
+      space.id,
+    ]
+  );
+
+  const handleRetrySaveArtifact = useCallback(
+    async (artifact: StudioArtifact) => {
+      setStudioNotice(null);
+      const toPersist: StudioArtifact = { ...artifact, unsavedToLocal: false };
+      const ok = await onUpsertArtifact(toPersist);
+      if (ok) {
+        setEphemeralArtifacts((prev) => {
+          if (!prev[artifact.id]) return prev;
+          const nextMap = { ...prev };
+          delete nextMap[artifact.id];
+          return nextMap;
+        });
+        onClearStudioStorageError();
+        setStudioNotice(`已将「${artifact.title}」保存到本机。`);
+      }
+    },
+    [onClearStudioStorageError, onUpsertArtifact]
+  );
+
+  const handleRemoveArtifact = useCallback(
+    (artifact: StudioArtifact) => {
+      setStudioNotice(null);
+      setEphemeralArtifacts((prev) => {
+        if (!prev[artifact.id]) return prev;
+        const nextMap = { ...prev };
+        delete nextMap[artifact.id];
+        return nextMap;
+      });
+      if (artifacts.some((a) => a.id === artifact.id)) {
+        void onDeleteArtifact(artifact.id);
+      }
+    },
+    [artifacts, onDeleteArtifact]
   );
 
   const handleCopyText = useCallback(async (id: string, text: string) => {
@@ -497,30 +646,42 @@ export function NotebookStudioPanel({
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }, []);
 
-  const handleSaveNewNote = (e: React.FormEvent<HTMLFormElement>) => {
+  const handleSaveNewNote = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const content = newNoteContent.trim();
     if (!content) return;
-    onCreateNote({
+    setNoteActionNotice(null);
+    if (!await onCreateNote({
       title: newNoteTitle.trim() || '新建学习笔记',
       content,
       sourceType: 'MANUAL',
-    });
+    })) return;
     setNewNoteTitle('');
     setNewNoteContent('');
     setCreatingNote(false);
     setNoteActionNotice('已保存新笔记。');
   };
 
-  const handleSaveEditNote = (e: React.FormEvent<HTMLFormElement>, noteId: string) => {
+  const handleSaveEditNote = async (e: React.FormEvent<HTMLFormElement>, noteId: string) => {
     e.preventDefault();
     if (!editNoteContent.trim()) return;
-    onUpdateNote(noteId, {
+    setNoteActionNotice(null);
+    if (!editingBase || editingBase.id !== noteId || !await onUpdateNote(editingBase, {
       title: editNoteTitle.trim() || '未命名笔记',
       content: editNoteContent.trim(),
-    });
+    })) return;
     setEditingNoteId(null);
+    setEditingBase(null);
     setNoteActionNotice('已更新笔记内容。');
+  };
+
+  const handleDeleteNoteAction = async (note: NotebookNote) => {
+    setNoteActionNotice(null);
+    const ok = await onDeleteNote(note);
+    if (ok && editingNoteId === note.id) {
+      setEditingNoteId(null);
+      setEditingBase(null);
+    }
   };
 
   const handlePromoteNoteToKb = useCallback(
@@ -555,6 +716,9 @@ export function NotebookStudioPanel({
 
   const activeMindMapNode = mindMapMode === 'outline' ? outlineMapRoot : aiMindMapRoot;
 
+  // Keep an in-progress draft visible if another tab deleted its original.
+  const displayedNotes = editingBase && editingNoteId === editingBase.id &&
+    !notes.some(n => n.id === editingNoteId) ? [editingBase, ...notes] : notes;
   return (
     <aside
       className={`${styles.studioColumn} ${className ?? ''}`}
@@ -601,6 +765,31 @@ export function NotebookStudioPanel({
       {/* TAB 1: STUDIO (Grounded Mind Map + 4 Study Tools, Zero Audio) */}
       {activeTab === 'studio' ? (
         <div className={styles.studioBody} data-testid="studio-panel-body">
+          {studioStorageError ? (
+            <div
+              className={styles.storageAlertBanner}
+              role="alert"
+              data-testid="studio-storage-alert"
+            >
+              <span>{studioStorageError}</span>
+              <div className={styles.storageAlertActions}>
+                <button
+                  type="button"
+                  className={styles.tinyLinkBtn}
+                  onClick={onReloadStudio}
+                >
+                  重新读取
+                </button>
+                <button
+                  type="button"
+                  className={styles.tinyLinkBtn}
+                  onClick={onClearStudioStorageError}
+                >
+                  关闭提示
+                </button>
+              </div>
+            </div>
+          ) : null}
           {studioNotice ? (
             <div className={pageStyles.noticeSuccess} role="status" style={{ fontSize: '0.78rem', padding: '7px 9px' }}>
               {studioNotice}
@@ -654,6 +843,35 @@ export function NotebookStudioPanel({
               </div>
             ) : null}
 
+            {mindMapMode === 'ai' && latestAiMindMapArtifact?.unsavedToLocal ? (
+              <div
+                className={styles.unsavedArtifactBanner}
+                role="status"
+                data-testid={`artifact-unsaved-warning-${latestAiMindMapArtifact.id}`}
+              >
+                <span>任务已创建，但尚未保存到本机（刷新后记录将丢失）。</span>
+                <div className={styles.mindMapActionGroup}>
+                  {latestAiMindMapArtifact.taskId ? (
+                    <Link
+                      to={`/spaces/${space.id}/tasks/${latestAiMindMapArtifact.taskId}`}
+                      className={pageStyles.subtleActionBtn}
+                    >
+                      详情 →
+                    </Link>
+                  ) : null}
+                  <button
+                    type="button"
+                    className={pageStyles.btnSecondary}
+                    style={{ padding: '3px 8px', fontSize: '0.74rem' }}
+                    data-testid={`retry-save-artifact-${latestAiMindMapArtifact.id}`}
+                    onClick={() => void handleRetrySaveArtifact(latestAiMindMapArtifact)}
+                  >
+                    重试保存到本机
+                  </button>
+                </div>
+              </div>
+            ) : null}
+
             {mindMapMode === 'ai' &&
             latestAiMindMapArtifact &&
             !isTerminalStatus(latestAiMindMapArtifact.status) ? (
@@ -671,8 +889,8 @@ export function NotebookStudioPanel({
                 root={activeMindMapNode}
                 subtitle={mindMapMode === 'outline' ? '来自资料结构目录' : '来自 AI 资料归纳'}
                 onSelectSourceLink={onSelectMindMapSourceLink}
-                onSaveAsNote={(title, markdown) => {
-                  onCreateNote({
+                onSaveAsNote={async (title, markdown) => {
+                  if (!await onCreateNote({
                     title,
                     content: markdown,
                     sourceType: 'STUDIO',
@@ -682,7 +900,7 @@ export function NotebookStudioPanel({
                       mindMapMode === 'ai' && latestAiMindMapArtifact
                         ? toNoteCitations(latestAiMindMapArtifact.references)
                         : [],
-                  });
+                  })) return;
                   setStudioNotice(`已将「${title}」保存到右侧笔记。`);
                 }}
               />
@@ -770,24 +988,99 @@ export function NotebookStudioPanel({
                     </div>
                   </div>
 
-                  {artifact.status === 'SUCCEEDED' ? (
-                    <>
-                      <div className={styles.artifactBody}>
-                        <MarkdownContent content={artifact.summary} />
-                      </div>
-                      {artifact.references.length > 0 ? (
-                        <CitationSourceList
-                          references={artifact.references.slice(0, 4)}
-                          checkingRefId={checkingRefId}
-                          previewingRefId={previewingRefId}
-                          activePreviewRefId={readerPreview?.referenceId ?? null}
-                          onOpenReference={onOpenReference}
-                          onPreviewReference={onPreviewReference}
-                          testId={`studio-artifact-refs-${artifact.id}`}
-                        />
-                      ) : null}
-                    </>
-                  ) : artifact.status === 'FAILED' ? (
+                  {artifact.unsavedToLocal ? (
+                    <div
+                      className={styles.unsavedArtifactBanner}
+                      role="status"
+                      data-testid={`artifact-unsaved-warning-${artifact.id}`}
+                    >
+                      <span>任务已创建，但尚未保存到本机（刷新后记录将丢失）。</span>
+                      <button
+                        type="button"
+                        className={pageStyles.btnSecondary}
+                        style={{ padding: '3px 8px', fontSize: '0.74rem' }}
+                        data-testid={`retry-save-artifact-${artifact.id}`}
+                        onClick={() => void handleRetrySaveArtifact(artifact)}
+                      >
+                        重试保存到本机
+                      </button>
+                    </div>
+                  ) : null}
+
+                  {artifact.status === 'SUCCEEDED' ? (() => {
+                    const cleanedSummary = answerText(artifact.summary);
+                    const isInsufficientArtifact = artifact.statusDetail === 'INSUFFICIENT';
+                    const isRefsExpanded = Boolean(expandedArtifactRefs[artifact.id]);
+                    const visibleRefs =
+                      artifact.references.length > 4 && !isRefsExpanded
+                        ? artifact.references.slice(0, 4)
+                        : artifact.references;
+                    return (
+                      <>
+                        {isInsufficientArtifact && !cleanedSummary ? (
+                          <div
+                            className={pageStyles.noticeWarning}
+                            role="status"
+                            style={{ fontSize: '0.78rem' }}
+                            data-testid={`studio-artifact-insufficient-${artifact.id}`}
+                          >
+                            所选知识库里找不到足够依据，请确认目标资料已显示「可以提问」，或调整知识库范围后重试。
+                          </div>
+                        ) : (
+                          <div className={styles.artifactBody}>
+                            <MarkdownContent content={cleanedSummary} />
+                          </div>
+                        )}
+                        {artifact.references.length > 0 ? (
+                          <div style={{ display: 'grid', gap: 6 }}>
+                            <div
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                gap: 8,
+                              }}
+                            >
+                              <span
+                                className={pageStyles.hint}
+                                style={{ fontSize: '0.73rem', fontWeight: 600 }}
+                                data-testid={`studio-artifact-refs-count-${artifact.id}`}
+                              >
+                                参考来源（{artifact.references.length}）
+                              </span>
+                              {artifact.references.length > 4 ? (
+                                <button
+                                  type="button"
+                                  className={styles.tinyLinkBtn}
+                                  data-testid={`studio-artifact-toggle-refs-${artifact.id}`}
+                                  onClick={() =>
+                                    setExpandedArtifactRefs((prev) => ({
+                                      ...prev,
+                                      [artifact.id]: !prev[artifact.id],
+                                    }))
+                                  }
+                                >
+                                  {isRefsExpanded
+                                    ? '收起部分依据'
+                                    : `展开全部 ${artifact.references.length} 条依据`}
+                                </button>
+                              ) : null}
+                            </div>
+                            <CitationSourceList
+                              references={visibleRefs}
+                              checkingRefId={checkingRefId}
+                              previewingRefId={previewingRefId}
+                              activePreviewRefId={readerPreview?.referenceId ?? null}
+                              knowledgeBaseNames={kbNameMap}
+                              onOpenReference={onOpenReference}
+                              onPreviewReference={onPreviewReference}
+                              testId={`studio-artifact-refs-${artifact.id}`}
+                            />
+                          </div>
+                        ) : null}
+                      </>
+                    );
+                  })() : artifact.status === 'FAILED' ? (
                     <div className={pageStyles.noticeWarning} style={{ fontSize: '0.78rem' }}>
                       生成失败：{artifact.errorMessage ?? '服务处理异常，请稍后重试。'}
                     </div>
@@ -804,14 +1097,14 @@ export function NotebookStudioPanel({
                           <button
                             type="button"
                             className={pageStyles.subtleActionBtn}
-                            onClick={() => {
-                              onCreateNote({
+                            onClick={async () => {
+                              if (!await onCreateNote({
                                 title: `${artifact.title} · ${sessionTitle}`,
                                 content: artifact.summary,
                                 sourceType: 'STUDIO',
                                 sourceTaskId: artifact.taskId,
                                 citations: toNoteCitations(artifact.references),
-                              });
+                              })) return;
                               setStudioNotice(`已将「${artifact.title}」保存为笔记。`);
                             }}
                           >
@@ -838,7 +1131,7 @@ export function NotebookStudioPanel({
                     <button
                       type="button"
                       className={styles.tinyLinkBtn}
-                      onClick={() => onDeleteArtifact(artifact.id)}
+                      onClick={() => handleRemoveArtifact(artifact)}
                     >
                       移除
                     </button>
@@ -855,7 +1148,7 @@ export function NotebookStudioPanel({
         <div className={styles.studioBody} data-testid="studio-notes-panel">
           <div className={styles.studioCardHeader}>
             <span className={pageStyles.hint} style={{ fontSize: '0.76rem' }}>
-              对话回答与 Studio 结果均可一键沉淀为笔记
+              笔记暂存于当前浏览器本地（按账号与会话隔离）；如需跨设备或长期保存，请点击「存入资料库」
             </span>
             <button
               type="button"
@@ -870,6 +1163,32 @@ export function NotebookStudioPanel({
               <span>新建笔记</span>
             </button>
           </div>
+
+          {noteConflictError || noteStorageError ? (
+            <div
+              className={styles.storageAlertBanner}
+              role="alert"
+              data-testid="notes-storage-alert"
+            >
+              <span>{noteConflictError || noteStorageError}</span>
+              <div className={styles.storageAlertActions}>
+                <button
+                  type="button"
+                  className={styles.tinyLinkBtn}
+                  onClick={onReloadNotes}
+                >
+                  刷新最新笔记
+                </button>
+                <button
+                  type="button"
+                  className={styles.tinyLinkBtn}
+                  onClick={onClearNoteStorageError}
+                >
+                  关闭提示
+                </button>
+              </div>
+            </div>
+          ) : null}
 
           {noteActionNotice ? (
             <div
@@ -925,7 +1244,7 @@ export function NotebookStudioPanel({
             </form>
           ) : null}
 
-          {notes.length === 0 ? (
+          {displayedNotes.length === 0 ? (
             <div className={styles.studioCard}>
               <p className={pageStyles.hint} style={{ margin: 0, fontSize: '0.8rem' }}>
                 还没有笔记。点击对话回答下方的「保存为笔记」，或点击上方「新建笔记」开始整理。
@@ -933,7 +1252,7 @@ export function NotebookStudioPanel({
             </div>
           ) : (
             <div style={{ display: 'grid', gap: 9 }} data-testid="notebook-notes-list">
-              {notes.map((note) => {
+              {displayedNotes.map((note) => {
                 const isEditing = editingNoteId === note.id;
                 const isPromoting = canPromote && promotingNoteId === note.id;
                 const sourceBadge =
@@ -973,7 +1292,11 @@ export function NotebookStudioPanel({
                           <button
                             type="button"
                             className={pageStyles.btnGhost}
-                            onClick={() => setEditingNoteId(null)}
+                            onClick={() => {
+                              setEditingNoteId(null);
+                              setEditingBase(null);
+                              onClearNoteStorageError();
+                            }}
                           >
                             取消
                           </button>
@@ -995,11 +1318,15 @@ export function NotebookStudioPanel({
 
                         {note.citations.length > 0 ? (
                           <div className={styles.noteCitationsRow}>
-                            {note.citations.slice(0, 4).map((c) => (
-                              <span key={c.id} className={styles.noteCitationChip} title={c.locatorHint ?? c.displayLabel}>
-                                {c.displayLabel}
-                              </span>
-                            ))}
+                            {note.citations.slice(0, 4).map((c) => {
+                              const cleanHint = formatNoteCitationHint(c.locatorHint);
+                              const chipText = cleanHint ? `${c.displayLabel} · ${cleanHint}` : c.displayLabel;
+                              return (
+                                <span key={c.id} className={styles.noteCitationChip} title={chipText}>
+                                  {chipText}
+                                </span>
+                              );
+                            })}
                           </div>
                         ) : null}
 
@@ -1009,6 +1336,9 @@ export function NotebookStudioPanel({
                               type="button"
                               className={pageStyles.subtleActionBtn}
                               onClick={() => {
+                                setNoteActionNotice(null);
+                                onClearNoteStorageError();
+                                setEditingBase(note);
                                 setEditingNoteId(note.id);
                                 setEditNoteTitle(note.title);
                                 setEditNoteContent(note.content);
@@ -1055,7 +1385,7 @@ export function NotebookStudioPanel({
                             type="button"
                             className={styles.tinyLinkBtn}
                             data-testid={`delete-note-${note.id}`}
-                            onClick={() => onDeleteNote(note.id)}
+                            onClick={() => void handleDeleteNoteAction(note)}
                           >
                             删除
                           </button>
@@ -1130,72 +1460,104 @@ export function NotebookStudioPanel({
               </div>
 
               {readerPreview.relativePath?.toLowerCase().endsWith('.pdf') ? (
-                <form
-                  className={pageStyles.inlineInputRow}
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    const p = Number.parseInt(readerPdfPage, 10);
-                    if (!Number.isFinite(p) || p <= 0) return;
-                    onReadReaderPassage(
-                      {
-                        mode: 'range',
-                        path: readerPreview.relativePath ?? null,
-                        revisionId: readerPreview.revisionId ?? null,
-                        pageStart: p,
-                        pageEnd: p,
-                        maxChars: 6000,
-                      },
-                      `第 ${p} 页`
-                    );
-                  }}
-                >
-                  <label htmlFor="studio-reader-pdf-page" className={pageStyles.hint} style={{ fontSize: '0.75rem' }}>
-                    跳至 PDF 第
-                  </label>
-                  <input
-                    id="studio-reader-pdf-page"
-                    type="number"
-                    min={1}
-                    className={pageStyles.input}
-                    style={{ maxWidth: 68, padding: '3px 6px', fontSize: '0.78rem' }}
-                    value={readerPdfPage}
-                    onChange={(e) => setReaderPdfPage(e.target.value)}
-                  />
-                  <button
-                    type="submit"
-                    className={pageStyles.btnSecondary}
-                    style={{ padding: '3px 8px', fontSize: '0.75rem' }}
-                    disabled={readerPreview.loading}
-                  >
-                    查看
-                  </button>
-                  {Number.isFinite(readerCitedPage) &&
-                  readerCitedPage > 0 &&
-                  readerCitedPage !== readerCurrentPage ? (
-                    <button
-                      type="button"
-                      className={pageStyles.btnGhost}
-                      style={{ padding: '3px 6px', fontSize: '0.73rem' }}
-                      disabled={readerPreview.loading}
-                      onClick={() => {
-                        setReaderPdfPage(String(readerCitedPage));
-                        onReadReaderPassage(
-                          {
-                            mode: 'range',
-                            path: readerPreview.relativePath ?? null,
-                            revisionId: readerPreview.revisionId ?? null,
-                            pageStart: readerCitedPage,
-                            pageEnd: readerCitedPage,
-                            maxChars: 6000,
-                          },
-                          `第 ${readerCitedPage} 页`
+                <div style={{ display: 'grid', gap: 6 }}>
+                  <form
+                    className={pageStyles.inlineInputRow}
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const p = Number.parseInt(readerPdfPage, 10);
+                      if (!Number.isFinite(p) || p <= 0) {
+                        setReaderPdfPageError('请输入大于等于 1 的有效页码。');
+                        return;
+                      }
+                      if (readerPdfTotalPages !== null && p > readerPdfTotalPages) {
+                        setReaderPdfPageError(
+                          `页码超出范围：该文档共 ${readerPdfTotalPages} 页，请输入 1–${readerPdfTotalPages} 之间的页码。`
                         );
+                        return;
+                      }
+                      setReaderPdfPageError(null);
+                      onReadReaderPassage(
+                        {
+                          mode: 'range',
+                          path: readerPreview.relativePath ?? null,
+                          revisionId: readerPreview.revisionId ?? null,
+                          pageStart: p,
+                          pageEnd: p,
+                          maxChars: 6000,
+                        },
+                        `第 ${p} 页`
+                      );
+                    }}
+                  >
+                    <label htmlFor="studio-reader-pdf-page" className={pageStyles.hint} style={{ fontSize: '0.75rem' }}>
+                      跳至 PDF 第
+                    </label>
+                    <input
+                      id="studio-reader-pdf-page"
+                      type="number"
+                      min={1}
+                      max={readerPdfTotalPages ?? undefined}
+                      className={pageStyles.input}
+                      style={{ maxWidth: 68, padding: '3px 6px', fontSize: '0.78rem' }}
+                      value={readerPdfPage}
+                      onChange={(e) => {
+                        setReaderPdfPage(e.target.value);
+                        setReaderPdfPageError(null);
                       }}
+                    />
+                    {readerPdfTotalPages ? (
+                      <span className={pageStyles.hint} style={{ fontSize: '0.74rem' }}>
+                        / 共 {readerPdfTotalPages} 页
+                      </span>
+                    ) : null}
+                    <button
+                      type="submit"
+                      className={pageStyles.btnSecondary}
+                      style={{ padding: '3px 8px', fontSize: '0.75rem' }}
+                      disabled={readerPreview.loading}
                     >
-                      回到引用页（第 {readerCitedPage} 页）
+                      查看
                     </button>
+                    {Number.isFinite(readerCitedPage) &&
+                    readerCitedPage > 0 &&
+                    readerCitedPage !== readerCurrentPage ? (
+                      <button
+                        type="button"
+                        className={pageStyles.btnGhost}
+                        style={{ padding: '3px 6px', fontSize: '0.73rem' }}
+                        disabled={readerPreview.loading}
+                        onClick={() => {
+                          setReaderPdfPage(String(readerCitedPage));
+                          setReaderPdfPageError(null);
+                          onReadReaderPassage(
+                            {
+                              mode: 'range',
+                              path: readerPreview.relativePath ?? null,
+                              revisionId: readerPreview.revisionId ?? null,
+                              pageStart: readerCitedPage,
+                              pageEnd: readerCitedPage,
+                              maxChars: 6000,
+                            },
+                            `第 ${readerCitedPage} 页`
+                          );
+                        }}
+                      >
+                        回到引用页（第 {readerCitedPage} 页）
+                      </button>
+                    ) : null}
+                  </form>
+                  {readerPdfPageError ? (
+                    <div
+                      className={pageStyles.noticeWarning}
+                      role="alert"
+                      style={{ fontSize: '0.75rem', padding: '5px 8px' }}
+                      data-testid="studio-reader-pdf-page-error"
+                    >
+                      {readerPdfPageError}
+                    </div>
                   ) : null}
-                </form>
+                </div>
               ) : null}
 
               {readerPreview.loading ? (

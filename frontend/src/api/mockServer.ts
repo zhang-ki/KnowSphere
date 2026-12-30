@@ -5,6 +5,7 @@ import paginationFixtures from '../../../contracts/platform/fixtures/pagination-
 import sessionTaskFixtures from '../../../contracts/platform/fixtures/b05-b06-sessions-tasks.json';
 import sseFixtures from '../../../contracts/platform/fixtures/sse-task-events.json';
 import { parseEventSeq } from './taskEvents';
+import { validateResourceDisplayName } from '../utils/resourceName';
 import {
   ALLOWED_UPLOAD_EXTENSIONS as SHARED_ALLOWED_UPLOAD_EXTENSIONS,
   MAX_UPLOAD_SIZE_BYTES as SHARED_MAX_UPLOAD_SIZE_BYTES,
@@ -2096,9 +2097,10 @@ export class MockPlatformStore {
         [{ field: 'type', reason: 'INVALID_ENUM', code: 'INVALID_REGISTER_TYPE', message: '必须是 WEB_PAGE 或 GIT_REPOSITORY' }]
       );
     }
-    if (displayName.length < 1 || displayName.length > 200) {
-      return makeError(400, 'INVALID_ARGUMENT', '资源名称长度必须在 1 到 200 之间', this.nextRequestId(), [
-        { field: 'displayName', reason: 'INVALID_LENGTH', code: 'DISPLAY_NAME_INVALID', message: '请输入 1-200 字资源名称' },
+    const displayNameErr = validateResourceDisplayName(displayName, { required: true });
+    if (displayNameErr) {
+      return makeError(400, 'INVALID_ARGUMENT', displayNameErr, this.nextRequestId(), [
+        { field: 'displayName', reason: 'INVALID_FORMAT', code: 'INVALID_DISPLAY_NAME', message: displayNameErr },
       ]);
     }
 
@@ -2684,8 +2686,11 @@ export class MockPlatformStore {
 
     if (patch.displayName !== undefined) {
       const trimmed = typeof patch.displayName === 'string' ? patch.displayName.trim() : '';
-      if (trimmed.length < 1 || trimmed.length > 200) {
-        return makeError(400, 'INVALID_ARGUMENT', '资源名称长度必须在 1 到 200 之间', this.nextRequestId());
+      const displayNameErr = validateResourceDisplayName(trimmed, { required: true });
+      if (displayNameErr) {
+        return makeError(400, 'INVALID_ARGUMENT', displayNameErr, this.nextRequestId(), [
+          { field: 'displayName', reason: 'INVALID_FORMAT', code: 'INVALID_DISPLAY_NAME', message: displayNameErr },
+        ]);
       }
       res.displayName = trimmed;
     }
@@ -4004,11 +4009,24 @@ export class MockPlatformStore {
     }
     const log = this.taskEvents.get(taskId) ?? [];
     const afterParam = url.searchParams.get('afterSeq');
+    const lastEventIdHeader = req.headers.get('Last-Event-ID');
+    if (lastEventIdHeader && lastEventIdHeader.trim().length > 128) {
+      return jsonResponse(
+        400,
+        makeError(400, 'INVALID_ARGUMENT', 'Last-Event-ID 长度不能超过 128 个字符', this.nextRequestId()).body
+      );
+    }
     let after: number | null = null;
-    if (afterParam !== null && /^\d+$/.test(afterParam)) {
+    if (afterParam !== null) {
+      if (!/^\d+$/.test(afterParam)) {
+        return jsonResponse(
+          400,
+          makeError(400, 'INVALID_ARGUMENT', 'afterSeq 必须为大于或等于 0 的整数', this.nextRequestId()).body
+        );
+      }
       after = Number(afterParam);
     } else {
-      after = parseEventSeq(req.headers.get('Last-Event-ID'));
+      after = parseEventSeq(lastEventIdHeader);
     }
     const replayable = after !== null && (after === 0 || log.some((e) => e.seq === after));
 

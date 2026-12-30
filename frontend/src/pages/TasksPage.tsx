@@ -354,10 +354,31 @@ export function TasksPage(): React.ReactElement {
               onRetry={() => setListReloadTick((t) => t + 1)}
             />
           ) : effectiveList.data && effectiveList.data.items.length === 0 ? (
-            <EmptyState
-              title="还没有提问记录"
-              description="在右侧选择知识库并输入问题，即可获取带原文出处的回答。"
-            />
+            statusFilter !== 'ALL' || operationFilter !== 'ALL' ? (
+              <EmptyState
+                title="没有符合当前筛选条件的提问记录"
+                description="请尝试调整提问方式或状态筛选，或点击下方按钮清除筛选。"
+                action={
+                  <button
+                    type="button"
+                    className={styles.btnSecondary}
+                    data-testid="clear-task-filters-btn"
+                    onClick={() => {
+                      setOperationFilter('ALL');
+                      setStatusFilter('ALL');
+                      setPage(1);
+                    }}
+                  >
+                    清除筛选
+                  </button>
+                }
+              />
+            ) : (
+              <EmptyState
+                title="还没有提问记录"
+                description="在右侧选择知识库并输入问题，即可获取带原文出处的回答。"
+              />
+            )
           ) : effectiveList.data ? (
             <>
               <div className={styles.listStack}>

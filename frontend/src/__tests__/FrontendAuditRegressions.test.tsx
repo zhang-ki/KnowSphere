@@ -203,9 +203,17 @@ describe('Frontend Audit Regressions (P1/P2 findings + TC-37/TC-38/TC-40)', () =
       const last = kbs[100]!;
       const base = createManyKbFetch(store, kbs);
       const pages: number[] = [];
+      let refreshes = 0;
       const customFetch: typeof fetch = async (input, init) => {
         const req = input instanceof Request ? input : new Request(input, init);
         const url = new URL(req.url);
+        if (url.pathname === '/api/v1/resources/res-2-0') {
+          refreshes++;
+          return Response.json({
+            id: 'res-2-0', knowledgeBaseId: last.id, type: 'FILE', status: 'STORED',
+            displayName: 'Hidden document refreshed', agentSyncStatus: 'SYNCED',
+          });
+        }
         if (url.pathname !== `/api/v1/knowledge-bases/${last.id}/resources`) return base(req);
         const page = Number(url.searchParams.get('page'));
         pages.push(page);
@@ -232,7 +240,9 @@ describe('Frontend Audit Regressions (P1/P2 findings + TC-37/TC-38/TC-40)', () =
       await user.type(panel.getByLabelText('筛选来源'), 'Hidden');
       expect(await panel.findByText('Hidden document')).toBeVisible();
       expect(pages).toEqual([1, 2]);
-      await waitFor(() => expect(pages).toEqual([1, 2, 1, 2]), { timeout: 5000 });
+      expect(await panel.findByText('Hidden document refreshed', {}, { timeout: 5000 })).toBeVisible();
+      expect(refreshes).toBe(1);
+      expect(pages).toEqual([1, 2]);
       expect(panel.getAllByTestId(/^source-kb-item-/)).toHaveLength(1);
     }, 12000);
 

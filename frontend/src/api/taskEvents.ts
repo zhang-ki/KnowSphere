@@ -263,13 +263,11 @@ export function applyTaskFrame(state: TaskViewState, frame: TaskSseEventFrame): 
 
   if (isSnapshot) {
     const snapshotSeq = Math.max(seq ?? 0, parseEventSeq(data.latestEventId as string | null) ?? 0);
-    if (snapshotSeq < state.lastEventSeq) {
-      return state;
-    }
     const status = data.status as TaskStatus;
     if (STATUS_RANK[status] === undefined || STATUS_RANK[status] < STATUS_RANK[state.status]) {
       return state;
     }
+    // Authoritative server reset snapshot replaces stale/out-of-range client cursors on non-terminal tasks.
     next = {
       ...next,
       status,
@@ -316,10 +314,10 @@ export function applyTaskFrame(state: TaskViewState, frame: TaskSseEventFrame): 
       const latestId = typeof data.latestEventId === 'string' ? data.latestEventId : null;
       const latestSeq = parseEventSeq(latestId);
       if (latestSeq !== null && latestSeq >= seq && latestId) {
-        next.lastEventSeq = Math.max(next.lastEventSeq, latestSeq);
+        next.lastEventSeq = latestSeq;
         next.lastEventId = latestId;
       } else {
-        next.lastEventSeq = Math.max(next.lastEventSeq, seq);
+        next.lastEventSeq = seq;
         next.lastEventId = frame.id;
       }
     } else {

@@ -2,10 +2,21 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
+import { InvestigationTracePanel } from '../components/InvestigationTracePanel';
 import { AppRoutes } from '../App';
 import { type MockPersonaId, MockPlatformStore } from '../api/mockServer';
 import type { Task, ToolTraceItem } from '../api/types';
 import { AppProvider } from '../context/AppContext';
+
+it('显示可核验的引用排名并略过未关联的候选', () => {
+  const hit = { referenceId: 'r1', rank: 2, neighbor: true, channels: { dense: 24 }, rerankScore: 0.85 };
+  render(<InvestigationTracePanel
+    references={[{ id: 'r1', displayLabel: 'Guide' } as import('../api/types').ResultReferenceItem]}
+    toolTraces={[{ toolName: 'dense', retrievalCandidates: [hit, { ...hit, rank: 9, referenceId: 'orphan' }] }]}
+  />);
+  expect(screen.getByText(/Guide · 邻近片段，锚点 #2 · dense #24 · 精排分数 0.850000/)).toBeInTheDocument();
+  expect(screen.queryByText(/锚点 #9/)).toBeNull();
+});
 
 const SPACE_TEAM_ID = '33333333-3333-4333-8333-333333333302';
 const KB_RESEARCH_ID = '55555555-5555-4555-8555-555555555501';

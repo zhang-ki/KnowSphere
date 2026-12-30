@@ -1,4 +1,5 @@
 import type { ResultReferenceItem, TaskResultStatusDetail, TaskStatus } from '../api/types';
+import { isInternalStagingPath } from './citations';
 
 export type NotebookNoteSourceType = 'ANSWER' | 'STUDIO' | 'MANUAL';
 
@@ -34,6 +35,8 @@ export interface StudioArtifact {
   kind: StudioArtifactKind;
   title: string;
   taskId: string;
+  idempotencyKey?: string;
+  unsavedToLocal?: boolean;
   operation: 'QNA' | 'INVESTIGATION';
   knowledgeBaseIds: string[];
   status: TaskStatus;
@@ -46,14 +49,13 @@ export interface StudioArtifact {
   updatedAt: string;
 }
 
-const notesMemory = new Map<string, NotebookNote[]>();
-const studioMemory = new Map<string, StudioArtifact[]>();
-
 export function buildNotebookNotesKey(storageIdentity: string, spaceId: string, sessionId: string): string {
+  if (!storageIdentity) return '';
   return `ks:notebook-notes:${storageIdentity}:${spaceId}:${sessionId}`;
 }
 
 export function buildStudioArtifactsKey(storageIdentity: string, spaceId: string, sessionId: string): string {
+  if (!storageIdentity) return '';
   return `ks:notebook-studio:${storageIdentity}:${spaceId}:${sessionId}`;
 }
 
@@ -96,62 +98,54 @@ function isStudioArtifact(value: unknown): value is StudioArtifact {
   );
 }
 
-export function readNotebookNotes(storageKey: string): NotebookNote[] {
-  const cached = notesMemory.get(storageKey);
-  if (cached) {
-    return cached;
-  }
-  try {
-    const raw = window.localStorage.getItem(storageKey);
-    if (!raw) {
-      return [];
-    }
-    const parsed: unknown = JSON.parse(raw);
-    if (Array.isArray(parsed)) {
-      return parsed.filter(isNotebookNote);
-    }
-  } catch {
-    return [];
-  }
-  return [];
+function readCollection<T>(key: string, valid: (item: unknown) => item is T): T[] {
+  const data = window.localStorage.getItem(key);
+  if (data === null) return [];
+  const parsed: unknown = JSON.parse(data);
+  if (!Array.isArray(parsed) || !parsed.every(valid)) throw new Error('无法读取本机数据');
+  return parsed;
 }
 
-export function writeNotebookNotes(storageKey: string, notes: NotebookNote[]): void {
-  try {
-    window.localStorage.setItem(storageKey, JSON.stringify(notes));
-    notesMemory.delete(storageKey);
-  } catch {
-    notesMemory.set(storageKey, notes);
-  }
+export function readNotebookNotes(key: string) {
+  return readCollection(key, isNotebookNote);
 }
 
-export function readStudioArtifacts(storageKey: string): StudioArtifact[] {
-  const cached = studioMemory.get(storageKey);
-  if (cached) {
-    return cached;
-  }
-  try {
-    const raw = window.localStorage.getItem(storageKey);
-    if (!raw) {
-      return [];
-    }
-    const parsed: unknown = JSON.parse(raw);
-    if (Array.isArray(parsed)) {
-      return parsed.filter(isStudioArtifact);
-    }
-  } catch {
-    return [];
-  }
-  return [];
+export function readStudioArtifacts(key: string) {
+  return readCollection(key, isStudioArtifact);
 }
 
-export function writeStudioArtifacts(storageKey: string, artifacts: StudioArtifact[]): void {
-  try {
-    window.localStorage.setItem(storageKey, JSON.stringify(artifacts));
-    studioMemory.delete(storageKey);
-  } catch {
-    studioMemory.set(storageKey, artifacts);
+export class StaleCollectionMutation extends Error {}
+
+// Always re-read inside the cross-tab lock. A failed or stale write never replaces the last good value.
+export async function mutateCollection<T>(
+  key: string,
+  read: (key: string) => T[],
+  change: (items: T[]) => T[],
+  options?: { shouldCommit?: () => boolean }
+): Promise<T[]> {
+  if (!key || (options?.shouldCommit && !options.shouldCommit())) {
+    throw new StaleCollectionMutation();
   }
+  const commit = () => {
+    if (options?.shouldCommit && !options.shouldCommit()) {
+      throw new StaleCollectionMutation();
+    }
+    const next = change(read(key));
+    if (options?.shouldCommit && !options.shouldCommit()) {
+      throw new StaleCollectionMutation();
+    }
+    window.localStorage.setItem(key, JSON.stringify(next));
+    return next;
+  };
+  return navigator.locks ? navigator.locks.request(key, commit) : commit();
+}
+
+export class NoteConflict extends Error {}
+
+export function replaceNote(items: NotebookNote[], expected: NotebookNote, next?: NotebookNote) {
+  const current = items.find(n => n.id === expected.id);
+  if (!current || JSON.stringify(current) !== JSON.stringify(expected)) throw new NoteConflict();
+  return next ? items.map(n => n.id === expected.id ? next : n) : items.filter(n => n.id !== expected.id);
 }
 
 export function toNoteCitations(references: readonly ResultReferenceItem[]): NotebookNoteCitation[] {
@@ -173,12 +167,28 @@ export function buildNoteMarkdownExport(note: NotebookNote): string {
   if (note.citations.length > 0) {
     lines.push('', '## 参考来源', '');
     for (const cite of note.citations) {
-      const hint = cite.locatorHint ? `（${cite.locatorHint}）` : '';
+      const cleanedHint = formatNoteCitationHint(cite.locatorHint);
+      const hint = cleanedHint ? `（${cleanedHint}）` : '';
       lines.push(`- ${cite.displayLabel}${hint}`);
     }
   }
   lines.push('');
   return lines.join('\n');
+}
+
+export function formatNoteCitationHint(locatorHint?: string | null): string | null {
+  const raw = (locatorHint ?? '').trim();
+  if (!raw) return null;
+  const pageMatch = raw.match(/^(.*?)(?:#|\s+)?(?:page=|p\.?\s*)(\d+)$/i);
+  if (pageMatch && isInternalStagingPath(pageMatch[1])) {
+    return `第 ${pageMatch[2]} 页`;
+  }
+  const lineMatch = raw.match(/^(.*?)#L(\d+)(?:-L?(\d+))?$/i);
+  if (lineMatch && isInternalStagingPath(lineMatch[1])) {
+    const end = lineMatch[3] && lineMatch[3] !== lineMatch[2] ? `–${lineMatch[3]}` : '';
+    return `第 ${lineMatch[2]}${end} 行`;
+  }
+  return isInternalStagingPath(raw) ? null : raw;
 }
 
 export function sanitizeNoteFileName(title: string): string {

@@ -14,6 +14,7 @@ import {
   MAX_TASK_KNOWLEDGE_BASES,
   pickDefaultKbIds,
 } from '../utils/kbScope';
+import { validateResourceDisplayName } from '../utils/resourceName';
 import { ALLOWED_UPLOAD_EXTENSIONS, MAX_UPLOAD_SIZE_BYTES } from '../utils/uploadConstants';
 import { ActionMenu, type ActionMenuItem } from './ActionMenu';
 import {
@@ -42,6 +43,8 @@ export interface NotebookSourcesPanelProps {
   onRequestLoadKbResources: (kbId: string, force?: boolean) => void;
   onInspectResource: (resource: Resource, kb: KnowledgeBase) => void;
   onSourcesMutated: (options?: { ensureCheckedKbId?: string; reloadKbId?: string }) => void;
+  pollPausedError?: PlatformApiError | null;
+  onRetryResourcePoll?: () => void;
   className?: string;
 }
 
@@ -96,6 +99,8 @@ export function NotebookSourcesPanel({
   onRequestLoadKbResources,
   onInspectResource,
   onSourcesMutated,
+  pollPausedError,
+  onRetryResourcePoll,
   className,
 }: NotebookSourcesPanelProps): React.ReactElement {
   const { api } = useAppContext();
@@ -249,14 +254,29 @@ export function NotebookSourcesPanel({
           setAddValidation('文件大小超过 100 MB 上限，请拆分后再上传。');
           return;
         }
+        const nameErr = validateResourceDisplayName(fileDisplayName, { required: false });
+        if (nameErr) {
+          setAddValidation(nameErr);
+          return;
+        }
       } else if (addTab === 'web') {
         if (!/^https?:\/\//i.test(webUrl.trim())) {
           setAddValidation('请输入以 http:// 或 https:// 开头的网页地址。');
           return;
         }
+        const nameErr = validateResourceDisplayName(webDisplayName, { required: false });
+        if (nameErr) {
+          setAddValidation(nameErr);
+          return;
+        }
       } else if (addTab === 'git') {
         if (!/^https:\/\//i.test(repoUrl.trim())) {
           setAddValidation('请输入公开 Git 仓库的 HTTPS 地址。');
+          return;
+        }
+        const nameErr = validateResourceDisplayName(repoDisplayName, { required: false });
+        if (nameErr) {
+          setAddValidation(nameErr);
           return;
         }
       }
@@ -523,6 +543,26 @@ export function NotebookSourcesPanel({
         ) : null}
 
         {panelError ? <ErrorAlert error={panelError} /> : null}
+        {pollPausedError ? (
+          <div
+            className={styles.unsavedArtifactBanner}
+            role="alert"
+            data-testid="sources-poll-paused-alert"
+          >
+            <span>索引状态刷新连续失败，已暂停自动轮询。</span>
+            {onRetryResourcePoll ? (
+              <button
+                type="button"
+                className={pageStyles.btnSecondary}
+                style={{ padding: '3px 8px', fontSize: '0.74rem' }}
+                data-testid="retry-resource-poll-btn"
+                onClick={onRetryResourcePoll}
+              >
+                重试同步状态
+              </button>
+            ) : null}
+          </div>
+        ) : null}
         {pendingSearch.length > 0 && <p role="status">正在筛选资料…</p>}
         {incomplete.map((kb) => (
           <p key={kb.id} role="status">
@@ -967,11 +1007,17 @@ export function NotebookSourcesPanel({
                   id="notebook-add-repo-name"
                   type="text"
                   className={pageStyles.input}
-                  placeholder="例如：核心后端仓库"
+                  placeholder="例如：octocat/Hello-World 或 核心后端仓库"
                   value={repoDisplayName}
                   disabled={submittingAdd}
-                  onChange={(e) => setRepoDisplayName(e.target.value)}
+                  onChange={(e) => {
+                    setRepoDisplayName(e.target.value);
+                    setAddValidation(null);
+                  }}
                 />
+                <p className={pageStyles.hint}>
+                  支持普通名称或安全的 owner/repo 格式，不能包含反斜杠、盘符或多级路径。
+                </p>
               </div>
               <div className={pageStyles.inlineInputRow}>
                 <select

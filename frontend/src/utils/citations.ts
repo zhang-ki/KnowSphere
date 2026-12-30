@@ -16,10 +16,52 @@ export function answerText(summary: string): string {
   return summary.trim() === 'No grounded claims found for the query.' ? '' : summary;
 }
 
+const INTERNAL_STAGING_FILENAMES = new Set([
+  'document.pdf',
+  'document.md',
+  'document.markdown',
+  'document.docx',
+  'document.txt',
+  'document.html',
+  'document.htm',
+  'web-page.html',
+]);
+
 function basename(path: string): string {
   const normalized = path.replace(/\\/g, '/').trim();
   const parts = normalized.split('/').filter(Boolean);
   return parts.length > 0 ? parts[parts.length - 1]! : normalized;
+}
+
+/**
+ * Return true when `path` is a bare single-file staging name generated internally by KnowledgeWeaver
+ * (e.g. `document.pdf`, `document.md`, `web-page.html`), NOT a repository path like `docs/document.pdf`.
+ */
+export function isInternalStagingPath(path: string | null | undefined): boolean {
+  if (!path) {
+    return false;
+  }
+  const normalized = path.replace(/\\/g, '/').trim();
+  if (!normalized || normalized.includes('/')) {
+    return false;
+  }
+  return INTERNAL_STAGING_FILENAMES.has(normalized.toLowerCase());
+}
+
+/**
+ * Format a file path for user-facing display, replacing KW internal staging placeholders with
+ * the user-recognizable resource display name while keeping real repository paths intact.
+ */
+export function formatReadableFilePath(
+  path: string | null | undefined,
+  fallbackName: string
+): string {
+  const fallback = fallbackName.trim() || '来源文档';
+  const normalized = (path ?? '').trim();
+  if (!normalized || normalized.toLowerCase() === 'source' || isInternalStagingPath(normalized)) {
+    return fallback;
+  }
+  return normalized;
 }
 
 export function extractEvidenceIdFromOpaqueRef(opaqueRef?: string | null): string | null {
@@ -75,7 +117,7 @@ export function parseCitationLocation(ref: ResultReferenceItem): ParsedCitationL
 
   const labelFallback = ref.displayLabel.trim() || '来源文档';
   const locatorName = filePath && filePath.toLowerCase() !== 'source' ? basename(filePath) : null;
-  const fileName = locatorName && filePath !== 'document.md' && locatorName !== 'web-page.html' ? locatorName : labelFallback;
+  const fileName = locatorName && !isInternalStagingPath(filePath) ? locatorName : labelFallback;
 
   let locationLabel: string | null = null;
   if (page !== null) {

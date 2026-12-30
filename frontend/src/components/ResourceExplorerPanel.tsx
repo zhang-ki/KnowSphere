@@ -13,6 +13,7 @@ import type {
   SourceRevisionItem,
 } from '../api/types';
 import pageStyles from '../pages/Pages.module.css';
+import { formatReadableFilePath } from '../utils/citations';
 import { formatFriendlyTime, shortSha } from '../utils/format';
 import styles from './SourceEvolutionPanel.module.css';
 import { EmptyState, ErrorAlert, LoadingSkeleton } from './StatusFeedback';
@@ -21,6 +22,7 @@ type ExplorerTab = 'outline' | 'context' | 'grep' | 'call-graph';
 
 export interface ResourceExplorerPanelProps {
   resourceId: string;
+  resourceDisplayName?: string;
   revisions: SourceRevisionItem[];
   initialRevisionId?: string | null;
   getOutline: (
@@ -47,6 +49,7 @@ function formatRevisionChoice(rev: SourceRevisionItem): string {
 
 export function ResourceExplorerPanel({
   resourceId,
+  resourceDisplayName,
   revisions,
   initialRevisionId,
   getOutline,
@@ -436,7 +439,11 @@ export function ResourceExplorerPanel({
                   <article key={doc.documentId} className={styles.layerCard}>
                     <div className={styles.layerHeader}>
                       <h3 className={styles.layerTitle}>
-                        <code className={pageStyles.mono}>{doc.relativePath}</code>
+                        <code className={pageStyles.mono}>
+                          {resourceDisplayName
+                            ? formatReadableFilePath(doc.relativePath, resourceDisplayName)
+                            : doc.relativePath}
+                        </code>
                       </h3>
                       <span className={pageStyles.hint}>
                         {doc.sourceKind}
@@ -640,7 +647,11 @@ export function ResourceExplorerPanel({
             <div className={styles.section} data-testid="explorer-context-result">
               <p className={pageStyles.hint}>
                 模式：<code>{ctxData.mode}</code> · 文件：
-                <code className={pageStyles.mono}>{ctxData.relativePath}</code>
+                <code className={pageStyles.mono}>
+                  {resourceDisplayName
+                    ? formatReadableFilePath(ctxData.relativePath, resourceDisplayName)
+                    : ctxData.relativePath}
+                </code>
                 {ctxData.truncated ? ' ·（已按字符预算截断）' : ''}
               </p>
               {ctxData.passages.length === 0 ? (
@@ -649,7 +660,11 @@ export function ResourceExplorerPanel({
                 ctxData.passages.map((p, idx) => (
                   <article key={`${p.evidenceId ?? idx}`} className={styles.layerCard}>
                     <div className={styles.layerHeader}>
-                      <code className={pageStyles.mono}>{p.relativePath}</code>
+                      <code className={pageStyles.mono}>
+                        {resourceDisplayName
+                          ? formatReadableFilePath(p.relativePath, resourceDisplayName)
+                          : p.relativePath}
+                      </code>
                       <span className={pageStyles.hint}>
                         {p.evidenceId ? `evidence: ${p.evidenceId}` : 'range excerpt'}
                       </span>
@@ -738,43 +753,59 @@ export function ResourceExplorerPanel({
                   共命中 {grepData.totalMatches} 处{grepData.truncated ? '（已截断）' : ''}。
                 </p>
                 <div className={pageStyles.tableWrap}>
-                  <table className={pageStyles.table}>
+                  <table
+                    className={`${pageStyles.table} ${styles.grepTable}`}
+                    data-testid="explorer-grep-table"
+                  >
+                    <colgroup>
+                      <col className={styles.grepLocationCol} />
+                      <col className={styles.grepSnippetCol} />
+                      <col className={styles.grepActionCol} />
+                    </colgroup>
                     <thead>
                       <tr>
-                        <th scope="col">文件与行号</th>
-                        <th scope="col">命中代码 / 文本</th>
-                        <th scope="col">操作</th>
+                        <th scope="col" className={styles.grepLocationCol}>文件与行号</th>
+                        <th scope="col" className={styles.grepSnippetCol}>命中代码 / 文本</th>
+                        <th scope="col" className={styles.grepActionCol}>操作</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {grepData.matches.map((m, idx) => (
-                        <tr key={`${m.documentId}-${m.lineNumber}-${idx}`}>
-                          <td className={pageStyles.mono}>
-                            {m.relativePath}:L{m.lineNumber}
-                            {m.revisionId ? (
-                              <div className={pageStyles.hint}>rev: {shortSha(m.revisionId, 10)}</div>
-                            ) : null}
-                          </td>
-                          <td>
-                            <pre className={styles.hunkPre}>
-                              {[...m.contextBefore, `> ${m.lineText}`, ...m.contextAfter].join('\n')}
-                            </pre>
-                          </td>
-                          <td>
-                            {m.evidenceId ? (
-                              <button
-                                type="button"
-                                className={pageStyles.btnSecondary}
-                                onClick={() => handleInspectEvidence(m.evidenceId!)}
-                              >
-                                查看上下文
-                              </button>
-                            ) : (
-                              <span className={pageStyles.hint}>—</span>
-                            )}
-                          </td>
-                        </tr>
-                      ))}
+                      {grepData.matches.map((m, idx) => {
+                        const displayPath = resourceDisplayName
+                          ? formatReadableFilePath(m.relativePath, resourceDisplayName)
+                          : m.relativePath;
+                        return (
+                          <tr key={`${m.documentId}-${m.lineNumber}-${idx}`}>
+                            <td className={styles.grepLocationCell}>
+                              <div className={styles.grepLocationPath}>
+                                <span className={styles.grepPathName}>{displayPath}</span>
+                                <span className={styles.grepLineTag}>:L{m.lineNumber}</span>
+                              </div>
+                              {m.revisionId ? (
+                                <div className={pageStyles.hint}>rev: {shortSha(m.revisionId, 10)}</div>
+                              ) : null}
+                            </td>
+                            <td className={styles.grepSnippetCell}>
+                              <pre className={styles.hunkPre}>
+                                {[...m.contextBefore, `> ${m.lineText}`, ...m.contextAfter].join('\n')}
+                              </pre>
+                            </td>
+                            <td className={styles.grepActionCell}>
+                              {m.evidenceId ? (
+                                <button
+                                  type="button"
+                                  className={pageStyles.btnSecondary}
+                                  onClick={() => handleInspectEvidence(m.evidenceId!)}
+                                >
+                                  查看上下文
+                                </button>
+                              ) : (
+                                <span className={pageStyles.hint}>—</span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>

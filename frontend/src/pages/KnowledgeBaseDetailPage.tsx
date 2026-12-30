@@ -32,6 +32,7 @@ import {
   useAppContext,
 } from '../context/AppContext';
 import { formatBytes, formatFriendlyTime, shortSha } from '../utils/format';
+import { validateResourceDisplayName } from '../utils/resourceName';
 import { ALLOWED_UPLOAD_EXTENSIONS } from '../utils/uploadConstants';
 import styles from './Pages.module.css';
 
@@ -450,6 +451,27 @@ export function KnowledgeBaseDetailPage(): React.ReactElement {
       if (registering) {
         return;
       }
+      const nameErr = validateResourceDisplayName(regDisplayName, {
+        required: regType !== 'WEB_IMPORT',
+      });
+      if (nameErr) {
+        setRegisterModalError(
+          new PlatformApiError(400, {
+            code: 'INVALID_ARGUMENT',
+            message: nameErr,
+            requestId: 'client-display-name-validation',
+            details: [
+              {
+                field: 'displayName',
+                reason: 'INVALID_PATH_SEPARATOR',
+                code: 'INVALID_DISPLAY_NAME',
+                message: '资料名称不符合安全命名规范',
+              },
+            ],
+          })
+        );
+        return;
+      }
       const keySnapshot = headKey;
       setRegistering(true);
       setRegisterModalError(null);
@@ -538,6 +560,27 @@ export function KnowledgeBaseDetailPage(): React.ReactElement {
     async (e: React.FormEvent<HTMLFormElement>) => {
       e.preventDefault();
       if (uploading || !selectedFile) {
+        return;
+      }
+      const uploadNameErr = validateResourceDisplayName(uploadDisplayName, {
+        required: false,
+      });
+      if (uploadNameErr) {
+        setUploadModalError(
+          new PlatformApiError(400, {
+            code: 'INVALID_ARGUMENT',
+            message: uploadNameErr,
+            requestId: 'client-upload-display-name-validation',
+            details: [
+              {
+                field: 'displayName',
+                reason: 'INVALID_PATH_SEPARATOR',
+                code: 'INVALID_DISPLAY_NAME',
+                message: '资料名称不符合安全命名规范',
+              },
+            ],
+          })
+        );
         return;
       }
       const keySnapshot = headKey;
@@ -1085,25 +1128,48 @@ export function KnowledgeBaseDetailPage(): React.ReactElement {
             onRetry={() => setResourcesReloadTick((t) => t + 1)}
           />
         ) : effectiveResources.data && effectiveResources.data.items.length === 0 ? (
-          <EmptyState
-            title="还没有资料"
-            description="点击右上角「上传文件」或「导入仓库 / 网页」，等状态变为「可以提问」后即可在会话中发问。"
-            action={
-              canMutateResources ? (
+          keyword.trim() || typeFilter !== 'ALL' || statusFilter !== 'ALL' || includeArchived ? (
+            <EmptyState
+              title="没有符合当前筛选条件的资料"
+              description="请尝试调整搜索词、类型或状态筛选，或点击下方按钮清除筛选查看全部使用中资料。"
+              action={
                 <button
                   type="button"
-                  className={styles.btnPrimary}
+                  className={styles.btnSecondary}
+                  data-testid="clear-resource-filters-btn"
                   onClick={() => {
-                    setUploadResourceId('');
-                    setUploadModalError(null);
-                    setUploadModalOpen(true);
+                    setKeyword('');
+                    setTypeFilter('ALL');
+                    setStatusFilter('ALL');
+                    setIncludeArchived(false);
+                    setPage(1);
                   }}
                 >
-                  上传第一份文档
+                  清除筛选
                 </button>
-              ) : undefined
-            }
-          />
+              }
+            />
+          ) : (
+            <EmptyState
+              title="还没有资料"
+              description="点击右上角「上传文件」或「导入仓库 / 网页」，等状态变为「可以提问」后即可在会话中发问。"
+              action={
+                canMutateResources ? (
+                  <button
+                    type="button"
+                    className={styles.btnPrimary}
+                    onClick={() => {
+                      setUploadResourceId('');
+                      setUploadModalError(null);
+                      setUploadModalOpen(true);
+                    }}
+                  >
+                    上传第一份文档
+                  </button>
+                ) : undefined
+              }
+            />
+          )
         ) : effectiveResources.data ? (
           <>
             <div className={styles.tableWrap}>
@@ -1271,11 +1337,13 @@ export function KnowledgeBaseDetailPage(): React.ReactElement {
                         <td>
                           <div className={styles.statusCellStack}>
                             <div className={styles.statusInlineRow}>
-                              <AgentSyncBadge
-                                status={res.agentSyncStatus}
-                                syncStage={res.syncStage}
-                                hasPreviousSyncedVersion={hasPreviousSynced}
-                              />
+                              {!isDeleted ? (
+                                <AgentSyncBadge
+                                  status={res.agentSyncStatus}
+                                  syncStage={res.syncStage}
+                                  hasPreviousSyncedVersion={hasPreviousSynced}
+                                />
+                              ) : null}
                               {isArchived || isDeleted ? <StatusBadge status={res.status} /> : null}
 
                               {res.type === 'FILE' &&
@@ -1695,11 +1763,19 @@ export function KnowledgeBaseDetailPage(): React.ReactElement {
               minLength={1}
               maxLength={200}
               className={styles.input}
-              placeholder={regType !== 'GIT_REPOSITORY' ? '例如：架构设计说明页' : '例如：pallets/itsdangerous'}
+              placeholder={regType !== 'GIT_REPOSITORY' ? '例如：架构设计说明页' : '例如：octocat/Hello-World'}
               value={regDisplayName}
               disabled={!canMutateResources || registering}
-              onChange={(e) => setRegDisplayName(e.target.value)}
+              onChange={(e) => {
+                setRegDisplayName(e.target.value);
+                setRegisterModalError(null);
+              }}
             />
+            <p className={styles.hint}>
+              {regType === 'GIT_REPOSITORY'
+                ? '支持普通名称或安全的 owner/repo 格式（如 octocat/Hello-World），不能包含反斜杠、盘符、.. 或多级路径。'
+                : '不能包含反斜杠、盘符、.. 或多级路径。'}
+            </p>
           </div>
 
           {regType !== 'GIT_REPOSITORY' ? (

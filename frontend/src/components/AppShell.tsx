@@ -130,7 +130,7 @@ export function AppShell({ browserLocation }: { browserLocation?: Pick<Location,
                 ))
               )}
             </select>
-            {actorState.status === 'ready' && spaces.length <= 1 && archivedSpaceCount > 0 ? (
+            {actorState.status === 'ready' && archivedSpaceCount > 0 ? (
               <NavLink to="/spaces?status=ARCHIVED" className={styles.spaceHintLink}>
                 另有 {archivedSpaceCount} 个已归档空间
               </NavLink>

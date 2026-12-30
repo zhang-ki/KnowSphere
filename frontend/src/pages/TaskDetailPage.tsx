@@ -599,6 +599,7 @@ export function TaskDetailPage(): React.ReactElement {
               <CitationSourceList
                 references={activeView.result.references}
                 checkingRefId={checkingRefId}
+                knowledgeBaseNames={labels?.key === headKey ? labels.names : undefined}
                 onOpenReference={(ref) => void handleAuthorizedReferenceOpen(ref)}
               />
             )}
@@ -607,6 +608,7 @@ export function TaskDetailPage(): React.ReactElement {
           {(activeView.result.toolTraces && activeView.result.toolTraces.length > 0) ||
           activeView.result.intentTrace ? (
             <InvestigationTracePanel
+              references={activeView.result.references}
               toolTraces={activeView.result.toolTraces}
               intentTrace={activeView.result.intentTrace}
             />

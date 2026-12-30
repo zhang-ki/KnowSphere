@@ -34,7 +34,9 @@ import { SourceEvolutionPanel } from '../components/SourceEvolutionPanel';
 import { EmptyState, ErrorAlert, LoadingSkeleton } from '../components/StatusFeedback';
 import { TechnicalDetails } from '../components/TechnicalDetails';
 import { canWriteSpaceContent, useAppContext } from '../context/AppContext';
+import { formatReadableFilePath, isInternalStagingPath } from '../utils/citations';
 import { formatBytes, formatFriendlyTime, shortSha } from '../utils/format';
+import { validateResourceDisplayName } from '../utils/resourceName';
 import {
   compatibleUploadExtensionsFor,
   formatFamilyLabel,
@@ -155,6 +157,7 @@ export function ResourceDetailPage(): React.ReactElement {
 
   // Edit displayName / status / softDelete state
   const [editDisplayName, setEditDisplayName] = useState('');
+  const [renameValidationError, setRenameValidationError] = useState<string | null>(null);
   const [mutating, setMutating] = useState(false);
 
   // Append new version upload state (for FILE resources)
@@ -176,6 +179,7 @@ export function ResourceDetailPage(): React.ReactElement {
   const [pdfPageInput, setPdfPageInput] = useState<string>(() =>
     citationPage !== null ? String(citationPage) : '1'
   );
+  const [pdfPageValidationError, setPdfPageValidationError] = useState<string | null>(null);
 
   const [actionError, setActionError] = useState<{ key: string; error: PlatformApiError } | null>(
     null
@@ -233,12 +237,14 @@ export function ResourceDetailPage(): React.ReactElement {
     setContentError(null);
     setOutlineData(null);
     setActivePassageLabel(null);
+    setPdfPageValidationError(null);
   }, [spaceId, knowledgeBaseId, resourceId, persona]);
 
   useEffect(() => {
     if (citationPage !== null) {
       setPdfPageInput(String(citationPage));
     }
+    setPdfPageValidationError(null);
   }, [citationPage]);
 
   useEffect(() => {
@@ -505,7 +511,7 @@ export function ResourceDetailPage(): React.ReactElement {
                 resourceId,
                 {
                   mode: 'range',
-                  path: citationPath || readyResource.latestVersion?.fileName || null,
+                  path: citationPath || null,
                   revisionId: highlightedRevisionId,
                   pageStart: citationPage,
                   pageEnd: citationPage,
@@ -515,7 +521,7 @@ export function ResourceDetailPage(): React.ReactElement {
                 },
                 controller.signal
               );
-              if (rangeRes.passages.length > 0) {
+              if (rangeRes.passages.length > 0 || !citationEvidenceId) {
                 loaded = rangeRes;
               }
             } catch (rangeErr) {
@@ -549,7 +555,9 @@ export function ResourceDetailPage(): React.ReactElement {
                   : `第 ${citationLineStart} 行`
               );
             } else if (citationPath) {
-              setActivePassageLabel(citationPath);
+              setActivePassageLabel(
+                formatReadableFilePath(citationPath, readyResource?.displayName ?? '引用原文位置')
+              );
             } else {
               setActivePassageLabel('引用原文位置');
             }
@@ -636,6 +644,12 @@ export function ResourceDetailPage(): React.ReactElement {
       if (mutating) {
         return;
       }
+      const nameErr = validateResourceDisplayName(editDisplayName, { required: true });
+      if (nameErr) {
+        setRenameValidationError(nameErr);
+        return;
+      }
+      setRenameValidationError(null);
       const keySnapshot = headKey;
       setMutating(true);
       setActionError(null);
@@ -1036,6 +1050,14 @@ export function ResourceDetailPage(): React.ReactElement {
     appendFile && currentFamily && pickedFileFamily && pickedFileFamily !== currentFamily
   );
   const isPdfFile = currentFamily === 'pdf';
+  const pdfOutlineDoc =
+    outlineData?.documents?.find((d) => d.pageCount && d.pageCount > 0) ??
+    outlineData?.documents?.[0] ??
+    null;
+  const pdfTotalPages = pdfOutlineDoc?.pageCount ?? null;
+  const isCitationPageOutOfRange = Boolean(
+    isPdfFile && citationPage !== null && pdfTotalPages !== null && citationPage > pdfTotalPages
+  );
   const isImportedWeb = resource.type === 'WEB_PAGE' && resource.sourceMetadata?.registrationMode === 'KW_SYNCED';
   const isBookmark = resource.type === 'WEB_PAGE' && !isImportedWeb;
   const hasPreviousSyncedVersion = Boolean(
@@ -1082,12 +1104,14 @@ export function ResourceDetailPage(): React.ReactElement {
         <div>
           <div className={styles.itemTitleRow}>
             <h1 className={styles.pageTitle}>{resource.displayName}</h1>
-            <AgentSyncBadge
-              status={resource.agentSyncStatus}
-              syncStage={resource.syncStage}
-              uploading={uploadingVersion}
-              hasPreviousSyncedVersion={hasPreviousSyncedVersion}
-            />
+            {!isDeleted ? (
+              <AgentSyncBadge
+                status={resource.agentSyncStatus}
+                syncStage={resource.syncStage}
+                uploading={uploadingVersion}
+                hasPreviousSyncedVersion={hasPreviousSyncedVersion}
+              />
+            ) : null}
             {currentVersionLabel ? (
               <span className={styles.versionPill} data-testid="resource-current-version">
                 {currentVersionLabel}
@@ -1363,10 +1387,18 @@ export function ResourceDetailPage(): React.ReactElement {
             <div className={styles.citationTargetBanner} data-testid="citation-target-banner">
               <div>
                 <strong>
-                  {citationPage && !citationEvidenceId ? '阅读位置：' : '已定位到引用位置：'}{isImportedWeb || citationPath === 'document.md'
+                  {isDeleted
+                    ? '历史引用对应资料已删除（原文不可用）：'
+                    : isCitationPageOutOfRange
+                      ? '页码超出范围：'
+                      : citationPage && !citationEvidenceId
+                        ? '阅读位置：'
+                        : '已定位到引用位置：'}
+                  {isImportedWeb || isInternalStagingPath(citationPath)
                     ? resource.displayName
                     : citationPath ?? resource.latestVersion?.fileName ?? resource.displayName}
                   {citationPage !== null ? ` · 第 ${citationPage} 页` : ''}
+                  {isCitationPageOutOfRange && pdfTotalPages ? `（共 ${pdfTotalPages} 页）` : ''}
                   {citationLineStart !== null
                     ? citationLineEnd && citationLineEnd !== citationLineStart
                       ? ` · 第 ${citationLineStart}–${citationLineEnd} 行`
@@ -1382,22 +1414,28 @@ export function ResourceDetailPage(): React.ReactElement {
                   </span>
                 ) : null}
               </div>
-              <div className={styles.rowActions}>
-                {citationPage && originalPage && citationPage !== originalPage ? (
-                  <button type="button" className={styles.btnSecondary} onClick={() => openPdfPage(originalPage)}>
-                    回到引用页（第 {originalPage} 页）
-                  </button>
-                ) : null}
-                {highlightedVersionId || highlightedRevisionId ? (
-                  <button
-                    type="button"
-                    className={styles.btnSecondary}
-                    onClick={() => setActiveTab('versions')}
-                  >
-                    查看对应版本
-                  </button>
-                ) : null}
-              </div>
+              {!isDeleted ? (
+                <div className={styles.rowActions}>
+                  {citationPage && originalPage && citationPage !== originalPage ? (
+                    <button
+                      type="button"
+                      className={styles.btnSecondary}
+                      onClick={() => openPdfPage(originalPage, citationPath || pdfOutlineDoc?.relativePath || null)}
+                    >
+                      回到引用页（第 {originalPage} 页）
+                    </button>
+                  ) : null}
+                  {highlightedVersionId || highlightedRevisionId ? (
+                    <button
+                      type="button"
+                      className={styles.btnSecondary}
+                      onClick={() => setActiveTab('versions')}
+                    >
+                      查看对应版本
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
             </div>
           ) : null}
 
@@ -1433,7 +1471,14 @@ export function ResourceDetailPage(): React.ReactElement {
                 </div>
               ) : null}
             </div>
-          ) : !isReadableInKw ? (
+          ) : isDeleted ? (
+            <div className={styles.card} data-testid="resource-deleted-content-card">
+              <EmptyState
+                title="此资料已删除，正文不可用"
+                description="为保障删除保护与数据隔离，已删除资料不再提供原文预览、目录或检索，且不可恢复原内容；如需使用请重新上传为新资料。"
+              />
+            </div>
+          ) : !isReadableInKw && loadedRevisions.length === 0 ? (
             <div className={styles.card}>
               <EmptyState
                 title={
@@ -1461,11 +1506,26 @@ export function ResourceDetailPage(): React.ReactElement {
                 <div className={styles.card}>
                   <form
                     className={styles.inlineInputRow}
+                    noValidate
                     onSubmit={(e) => {
                       e.preventDefault();
                       const p = parsePositiveInt(pdfPageInput);
-                      if (!p) return;
-                      openPdfPage(p, citationPath || resource.latestVersion?.fileName);
+                      if (!p) {
+                        setPdfPageValidationError(
+                          pdfTotalPages
+                            ? `请输入 1–${pdfTotalPages} 之间的有效页码。`
+                            : '请输入大于等于 1 的有效页码。'
+                        );
+                        return;
+                      }
+                      if (pdfTotalPages !== null && p > pdfTotalPages) {
+                        setPdfPageValidationError(
+                          `页码超出范围：该文档共 ${pdfTotalPages} 页，请输入 1–${pdfTotalPages} 之间的页码。`
+                        );
+                        return;
+                      }
+                      setPdfPageValidationError(null);
+                      openPdfPage(p, citationPath || pdfOutlineDoc?.relativePath || null);
                     }}
                   >
                     <label htmlFor="pdf-quick-page-input" className={styles.label}>
@@ -1475,12 +1535,18 @@ export function ResourceDetailPage(): React.ReactElement {
                       id="pdf-quick-page-input"
                       type="number"
                       min={1}
+                      max={pdfTotalPages ?? undefined}
                       className={styles.input}
                       style={{ maxWidth: 96 }}
                       value={pdfPageInput}
-                      onChange={(e) => setPdfPageInput(e.target.value)}
+                      onChange={(e) => {
+                        setPdfPageInput(e.target.value);
+                        setPdfPageValidationError(null);
+                      }}
                     />
-                    <span className={styles.label}>页</span>
+                    <span className={styles.label}>
+                      页{pdfTotalPages ? `（共 ${pdfTotalPages} 页）` : ''}
+                    </span>
                     <button
                       type="submit"
                       className={styles.btnSecondary}
@@ -1489,6 +1555,16 @@ export function ResourceDetailPage(): React.ReactElement {
                       查看该页
                     </button>
                   </form>
+                  {pdfPageValidationError ? (
+                    <div
+                      className={styles.noticeWarning}
+                      role="alert"
+                      style={{ marginTop: 8 }}
+                      data-testid="pdf-page-validation-error"
+                    >
+                      {pdfPageValidationError}
+                    </div>
+                  ) : null}
                 </div>
               ) : null}
 
@@ -1497,6 +1573,35 @@ export function ResourceDetailPage(): React.ReactElement {
                 <LoadingSkeleton label="正在加载原文片段..." rows={2} />
               ) : contentError ? (
                 <ErrorAlert error={contentError} />
+              ) : isCitationPageOutOfRange ? (
+                <div className={styles.card} data-testid="pdf-page-out-of-range-alert" role="alert">
+                  <EmptyState
+                    title={`页码超出范围：第 ${citationPage} 页不存在`}
+                    description={`当前 PDF 共有 ${pdfTotalPages} 页，请输入 1–${pdfTotalPages} 之间的页码。`}
+                    action={
+                      <div className={styles.rowActions}>
+                        <button
+                          type="button"
+                          className={styles.btnPrimary}
+                          onClick={() => openPdfPage(1, citationPath || pdfOutlineDoc?.relativePath || null)}
+                        >
+                          回到第 1 页
+                        </button>
+                        {pdfTotalPages && pdfTotalPages > 1 ? (
+                          <button
+                            type="button"
+                            className={styles.btnSecondary}
+                            onClick={() =>
+                              openPdfPage(pdfTotalPages, citationPath || pdfOutlineDoc?.relativePath || null)
+                            }
+                          >
+                            查看最后一页（第 {pdfTotalPages} 页）
+                          </button>
+                        ) : null}
+                      </div>
+                    }
+                  />
+                </div>
               ) : contentContext ? (
                 <div className={styles.card} data-testid="citation-target-content">
                   <div className={styles.pageHeader}>
@@ -1505,7 +1610,9 @@ export function ResourceDetailPage(): React.ReactElement {
                         {activePassageLabel ? `原文内容 · ${activePassageLabel}` : '原文内容'}
                       </h2>
                       <p className={styles.hint}>
-                        {isImportedWeb ? `网页：${resource.displayName}` : `文件：${contentContext.relativePath}`}
+                        {isImportedWeb
+                          ? `网页：${resource.displayName}`
+                          : `文件：${formatReadableFilePath(contentContext.relativePath, resource.displayName)}`}
                         {contentContext.truncated ? '（已按长度节选）' : ''}
                       </p>
                     </div>
@@ -1550,7 +1657,7 @@ export function ResourceDetailPage(): React.ReactElement {
                     {outlineData.documents.map((doc) => (
                       <div key={doc.documentId} className={styles.listStack} style={{ gap: 6 }}>
                         <div className={styles.pageHeader}>
-                          <strong>{doc.relativePath}</strong>
+                          <strong>{formatReadableFilePath(doc.relativePath, resource.displayName)}</strong>
                           <span className={styles.hint}>
                             {doc.pageCount ? `${doc.pageCount} 页` : ''}
                             {doc.lineCount ? `${doc.lineCount} 行` : ''}
@@ -1813,30 +1920,68 @@ export function ResourceDetailPage(): React.ReactElement {
 
       {/* TAB 3: 对比 (SourceEvolutionPanel) */}
       {activeTab === 'diff' && !isBookmark ? (
-        <SourceEvolutionPanel
-          resourceId={resource.id}
-          resourceType={resource.type}
-          refreshTick={evolutionRefreshTick}
-          isInitialSyncPending={
-            resource.agentSyncStatus === 'SYNC_PENDING' && !resource.sourceMetadata?.kwSourceId
-          }
-          loadRevisions={loadRevisionsForPanel}
-          runDiff={runDiffForPanel}
-          onRevisionsLoaded={setLoadedRevisions}
-        />
+        isDeleted ? (
+          <div className={styles.card} data-testid="resource-diff-deleted">
+            <EmptyState
+              title="此资料已删除，版本对比不可用"
+              description="已删除资料受不可变删除保护，不再提供跨版本内容差异对比。"
+            />
+          </div>
+        ) : (
+          <SourceEvolutionPanel
+            resourceId={resource.id}
+            resourceType={resource.type}
+            refreshTick={evolutionRefreshTick}
+            isInitialSyncPending={
+              resource.agentSyncStatus === 'SYNC_PENDING' && !resource.sourceMetadata?.kwSourceId
+            }
+            loadRevisions={loadRevisionsForPanel}
+            runDiff={runDiffForPanel}
+            onRevisionsLoaded={setLoadedRevisions}
+          />
+        )
       ) : null}
 
       {/* TAB 4: 探索 (ResourceExplorerPanel) */}
       {activeTab === 'explore' && !isBookmark ? (
-        <ResourceExplorerPanel
-          resourceId={resource.id}
-          revisions={loadedRevisions}
-          initialRevisionId={highlightedRevisionId}
-          getOutline={getOutlineForPanel}
-          readContext={readContextForPanel}
-          grepText={grepTextForPanel}
-          traceCallGraph={traceCallGraphForPanel}
-        />
+        isDeleted ? (
+          <div className={styles.card} data-testid="resource-explore-deleted">
+            <EmptyState
+              title="此资料已删除，探索与检索不可用"
+              description="已删除资料受不可变删除保护，无法加载大纲、读取片段、全文搜索或分析调用关系。"
+            />
+          </div>
+        ) : !isReadableInKw && loadedRevisions.length === 0 ? (
+          <div className={styles.card} data-testid="resource-explore-unready">
+            <EmptyState
+              title={
+                resource.agentSyncStatus === 'SYNC_PENDING'
+                  ? resource.syncStage === 'QUEUED'
+                    ? '正在排队等待处理，暂不可探索'
+                    : '正在建立索引，暂不可探索'
+                  : resource.agentSyncStatus === 'SYNC_FAILED'
+                    ? '索引失败，暂不可探索'
+                    : '暂未建立可用索引，无法探索'
+              }
+              description={
+                resource.agentSyncStatus === 'SYNC_PENDING'
+                  ? '待资料索引完成并变为「可以提问」后，即可使用目录浏览、全文搜索和调用图分析。'
+                  : '请先在顶部重新同步或重新上传该资料，建立索引后再使用高级探索功能。'
+              }
+            />
+          </div>
+        ) : (
+          <ResourceExplorerPanel
+            resourceId={resource.id}
+            resourceDisplayName={resource.displayName}
+            revisions={loadedRevisions}
+            initialRevisionId={highlightedRevisionId}
+            getOutline={getOutlineForPanel}
+            readContext={readContextForPanel}
+            grepText={grepTextForPanel}
+            traceCallGraph={traceCallGraphForPanel}
+          />
+        )
       ) : null}
 
       {/* Technical Details (Collapsed) */}
@@ -2003,7 +2148,10 @@ export function ResourceDetailPage(): React.ReactElement {
                 className={styles.input}
                 value={editDisplayName}
                 disabled={!canWrite || isDeleted || mutating}
-                onChange={(e) => setEditDisplayName(e.target.value)}
+                onChange={(e) => {
+                  setEditDisplayName(e.target.value);
+                  setRenameValidationError(null);
+                }}
               />
               <button
                 type="submit"
@@ -2018,6 +2166,15 @@ export function ResourceDetailPage(): React.ReactElement {
                 保存名称
               </button>
             </div>
+            {renameValidationError ? (
+              <div className={styles.noticeWarning} role="alert" data-testid="rename-display-name-error">
+                {renameValidationError}
+              </div>
+            ) : (
+              <p className={styles.hint}>
+                支持普通名称或安全的 owner/repo 格式，不能包含反斜杠、盘符或多级路径。
+              </p>
+            )}
           </div>
         </form>
 

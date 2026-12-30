@@ -667,6 +667,40 @@
   border-top: 1px solid var(--color-border);
 }
 
+.storageAlertBanner {
+  display: grid;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-danger-border, #f5c2c7);
+  background: var(--color-danger-bg, #fff5f5);
+  color: var(--color-danger, #b42318);
+  font-size: 0.77rem;
+  line-height: 1.45;
+}
+
+.storageAlertActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.unsavedArtifactBanner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 9px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-warning-border);
+  background: var(--color-warning-bg);
+  color: var(--color-text);
+  font-size: 0.75rem;
+  line-height: 1.4;
+}
+
 /* ===== Interactive Mind Map Tree ===== */
 
 .mindMapToolbar {
