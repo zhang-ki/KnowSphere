@@ -19,6 +19,16 @@ public record ToolTraceItem(
         Integer newEvidenceCount,
         Long elapsedMs,
         String errorCode,
-        String stopReason
+        String stopReason,
+        List<RetrievalCandidate> retrievalCandidates
 ) {
+    public record RetrievalCandidate(String referenceId, int rank, boolean neighbor,
+                                     Map<String, Integer> channels, Double rerankScore) {}
+
+    public ToolTraceItem(Integer step, Integer turn, String toolName, Map<String, Object> arguments,
+                         Integer hitCount, List<String> offeredEvidenceIds, Integer newEvidenceCount,
+                         Long elapsedMs, String errorCode, String stopReason) {
+        this(step, turn, toolName, arguments, hitCount, offeredEvidenceIds, newEvidenceCount,
+                elapsedMs, errorCode, stopReason, null);
+    }
 }

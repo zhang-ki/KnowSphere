@@ -67,7 +67,7 @@ public class InternalResourceSyncController {
     }
 
     private void requireValidInternalToken(String providedToken) {
-        String configured = messagingProperties.getInternalSyncToken();
+        String configured = messagingProperties.resolveInternalSyncToken();
         if (configured == null || configured.isBlank() || providedToken == null || providedToken.isBlank()) {
             throw ApiException.forbidden("内部资源同步端点未授权访问");
         }

@@ -106,7 +106,7 @@ if (-not $env:KNOWSPHERE_INTERNAL_SYNC_TOKEN) {
         $tokenFile = Join-Path $varDir "internal_sync_token"
         New-Item -ItemType Directory -Path $varDir -Force | Out-Null
         if (Test-Path $tokenFile) {
-            $persistedToken = (Get-Content -Path $tokenFile -Raw -Encoding UTF8).Trim()
+            $persistedToken = ([System.IO.File]::ReadAllText($tokenFile, [System.Text.Encoding]::UTF8)).Trim([char]0xFEFF, ' ', "`t", "`r", "`n")
         } else {
             $persistedToken = ""
         }
@@ -115,7 +115,7 @@ if (-not $env:KNOWSPHERE_INTERNAL_SYNC_TOKEN) {
             $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
             try { $rng.GetBytes($bytes) } finally { $rng.Dispose() }
             $persistedToken = ([System.BitConverter]::ToString($bytes) -replace "-", "").ToLowerInvariant()
-            Set-Content -Path $tokenFile -Value $persistedToken -NoNewline -Encoding UTF8
+            [System.IO.File]::WriteAllText($tokenFile, $persistedToken, (New-Object System.Text.UTF8Encoding($false)))
         }
         $env:KNOWSPHERE_INTERNAL_SYNC_TOKEN = $persistedToken
     }

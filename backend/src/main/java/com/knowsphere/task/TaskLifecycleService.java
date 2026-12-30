@@ -144,7 +144,7 @@ public class TaskLifecycleService {
                 effectiveTime
         );
 
-        broadcastAfterCommit(taskId, eventId, "task.status", payloadJson, false);
+        broadcastAfterCommit(taskId, nextSeq, "task.status", payloadJson, false);
         return new TaskTransitionOutcome(InboxOutcome.PROCESSED, task.getStatus(), eventId);
     }
 
@@ -246,7 +246,7 @@ public class TaskLifecycleService {
                 effectiveTime
         );
 
-        broadcastAfterCommit(taskId, eventId, "task.status", payloadJson, false);
+        broadcastAfterCommit(taskId, nextSeq, "task.status", payloadJson, false);
         return new TaskTransitionOutcome(InboxOutcome.PROCESSED, task.getStatus(), eventId);
     }
 
@@ -343,7 +343,7 @@ public class TaskLifecycleService {
                 effectiveTime
         );
 
-        broadcastAfterCommit(taskId, eventId, "task.progress", payloadJson, false);
+        broadcastAfterCommit(taskId, nextSeq, "task.progress", payloadJson, false);
         return new TaskTransitionOutcome(InboxOutcome.PROCESSED, task.getStatus(), eventId);
     }
 
@@ -435,7 +435,7 @@ public class TaskLifecycleService {
                 effectiveTime
         );
 
-        broadcastAfterCommit(taskId, eventId, "task.completed", payloadJson, true);
+        broadcastAfterCommit(taskId, nextSeq, "task.completed", payloadJson, true);
         return new TaskTransitionOutcome(InboxOutcome.PROCESSED, task.getStatus(), eventId);
     }
 
@@ -533,7 +533,7 @@ public class TaskLifecycleService {
                 effectiveTime
         );
 
-        broadcastAfterCommit(taskId, eventId, "task.failed", payloadJson, true);
+        broadcastAfterCommit(taskId, nextSeq, "task.failed", payloadJson, true);
         return new TaskTransitionOutcome(InboxOutcome.PROCESSED, task.getStatus(), eventId);
     }
 
@@ -543,16 +543,16 @@ public class TaskLifecycleService {
                 .orElse(null);
     }
 
-    private void broadcastAfterCommit(UUID taskId, String eventId, String sseEventType, String payloadJson, boolean terminal) {
+    private void broadcastAfterCommit(UUID taskId, long sequence, String sseEventType, String payloadJson, boolean terminal) {
         if (TransactionSynchronizationManager.isSynchronizationActive()) {
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
                 @Override
                 public void afterCommit() {
-                    sseBroadcaster.publish(taskId, eventId, sseEventType, payloadJson, terminal);
+                    sseBroadcaster.publish(taskId, sequence, sseEventType, payloadJson, terminal);
                 }
             });
         } else {
-            sseBroadcaster.publish(taskId, eventId, sseEventType, payloadJson, terminal);
+            sseBroadcaster.publish(taskId, sequence, sseEventType, payloadJson, terminal);
         }
     }
 }

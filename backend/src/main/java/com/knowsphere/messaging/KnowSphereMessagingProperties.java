@@ -1,6 +1,12 @@
 package com.knowsphere.messaging;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 /**
@@ -10,6 +16,8 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  */
 @ConfigurationProperties(prefix = "knowsphere.messaging")
 public class KnowSphereMessagingProperties {
+
+    private static final Logger log = LoggerFactory.getLogger(KnowSphereMessagingProperties.class);
 
     private boolean enabled = false;
     /** none | in-memory | amqp */
@@ -25,6 +33,7 @@ public class KnowSphereMessagingProperties {
     private int consumerMaxDeliveries = 3;
     private Duration relayInterval = Duration.ofSeconds(5);
     private String internalSyncToken = "";
+    private String internalSyncTokenFile = "";
 
     public boolean isEnabled() { return enabled; }
     public void setEnabled(boolean enabled) { this.enabled = enabled; }
@@ -52,6 +61,45 @@ public class KnowSphereMessagingProperties {
     public void setRelayInterval(Duration relayInterval) { this.relayInterval = relayInterval; }
     public String getInternalSyncToken() { return internalSyncToken; }
     public void setInternalSyncToken(String internalSyncToken) { this.internalSyncToken = internalSyncToken; }
+    public String getInternalSyncTokenFile() { return internalSyncTokenFile; }
+    public void setInternalSyncTokenFile(String internalSyncTokenFile) { this.internalSyncTokenFile = internalSyncTokenFile; }
+
+    /**
+     * Resolves the configured internal sync token in priority order:
+     * explicit property/env value first, then UTF-8 token file (stripping optional BOM).
+     * Fail-closed: returns empty string if missing, unreadable, or blank.
+     */
+    public String resolveInternalSyncToken() {
+        String direct = stripBomAndTrim(internalSyncToken);
+        if (!direct.isEmpty()) {
+            return direct;
+        }
+        String filePath = stripBomAndTrim(internalSyncTokenFile);
+        if (filePath.isEmpty()) {
+            return "";
+        }
+        try {
+            Path path = Path.of(filePath);
+            if (!Files.isRegularFile(path) || !Files.isReadable(path)) {
+                return "";
+            }
+            return stripBomAndTrim(Files.readString(path, StandardCharsets.UTF_8));
+        } catch (IOException | RuntimeException ex) {
+            log.warn("Failed to read internal sync token file {}: {}", filePath, ex.getClass().getSimpleName());
+            return "";
+        }
+    }
+
+    private static String stripBomAndTrim(String value) {
+        if (value == null) {
+            return "";
+        }
+        String trimmed = value.trim();
+        while (!trimmed.isEmpty() && trimmed.charAt(0) == '\uFEFF') {
+            trimmed = trimmed.substring(1).trim();
+        }
+        return trimmed;
+    }
 
     public boolean isOutboundTargetConfigured() {
         return exchange != null && !exchange.isBlank() && routingKey != null && !routingKey.isBlank();

@@ -682,8 +682,8 @@ export interface paths {
         /**
          * SSE 订阅任务状态与结果事件流（含初始快照与 Last-Event-ID 断线重连）
          * @description 使用 Server-Sent Events (`text/event-stream`) 推送平台持久化的 `TaskEvent`。
-         *     - **初始快照**：未携带 `Last-Event-ID`（或指定 ID 已不可重放）时，服务端首先发送 `event: task.snapshot`（载荷为 `TaskSnapshotEventPayload`），随后推送增量事件。
-         *     - **断线重连**：携带 `Last-Event-ID` 时，服务端按单调事件序号重放该事件之后的增量事件；若客户端本地状态已达终态，旧事件不得令终态回退。
+         *     - **初始快照与越界回退**：未携带游标，或 `Last-Event-ID` / `afterSeq` 超过服务端当前最大事件序号或格式不可重放时，两种入口统一回退发送带有效游标（`latestEventId`）的权威 `event: task.snapshot`，随后重放增量事件；终态任务发完即关闭。
+         *     - **断线重连与优先级**：同时提供 `afterSeq` 与 `Last-Event-ID` 时优先采用 `afterSeq`（`afterSeq=0` 从头重放持久化历史；`afterSeq < 0` 返回 `400`）。有效游标等于最新序号时，运行中任务等待新事件，终态任务立即正常关闭；若客户端本地状态已达终态，旧事件不得令终态回退。
          *     - **事件类型**：`task.snapshot`、`task.status`、`task.progress`、`task.completed`、`task.failed`。
          *     - **进度约束**：在 Agent 外部契约未确认量化进度前，`task.progress` 中 `stage` 与 `percent` 必须保持 `null`，不得伪造进度百分比。
          */
@@ -1097,6 +1097,16 @@ export interface components {
                 [key: string]: unknown;
             } | null;
             hitCount?: number | null;
+            /** @description 已引用证据的命中排名。邻块沿用锚点排名。 */
+            retrievalCandidates?: {
+                referenceId: string;
+                rank: number;
+                neighbor: boolean;
+                channels: {
+                    [key: string]: number;
+                };
+                rerankScore?: number | null;
+            }[] | null;
             offeredEvidenceIds?: string[] | null;
             newEvidenceCount?: number | null;
             /** Format: int64 */

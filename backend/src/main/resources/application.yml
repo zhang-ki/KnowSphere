@@ -50,6 +50,7 @@ knowsphere:
     dead-letter-queue: ${KNOWSPHERE_MESSAGING_DLQ:}
     consumer-max-deliveries: 3
     internal-sync-token: ${KNOWSPHERE_INTERNAL_SYNC_TOKEN:}
+    internal-sync-token-file: ${KNOWSPHERE_INTERNAL_SYNC_TOKEN_FILE:}
   auth:
     cookie-name: ${KNOWSPHERE_AUTH_COOKIE_NAME:ks_session}
     cookie-secure: ${KNOWSPHERE_AUTH_COOKIE_SECURE:false}

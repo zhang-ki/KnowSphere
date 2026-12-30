@@ -36,9 +36,12 @@ import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 @Service
@@ -67,6 +70,7 @@ public class TaskService {
     private final IdempotencyService idempotencyService;
     private final AuditService auditService;
     private final ObjectMapper objectMapper;
+    private final TransactionTemplate freshReadOnlyTx;
 
     public TaskService(
             TaskRepository taskRepository,
@@ -86,7 +90,8 @@ public class TaskService {
             AgentPort agentPort,
             IdempotencyService idempotencyService,
             AuditService auditService,
-            ObjectMapper objectMapper
+            ObjectMapper objectMapper,
+            PlatformTransactionManager transactionManager
     ) {
         this.taskRepository = taskRepository;
         this.taskKnowledgeBaseRepository = taskKnowledgeBaseRepository;
@@ -106,6 +111,9 @@ public class TaskService {
         this.idempotencyService = idempotencyService;
         this.auditService = auditService;
         this.objectMapper = objectMapper;
+        this.freshReadOnlyTx = new TransactionTemplate(transactionManager);
+        this.freshReadOnlyTx.setReadOnly(true);
+        this.freshReadOnlyTx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     }
 
     @Transactional(readOnly = true)
@@ -348,84 +356,170 @@ public class TaskService {
         );
     }
 
+    private enum ResumeMode {
+        SNAPSHOT_FALLBACK,
+        REPLAY_ALL,
+        INCREMENTAL
+    }
+
+    private record SseReplayBatch(
+            TaskStatus status,
+            ExecutionMode executionMode,
+            Instant updatedAt,
+            ResumeMode mode,
+            Long cursor,
+            List<TaskEventEntity> events,
+            TaskResponse terminalSnapshotView
+    ) {
+    }
+
     /**
      * Streams durable TaskEvents via SSE with initial task.snapshot and Last-Event-ID / afterSeq resume.
+     * Deliberately runs without an outer DB transaction so network I/O never holds a DB connection
+     * and fresh post-register reads never observe stale Hibernate L1 cache state.
      */
-    @Transactional(readOnly = true)
     public SseEmitter streamTaskEvents(
             ActorPrincipal actor,
             UUID taskId,
             String lastEventIdHeader,
             Long afterSeqParam
     ) {
-        TaskEntity task = requireReadableTask(taskId, actor.userId());
-        TaskResponse currentView = taskQueryRepository.toTaskResponse(task);
-        List<TaskEventEntity> allEvents = taskEventRepository.findByTaskIdOrderByEventSeqAsc(taskId);
+        return streamTaskEvents(actor, taskId, lastEventIdHeader, afterSeqParam, null, new SseEmitter(SSE_TIMEOUT_MS));
+    }
 
-        Long resolvedAfterSeq = resolveResumeSequence(taskId, lastEventIdHeader, afterSeqParam, allEvents);
-
-        SseEmitter emitter = new SseEmitter(SSE_TIMEOUT_MS);
-        if (!task.getStatus().isTerminal()) {
-            sseBroadcaster.register(taskId, emitter);
+    SseEmitter streamTaskEvents(
+            ActorPrincipal actor,
+            UUID taskId,
+            String lastEventIdHeader,
+            Long afterSeqParam,
+            Runnable beforeRegisterHook,
+            SseEmitter customEmitter
+    ) {
+        validateResumeInputs(lastEventIdHeader, afterSeqParam);
+        // Step 1: Authorize in a short read-only transaction that closes immediately.
+        freshReadOnlyTx.executeWithoutResult(status -> requireReadableTask(taskId, actor.userId()));
+        if (beforeRegisterHook != null) {
+            beforeRegisterHook.run();
         }
 
+        SseEmitter emitter = customEmitter != null ? customEmitter : new SseEmitter(SSE_TIMEOUT_MS);
+        // Step 2: Register in replay mode BEFORE reading the fresh committed log so concurrent
+        // afterCommit broadcasts are buffered instead of lost.
+        TaskSseBroadcaster.SubscriberState sub = sseBroadcaster.registerForReplay(taskId, emitter);
         try {
-            synchronized (emitter) {
-                if (resolvedAfterSeq == null) {
-                    // Initial connection (or unknown Last-Event-ID): send task.snapshot first
-                    String latestEventId = allEvents.isEmpty()
-                            ? TaskEventEntity.formatEventId(1L)
-                            : allEvents.get(allEvents.size() - 1).getEventId();
-                    String snapshotFrameId = allEvents.isEmpty()
-                            ? TaskEventEntity.formatEventId(1L)
-                            : allEvents.get(0).getEventId();
-
-                    TaskSnapshotEventPayload snapshot = new TaskSnapshotEventPayload(
-                            task.getId(),
-                            task.getStatus(),
-                            task.getExecutionMode(),
-                            latestEventId,
-                            currentView.result(),
-                            currentView.error(),
-                            task.getUpdatedAt()
-                    );
-                    emitter.send(SseEmitter.event()
-                            .id(snapshotFrameId)
-                            .name("task.snapshot")
-                            .data(TaskJson.write(objectMapper, snapshot)));
-
-                    // Replay subsequent durable incremental events (seq > 1)
-                    for (TaskEventEntity evt : allEvents) {
-                        if (evt.getEventSeq() > 1L) {
-                            emitter.send(SseEmitter.event()
-                                    .id(evt.getEventId())
-                                    .name(evt.getSseEventType())
-                                    .data(evt.getPayloadJson()));
-                        }
-                    }
-                } else {
-                    // Reconnect with valid Last-Event-ID / afterSeq: replay events strictly after resolvedAfterSeq
-                    for (TaskEventEntity evt : allEvents) {
-                        if (evt.getEventSeq() > resolvedAfterSeq) {
-                            emitter.send(SseEmitter.event()
-                                    .id(evt.getEventId())
-                                    .name(evt.getSseEventType())
-                                    .data(evt.getPayloadJson()));
-                        }
-                    }
-                }
-
-                if (task.getStatus().isTerminal()) {
-                    emitter.complete();
-                    sseBroadcaster.remove(taskId, emitter);
-                }
+            // Step 3: Load fresh committed task status + event range in an isolated read-only tx.
+            SseReplayBatch batch = freshReadOnlyTx.execute(tx -> loadSseReplayBatch(taskId, lastEventIdHeader, afterSeqParam));
+            if (batch == null) {
+                throw ApiException.notFound("请求的任务不存在或当前不可见");
             }
+
+            // Step 4: Replay outside any DB transaction, serialized per-subscriber.
+            if (batch.mode() == ResumeMode.INCREMENTAL && batch.cursor() != null) {
+                // Initialize confirmed client watermark even when replay list is empty (S01).
+                sseBroadcaster.replayedThrough(taskId, emitter, batch.cursor());
+            } else if (batch.mode() == ResumeMode.SNAPSHOT_FALLBACK) {
+                TaskResponse view = batch.terminalSnapshotView();
+                TaskSnapshotEventPayload snapshot = new TaskSnapshotEventPayload(
+                        taskId,
+                        batch.status(),
+                        batch.executionMode(),
+                        snapshotCursor(batch.status(), batch.events()),
+                        view == null ? null : view.result(),
+                        view == null ? null : view.error(),
+                        batch.updatedAt()
+                );
+                String snapshotFrameId = batch.events().isEmpty()
+                        ? TaskEventEntity.formatEventId(1L)
+                        : batch.events().getFirst().getEventId();
+                Long snapshotSeq = batch.events().isEmpty()
+                        ? null
+                        : batch.events().getFirst().getEventSeq();
+                sseBroadcaster.sendReplayFrame(
+                        taskId,
+                        sub,
+                        snapshotFrameId,
+                        "task.snapshot",
+                        TaskJson.write(objectMapper, snapshot),
+                        snapshotSeq
+                );
+            }
+
+            for (TaskEventEntity event : batch.events()) {
+                if (batch.mode() == ResumeMode.SNAPSHOT_FALLBACK && event.getEventSeq() == 1L) {
+                    continue;
+                }
+                sseBroadcaster.sendReplayFrame(
+                        taskId,
+                        sub,
+                        event.getEventId(),
+                        event.getSseEventType(),
+                        event.getPayloadJson(),
+                        event.getEventSeq()
+                );
+            }
+
+            TaskEventEntity last = batch.events().isEmpty() ? null : batch.events().getLast();
+            boolean terminal = batch.status().isTerminal()
+                    || (last != null && last.getStatus() != null && last.getStatus().isTerminal());
+            sseBroadcaster.finishReplay(taskId, sub, terminal);
         } catch (IOException ex) {
             sseBroadcaster.remove(taskId, emitter);
             emitter.completeWithError(ex);
+        } catch (RuntimeException ex) {
+            sseBroadcaster.remove(taskId, emitter);
+            throw ex;
         }
 
         return emitter;
+    }
+
+    private SseReplayBatch loadSseReplayBatch(UUID taskId, String lastEventIdHeader, Long afterSeqParam) {
+        TaskEntity freshTask = taskRepository.findById(taskId)
+                .orElseThrow(() -> ApiException.notFound("请求的任务不存在或当前不可见"));
+        long maxSeq = taskEventRepository.findMaxEventSeq(taskId);
+        ResumeMode mode;
+        Long cursor;
+
+        if (afterSeqParam != null) {
+            if (afterSeqParam == 0L) {
+                mode = ResumeMode.REPLAY_ALL;
+                cursor = 0L;
+            } else if (afterSeqParam <= maxSeq) {
+                mode = ResumeMode.INCREMENTAL;
+                cursor = afterSeqParam;
+            } else {
+                // Unified out-of-range fallback: never treat a future sequence as confirmed.
+                mode = ResumeMode.SNAPSHOT_FALLBACK;
+                cursor = null;
+            }
+        } else {
+            Long parsedHeader = parseValidHeaderCursor(lastEventIdHeader, maxSeq);
+            if (parsedHeader != null) {
+                mode = ResumeMode.INCREMENTAL;
+                cursor = parsedHeader;
+            } else {
+                mode = ResumeMode.SNAPSHOT_FALLBACK;
+                cursor = null;
+            }
+        }
+
+        List<TaskEventEntity> events = switch (mode) {
+            case SNAPSHOT_FALLBACK -> taskEventRepository.findByTaskIdOrderByEventSeqAsc(taskId);
+            case REPLAY_ALL -> taskEventRepository.findByTaskIdAndEventSeqGreaterThanOrderByEventSeqAsc(taskId, 0L);
+            case INCREMENTAL -> taskEventRepository.findByTaskIdAndEventSeqGreaterThanOrderByEventSeqAsc(taskId, cursor);
+        };
+        TaskResponse terminalView = (mode == ResumeMode.SNAPSHOT_FALLBACK && freshTask.getStatus().isTerminal())
+                ? taskQueryRepository.toTaskResponse(freshTask)
+                : null;
+        return new SseReplayBatch(
+                freshTask.getStatus(),
+                freshTask.getExecutionMode(),
+                freshTask.getUpdatedAt(),
+                mode,
+                cursor,
+                events,
+                terminalView
+        );
     }
 
     @Transactional(readOnly = true)
@@ -702,44 +796,42 @@ public class TaskService {
         );
     }
 
-    private Long resolveResumeSequence(
-            UUID taskId,
-            String lastEventIdHeader,
-            Long afterSeqParam,
-            List<TaskEventEntity> allEvents
-    ) {
-        if (afterSeqParam != null && afterSeqParam >= 0) {
-            return afterSeqParam;
+    static String snapshotCursor(TaskStatus status, List<TaskEventEntity> events) {
+        for (TaskEventEntity event : events.reversed()) {
+            if (event.getStatus() == status) return event.getEventId();
         }
-        if (lastEventIdHeader == null || lastEventIdHeader.isBlank()) {
-            return null;
+        return TaskEventEntity.formatEventId(1L);
+    }
+
+    private void validateResumeInputs(String lastEventIdHeader, Long afterSeqParam) {
+        if (afterSeqParam != null && afterSeqParam < 0L) {
+            throw ApiException.invalidArgument(
+                    "afterSeq 不能为负数",
+                    List.of(new ErrorDetail("afterSeq", "MINIMUM_VIOLATION", "INVALID_AFTER_SEQ", "afterSeq 必须大于或等于 0"))
+            );
         }
-        String trimmed = lastEventIdHeader.trim();
-        if (trimmed.length() > 128) {
+        if (lastEventIdHeader != null && lastEventIdHeader.trim().length() > 128) {
             throw ApiException.invalidArgument(
                     "Last-Event-ID 长度不能超过 128 个字符",
                     List.of(new ErrorDetail("Last-Event-ID", "MAX_LENGTH_EXCEEDED", "INVALID_LAST_EVENT_ID", "Last-Event-ID 过长"))
             );
         }
-        for (TaskEventEntity evt : allEvents) {
-            if (evt.getEventId().equals(trimmed)) {
-                return evt.getEventSeq();
-            }
+    }
+
+    private Long parseValidHeaderCursor(String lastEventIdHeader, long maxSeq) {
+        if (lastEventIdHeader == null || lastEventIdHeader.isBlank()) {
+            return null;
         }
-        Matcher matcher = EVENT_ID_PATTERN.matcher(trimmed);
-        if (matcher.matches()) {
-            try {
-                long parsed = Long.parseLong(matcher.group(1));
-                long maxSeq = allEvents.isEmpty() ? 0L : allEvents.get(allEvents.size() - 1).getEventSeq();
-                if (parsed >= 1L && parsed <= maxSeq) {
-                    return parsed;
-                }
-            } catch (NumberFormatException ignored) {
-                return null;
-            }
+        Matcher matcher = EVENT_ID_PATTERN.matcher(lastEventIdHeader.trim());
+        if (!matcher.matches()) {
+            return null;
         }
-        // Per OpenAPI: when specified Last-Event-ID cannot be replayed, fall back to sending initial task.snapshot
-        return null;
+        try {
+            long parsed = Long.parseLong(matcher.group(1));
+            return (parsed >= 1L && parsed <= maxSeq) ? parsed : null;
+        } catch (NumberFormatException ignored) {
+            return null;
+        }
     }
 
     private void requireActiveSpace(SpaceAuthorizationService.SpaceAccessContext spaceContext) {

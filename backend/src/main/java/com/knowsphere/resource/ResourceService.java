@@ -974,6 +974,11 @@ public class ResourceService {
         };
     }
 
+    private static final java.util.regex.Pattern SAFE_OWNER_REPO_DISPLAY_NAME =
+            java.util.regex.Pattern.compile("^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$");
+    private static final java.util.regex.Pattern WINDOWS_DRIVE_PREFIX =
+            java.util.regex.Pattern.compile("^[A-Za-z]:");
+
     private String normalizeDisplayName(String rawName, boolean required) {
         if (rawName == null) {
             if (required) {
@@ -990,6 +995,38 @@ public class ResourceService {
                     "资源名称长度必须在 1 到 200 个字符之间",
                     List.of(new ErrorDetail("displayName", "INVALID_LENGTH", "INVALID_DISPLAY_NAME", "资源名称不合法"))
             );
+        }
+        for (int i = 0; i < trimmed.length(); i++) {
+            char ch = trimmed.charAt(i);
+            if (ch < 0x20 || ch == 0x7F) {
+                throw ApiException.invalidArgument(
+                        "资料名称不能包含不可见控制字符",
+                        List.of(new ErrorDetail("displayName", "INVALID_FORMAT", "INVALID_DISPLAY_NAME", "资料名称包含非法控制字符"))
+                );
+            }
+        }
+        if (trimmed.indexOf('\\') >= 0 || WINDOWS_DRIVE_PREFIX.matcher(trimmed).find()) {
+            throw ApiException.invalidArgument(
+                    "资料名称不能包含反斜杠或盘符路径（如 C:\\repo）；如需使用仓库名，请填写安全的 owner/repo 格式（如 octocat/Hello-World）。",
+                    List.of(new ErrorDetail("displayName", "INVALID_PATH_SEPARATOR", "INVALID_DISPLAY_NAME", "资料名称不能包含反斜杠或盘符"))
+            );
+        }
+        if (trimmed.indexOf('/') >= 0) {
+            if (!SAFE_OWNER_REPO_DISPLAY_NAME.matcher(trimmed).matches()) {
+                throw ApiException.invalidArgument(
+                        "资料名称不能包含绝对路径、多级斜杠或非法斜杠；如需使用仓库名，仅支持安全的 owner/repo 格式（如 octocat/Hello-World）。",
+                        List.of(new ErrorDetail("displayName", "INVALID_PATH_SEPARATOR", "INVALID_DISPLAY_NAME", "包含斜杠时仅支持安全的 owner/repo 名称"))
+                );
+            }
+            int slash = trimmed.indexOf('/');
+            String owner = trimmed.substring(0, slash);
+            String repo = trimmed.substring(slash + 1);
+            if (".".equals(owner) || "..".equals(owner) || ".".equals(repo) || "..".equals(repo)) {
+                throw ApiException.invalidArgument(
+                        "资料名称不能包含 . 或 .. 等路径跳转片段。",
+                        List.of(new ErrorDetail("displayName", "PATH_TRAVERSAL_FORBIDDEN", "INVALID_DISPLAY_NAME", "资料名称不能包含相对路径片段"))
+                );
+            }
         }
         return trimmed;
     }

@@ -665,6 +665,64 @@ class B03AuthorizationAndValidationTest {
                 .andExpect(jsonPath("$.error.code").value("INVALID_STATE"));
     }
 
+    @Test
+    void resourceDisplayNameSupportsSafeOwnerRepoAndRejectsUnsafePathNamesUpfront() throws Exception {
+        String ownerSub = "oidc|b03-display-name-" + UUID.randomUUID();
+        UUID kbId = createPersonalKb(ownerSub, "DisplayName Validation KB");
+
+        // Legal owner/repo name accepted on GitHub repository registration
+        MvcResult ownerRepoCreated = mockMvc.perform(post("/api/v1/knowledge-bases/" + kbId + "/resources")
+                        .header("X-Dev-User-Subject", ownerSub)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"type\":\"GIT_REPOSITORY\",\"displayName\":\"octocat/Hello-World\",\"source\":{\"repositoryUrl\":\"https://github.com/octocat/Hello-World\"}}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.displayName").value("octocat/Hello-World"))
+                .andReturn();
+        String resourceId = objectMapper.readTree(ownerRepoCreated.getResponse().getContentAsString())
+                .path("id").asText();
+
+        // Legal plain display names accepted on rename
+        mockMvc.perform(patch("/api/v1/resources/" + resourceId)
+                        .header("X-Dev-User-Subject", ownerSub)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"displayName\":\"pallets/itsdangerous\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.displayName").value("pallets/itsdangerous"));
+
+        // Unsafe path / traversal / backslash / drive / multi-slash names rejected upfront with 400
+        List<String> invalidDisplayNames = List.of(
+                "/etc/passwd",
+                "../escape",
+                "octocat/..",
+                "./Hello-World",
+                "a/b/c",
+                "octocat//Hello-World",
+                "octocat/",
+                "/Hello-World",
+                "octocat\\Hello-World",
+                "C:\\repo\\demo",
+                "C:repo"
+        );
+        for (String badName : invalidDisplayNames) {
+            String escaped = objectMapper.writeValueAsString(badName);
+            mockMvc.perform(post("/api/v1/knowledge-bases/" + kbId + "/resources")
+                            .header("X-Dev-User-Subject", ownerSub)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"type\":\"GIT_REPOSITORY\",\"displayName\":" + escaped + ",\"source\":{\"repositoryUrl\":\"https://github.com/octocat/Hello-World\"}}"))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.error.code").value("INVALID_ARGUMENT"))
+                    .andExpect(jsonPath("$.error.details[0].code").value("INVALID_DISPLAY_NAME"));
+
+            mockMvc.perform(patch("/api/v1/resources/" + resourceId)
+                            .header("X-Dev-User-Subject", ownerSub)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"displayName\":" + escaped + "}"))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.error.code").value("INVALID_ARGUMENT"))
+                    .andExpect(jsonPath("$.error.details[0].code").value("INVALID_DISPLAY_NAME"));
+        }
+    }
+
     private UUID provisionUser(String subject) throws Exception {
         MvcResult res = mockMvc.perform(get("/api/v1/me").header("X-Dev-User-Subject", subject))
                 .andExpect(status().isOk())

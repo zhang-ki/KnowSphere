@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const EXPECTED_OPENAPI_LF_SHA256 =
-  '13b2f2f41f1c53afeb390399da45a97f6b3be5ffd9e2da79aedd4b98262fc032';
+  '2ba2f87ef0b96f5c981de8efe338508dd93e48e21e49155287fa6148575be0c8';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);

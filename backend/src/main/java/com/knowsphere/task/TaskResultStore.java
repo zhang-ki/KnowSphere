@@ -10,12 +10,14 @@ import com.knowsphere.resource.ResourceVersionEntity;
 import com.knowsphere.resource.ResourceVersionRepository;
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.List;
 import java.util.Collection;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.stream.Collectors;
+import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -23,6 +25,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 class TaskResultStore {
     private static final TypeReference<List<String>> STRING_LIST_TYPE = new TypeReference<>() {};
+    private static final TypeReference<List<UUID>> UUID_LIST_TYPE = new TypeReference<>() {};
     private static final TypeReference<List<ToolTraceItem>> TOOL_TRACE_LIST_TYPE = new TypeReference<>() {};
     private static final int MAX_TOOL_TRACES_JSON_LENGTH = 60_000;
     private static final int MAX_INTENT_TRACE_JSON_LENGTH = 15_000;
@@ -91,11 +94,12 @@ class TaskResultStore {
         );
         taskResultRepository.saveAndFlush(resultEntity);
 
+        Set<UUID> allowedKbIds = parseTaskKnowledgeBaseIds(task);
         List<ResultReferenceItem> refItems = new ArrayList<>();
         List<ResultReferenceDraft> refDrafts = draft.references() == null ? List.of() : draft.references();
         int ordinal = 0;
         for (ResultReferenceDraft refDraft : refDrafts) {
-            ResourceEntity resource = validateReferenceInSpace(task.getSpaceId(), refDraft);
+            ResourceEntity resource = validateReferenceInScope(task.getSpaceId(), allowedKbIds, refDraft);
             UUID refId = refDraft.id() != null ? refDraft.id() : UUID.randomUUID();
             ResultReferenceEntity refEntity = new ResultReferenceEntity(
                     refId,
@@ -136,8 +140,29 @@ class TaskResultStore {
         );
     }
 
-    private ResourceEntity validateReferenceInSpace(UUID spaceId, ResultReferenceDraft refDraft) {
+    private Set<UUID> parseTaskKnowledgeBaseIds(TaskEntity task) {
+        String raw = task.getKnowledgeBaseIdsJson();
+        if (raw == null || raw.isBlank()) {
+            return Set.of();
+        }
+        try {
+            List<UUID> ids = objectMapper.readValue(raw, UUID_LIST_TYPE);
+            return ids == null ? Set.of() : new LinkedHashSet<>(ids);
+        } catch (JsonProcessingException ex) {
+            throw new IllegalStateException("Failed to deserialize task knowledgeBaseIdsJson", ex);
+        }
+    }
+
+    private ResourceEntity validateReferenceInScope(
+            UUID spaceId,
+            Set<UUID> allowedKbIds,
+            ResultReferenceDraft refDraft
+    ) {
         if (refDraft.knowledgeBaseId() != null) {
+            if (!allowedKbIds.isEmpty() && !allowedKbIds.contains(refDraft.knowledgeBaseId())) {
+                throw new IllegalArgumentException(
+                        "Result reference knowledgeBaseId does not belong to task knowledgeBaseIds");
+            }
             knowledgeBaseRepository.findByIdAndSpaceId(refDraft.knowledgeBaseId(), spaceId)
                     .orElseThrow(() -> new IllegalArgumentException(
                             "Result reference knowledgeBaseId does not belong to task spaceId"));
@@ -148,6 +173,10 @@ class TaskResultStore {
                             "Result reference resourceId does not exist"));
             if (!res.getSpaceId().equals(spaceId)) {
                 throw new IllegalArgumentException("Result reference resourceId does not belong to task spaceId");
+            }
+            if (!allowedKbIds.isEmpty() && !allowedKbIds.contains(res.getKnowledgeBaseId())) {
+                throw new IllegalArgumentException(
+                        "Result reference resourceId does not belong to task knowledgeBaseIds");
             }
             if (refDraft.knowledgeBaseId() != null && !res.getKnowledgeBaseId().equals(refDraft.knowledgeBaseId())) {
                 throw new IllegalArgumentException("Result reference resourceId does not belong to knowledgeBaseId");

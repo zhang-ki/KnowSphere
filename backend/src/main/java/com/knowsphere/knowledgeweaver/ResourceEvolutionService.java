@@ -189,7 +189,7 @@ public class ResourceEvolutionService {
                 }
                 registerBody.put("kind", "python_repo");
                 registerBody.put("corpus_id", corpusId);
-                registerBody.put("display_name", truncate(resource.getDisplayName(), 120));
+                registerBody.put("display_name", safeKwDisplayName(resource.getDisplayName()));
                 registerBody.put("is_private", Boolean.TRUE.equals(resource.getSourceIsPrivate()));
                 registerBody.put("ingest_immediately", true);
                 registerBody.put("idempotency_key", "ks-gh-reg:" + resource.getId() + ":" + UUID.randomUUID());
@@ -686,6 +686,14 @@ public class ResourceEvolutionService {
         if (value != null) {
             map.put(key, value);
         }
+    }
+
+    private static String safeKwDisplayName(String raw) {
+        String clipped = truncate(raw, 120).trim();
+        while (clipped.endsWith("/") || clipped.endsWith("\\")) {
+            clipped = clipped.substring(0, clipped.length() - 1).trim();
+        }
+        return clipped;
     }
 
     private static String truncate(String raw, int maxLen) {
